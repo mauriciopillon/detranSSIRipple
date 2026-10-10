@@ -1,0 +1,39 @@
+sequenceDiagram
+    autonumber
+
+    actor comp as Comprador
+    participant svc as Serviço do Detran <br/> (off-chain)
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant cc_transf as cc_transferencia
+        participant cc_veic as cc_veiculo
+        participant cc_ibc
+    end
+
+    box rgb(255, 236, 179) Relayer
+        participant pfi as path_fabric_indy
+    end
+
+    participant IB as Indy Besu <br/> (Identidade - DID)
+
+    Note over comp,IB: Falha 3 - O Indy reprova <br/> Ponto de partida: pedido AGUARDANDO_IDENTIDADE e veículo EM_TRANSFERENCIA
+
+    rect rgb(248, 215, 218)
+    Note over comp,IB: AuthN/Z
+        pfi->>cc_ibc: lê o pacote enviado <br/> e a prova
+        pfi->>IB: UpdateClient <br/>+<br/> RecvPacket
+        IB->>IB: fabric-msp verifica o endosso <br/> o app confere o status dos DIDs e das VCs
+        IB-->>pfi: ack e prova <br/> (status ruim ou ack de erro)
+        pfi->>cc_ibc: UpdateClient <br/>+<br/> Acknowledgement
+        cc_ibc->>cc_ibc: guarda o ack e emite o evento AckRecebido
+        cc_ibc-->>svc: evento AckRecebido (sequência)
+        svc->>cc_transf: AvancarPedido (pedido)
+        cc_transf->>cc_ibc: C2C QueryAck (sequência)
+        cc_ibc-->>cc_transf: ack com problema
+        cc_transf->>cc_transf: valida o ack e reprova
+        Note over cc_transf: Causas de reprovação: <br/> DID de alguma parte desativado <br/> VC revogada (ex.: CRLV já substituída) <br/> emissor diferente do esperado <br/> CRLV apresentada diferente da vigente no cc_veiculo <br/> ack de erro devolvido pelo app do Indy
+        cc_transf->>cc_veic: C2C LiberarReserva (veículo, pedido)
+        cc_veic-->>cc_transf: ok (veículo volta a REGULAR)
+        cc_transf-->>svc: pedido FALHOU <br/> (motivo registrado)
+        svc-->>comp: transferência recusada, veículo liberado
+    end

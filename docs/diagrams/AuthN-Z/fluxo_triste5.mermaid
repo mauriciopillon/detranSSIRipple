@@ -1,0 +1,36 @@
+sequenceDiagram
+    autonumber
+
+    actor comp as Comprador
+    participant svc as Serviço do Detran <br/> (off-chain)
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant cc_transf as cc_transferencia
+        participant cc_veic as cc_veiculo
+        participant cc_ibc
+    end
+
+    box rgb(255, 236, 179) Relayer
+        participant pfi as path_fabric_indy
+    end
+
+    participant IB as Indy Besu <br/> (Identidade - DID)
+
+    Note over comp,IB: F5 - Timeout do pacote ConsultaPartes <br/> Ponto de partida: pedido AGUARDANDO_IDENTIDADE e veículo EM_TRANSFERENCIA
+
+    rect rgb(248, 215, 218)
+    Note over comp,IB: AuthN/Z - fluxo triste F5
+        Note over pfi,IB: O pacote não chega ao Indy até o prazo <br/> Causas: relayer parado, Indy fora do ar ou RecvPacket revertido (ex.: endosso não verificado)
+        pfi->>IB: lê a prova de que o pacote não foi recebido
+        pfi->>cc_ibc: UpdateClient <br/>+<br/> Timeout
+        cc_ibc->>cc_ibc: guarda o timeout do pacote e emite o evento PacoteTimeout
+        cc_ibc-->>svc: evento PacoteTimeout (sequência)
+        svc->>cc_transf: AvancarPedido (pedido)
+        cc_transf->>cc_ibc: C2C QueryAck (sequência)
+        cc_ibc-->>cc_transf: TIMEOUT
+        cc_transf->>cc_veic: C2C LiberarReserva (veículo, pedido)
+        cc_veic-->>cc_transf: ok (veículo volta a REGULAR)
+        cc_transf-->>svc: pedido FALHOU <br/> (motivo TIMEOUT_IDENTIDADE)
+        svc-->>comp: não foi possível confirmar a identidade, veículo liberado, pode tentar de novo
+        Note over svc,cc_veic: Enquanto o Timeout não for entregue, o veículo fica reservado <br/> Se o relayer ficar parado, o Detran pode usar CancelarPedido para liberar a reserva </br> !!! Uma alternativa é fazer com que o cc_ibc garanta envio,</br> reenviando em caso de timeou ou perda
+    end

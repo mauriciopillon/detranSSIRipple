@@ -1,0 +1,29 @@
+sequenceDiagram
+    autonumber
+
+    actor comp as Comprador
+    participant svc as Serviço do Detran <br/> (off-chain)
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant cc_transf as cc_transferencia
+        participant cc_veic as cc_veiculo
+    end
+
+    Note over comp,cc_veic: Falha 2 - Veículo indisponível <br/> Exemplo de venda dupla: o pedido A já reservou o veículo e o pedido B chega depois
+
+    rect rgb(248, 215, 218)
+    Note over comp,cc_veic: AuthN/Z
+        comp->>svc: solicita transferência <br/> (VPs já verificadas pelo serviço)
+        svc->>cc_transf: SolicitarTransferencia <br/> (veículo, DIDs, hashes, valor, contas XRPL)
+        cc_transf->>cc_veic: C2C ReservarParaTransferencia <br/> (veículo, pedido, DID do vendedor)
+        alt veículo já reservado por outro pedido
+            cc_veic-->>cc_transf: erro VEICULO_RESERVADO <br/> (veículo EM_TRANSFERENCIA pelo pedido A)
+        else veículo BLOQUEADO
+            cc_veic-->>cc_transf: erro VEICULO_BLOQUEADO <br/> (débitos ou gravame)
+        else DID do vendedor não é o dono atual
+            cc_veic-->>cc_transf: erro PROPRIETARIO_DIVERGENTE
+        end
+        cc_transf-->>svc: transação rejeitada <br/> (erro desfaz tudo, nenhum pedido criado)
+        svc-->>comp: solicitação recusada, com o motivo
+        Note over svc,cc_veic: Se dois pedidos chegarem no mesmo bloco, o Fabric invalida um por conflito de leitura (MVCC) <br/> O serviço repete a chamada e recebe VEICULO_RESERVADO
+    end

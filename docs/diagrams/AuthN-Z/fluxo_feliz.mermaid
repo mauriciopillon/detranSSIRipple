@@ -1,0 +1,50 @@
+sequenceDiagram
+    autonumber
+
+    actor ven as Vendedor
+    actor comp as Comprador
+    participant svc as Serviço do Detran <br/> (off-chain)
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant cc_transf as cc_transferencia
+        participant cc_veic as cc_veiculo
+        participant cc_ibc
+    end
+
+    box rgb(255, 236, 179) Relayer
+        participant pfi as path_fabric_indy
+    end
+
+    participant IB as Indy Besu <br/> (Identidade - DID)
+
+    Note over ven,IB: PREMISSAS<br/>1. Dinheiro só existe no XRPL: o Fabric recebe apenas confirmações via IBC<br/>2. Só o serviço do Detran tem identidade no Fabric: cidadãos não escrevem na chain<br/>3. cc_ibc é uma caixa de correio verificada: não chama ninguém de volta, o serviço avança o pedido ao receber o evento<br/>4. O veículo já existe em cc_veiculo<br/>5. Duas camadas: o serviço filtra fora da chain (assinaturas e chaves dos DIDs) e o IBC dá a confirmação oficial, com prova, do status e do hash do documento de cada DID
+
+    rect rgb(219, 229, 241)
+    Note over ven,IB: AuthN/Z - fluxo feliz
+        ven-->>comp: VP da CNH e VP da CRLV assinada <br/> (consentimento da venda, fora da chain)
+        comp->>svc: solicita transferência <br/> (VP vendedor, VP comprador, VP CRLV)
+        svc->>IB: lê os documentos dos DIDs <br/> (consulta direta, sem IBC)
+        IB-->>svc: documentos dos DIDs <br/> (chaves públicas)
+        svc->>svc: verifica as VPs fora da chain <br/> (assinaturas com as chaves lidas, validade, titularidade) <br/> e calcula o hash de cada documento de DID
+        svc->>cc_transf: SolicitarTransferencia <br/> (veículo, DIDs, hashes das VPs, <br/> hashes dos documentos dos DIDs, valor, contas XRPL)
+        cc_transf->>cc_veic: C2C ReservarParaTransferencia <br/> (veículo, pedido, DID do vendedor)
+        cc_veic-->>cc_transf: ok e CRLV vigente <br/> (veículo EM_TRANSFERENCIA)
+        cc_transf->>cc_transf: grava o pedido com os hashes <br/> dos documentos dos DIDs
+        cc_transf->>cc_ibc: C2C SendPacket <br/> (ConsultaPartes: DIDs e VCs)
+        cc_ibc-->>cc_transf: sequência do pacote
+        cc_transf-->>svc: pedido AGUARDANDO_IDENTIDADE
+        svc-->>comp: pedido criado, aguardando identidade
+        pfi->>cc_ibc: lê o pacote enviado <br/> e a prova
+        pfi->>IB: UpdateClient <br/>+<br/> RecvPacket
+        IB->>IB: fabric-msp verifica o endosso <br/> o app confere o status dos DIDs e de cada VC <br/> (ativa? revogada? emissor?) <br/> e calcula o hash do documento atual de cada DID
+        IB-->>pfi: ack e prova <br/> (RespostaConsulta: status e hash do documento de cada DID)
+        pfi->>cc_ibc: UpdateClient <br/>+<br/> Acknowledgement
+        cc_ibc->>cc_ibc: guarda o ack e emite o evento AckRecebido
+        cc_ibc-->>svc: evento AckRecebido (sequência)
+        svc->>cc_transf: AvancarPedido (pedido)
+        cc_transf->>cc_ibc: C2C QueryAck (sequência)
+        cc_ibc-->>cc_transf: ack (status e hashes dos documentos dos DIDs)
+        cc_transf->>cc_transf: valida o ack <br/> (DIDs ativos, VCs ativas, emissor esperado, <br/> CRLV igual à registrada na reserva, <br/> hashes dos DIDs iguais aos informados pelo serviço)
+        cc_transf-->>svc: pedido AGUARDANDO_PAGAMENTO <br/> (prazo de pagamento)
+        svc-->>comp: solicita pagamento <br/> (valor, taxa, contas XRPL, id do pedido)
+    end
