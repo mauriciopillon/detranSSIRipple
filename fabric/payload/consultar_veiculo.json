@@ -1,0 +1,4 @@
+{
+    "function": "GetVeiculo", 
+    "Args": ["ABC1D23"]
+}

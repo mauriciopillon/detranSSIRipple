@@ -1,0 +1,4 @@
+{
+    "function": "CriarVeiculo", 
+    "Args": ["ABC1D23", "ARGO", "2026", "Preto", "did:teste123"]
+}

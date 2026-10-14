@@ -1,0 +1,64 @@
+# Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
+network:
+  name: "DetranNetwork"
+  domain: "detran.com"  
+
+orderer:
+  type: "BFT"           
+  batch_timeout: "2s"    
+  batch_size:
+    max_message_count: 500      
+    absolute_max_bytes: "10MB"  
+    preferred_max_bytes: "2MB"  
+  nodes:                 
+    - name: "orderer0"   
+      host: "orderer0.detran.com" 
+      port: 7060
+      admin_port: 7061
+
+    - name: "orderer1"
+      host: "orderer1.detran.com"
+      port: 7062
+      admin_port: 7063
+
+    - name: "orderer2"
+      host: "orderer2.detran.com"
+      port: 7064
+      admin_port: 7065
+       
+    - name: "orderer3"
+      host: "orderer3.detran.com"
+      port: 7066
+      admin_port: 7067
+  ca:
+    name: "ca-orderer"
+    host: "ca.orderer.detran.com" 
+    port: 7054
+
+organizations:
+  - name: "Detran"
+    msp_id: "DetranMSP"
+    ca:
+      name: "ca-detran"
+      host: "ca.detran.detran.com"
+      port: 8054
+    peers:
+      - name: "peer0"
+        host: "peer0.detran.detran.com"
+        port: 7051
+        chaincode_port: 7052
+        
+channels:
+  - name: "detran-channel"
+    participating_orgs: ["Detran"]
+    consenter_policy: "AND('DetranMSP.member')"
+
+chaincodes:
+  - name: "cc_veiculo"
+    path: "./chaincode/cc_veiculo"
+    channel: "detran-channel"
+    lang: "go"                       
+    version: "1.0"
+    sequence: 1
+    port: 9999
+    endorsement_policy: "OR('DetranMSP.member')"
