@@ -5,24 +5,32 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"time"
 
 	"github.com/hyperledger/fabric-chaincode-go/v2/shim"
 	"github.com/hyperledger/fabric-contract-api-go/v2/contractapi"
+
+	"processo"
 )
 
+// Registro do veiculo e reserva para transferencia (so o fluxo feliz da AuthN/Z).
+// Liberacao da reserva, bloqueio e troca de dono entram com os fluxos de erro e
+// com as etapas seguintes.
+// Nao sabe de IBC nem de pagamento. Escritas exigem o Detran
+// leituras sao livres para quem esta no channel.
+// Chave no world state: VEICULO:<placa> -> Veiculo
 type SmartContract struct {
 	contractapi.Contract
 }
 
+// Situacao do veiculo
 type SituacaoVeiculo string
 
 const (
 	REGULAR          SituacaoVeiculo = "Regular"
 	EM_TRANSFERENCIA SituacaoVeiculo = "Em Transferência"
-	BLOQUEADO        SituacaoVeiculo = "Bloqueado"
 )
 
+// representacao do veiculo no ledger
 type Veiculo struct {
 	Placa         string `json:"placa"`
 	Modelo        string `json:"modelo"`
@@ -30,21 +38,17 @@ type Veiculo struct {
 	Cor           string `json:"cor"`
 
 	DIDProprietario string `json:"didProprietario"`
+	VCCRLVID        string `json:"vcCRLVID"` // CRLV vigente: comparada com o ack do Indy e revogada na transferencia
 
 	Situacao       SituacaoVeiculo `json:"situacao"`
-	MotivoBloqueio string          `json:"motivoBloqueio"`
+	PedidoAbertoID string          `json:"pedidoAbertoID"` // pedido que reservou o veiculo (vazio se livre)
 	CriadoEm       string          `json:"criadoEm"`
 	AtualizadoEm   string          `json:"atualizadoEm"`
 }
 
-type Titularidade struct {
-	VeiculoID       string `json:"veiculoID"`
-	DIDProprietario string `json:"didProprietario"`
-}
-
 // ============== Funcoes Principais ==============
 
-// Funcao para criar um novo veiculo
+// Funcao para criar um novo veiculo (carga inicial feita pelo Detran)
 func (s *SmartContract) CriarVeiculo(
 	ctx contractapi.TransactionContextInterface,
 	placa string,
@@ -52,7 +56,12 @@ func (s *SmartContract) CriarVeiculo(
 	anoFabricacao int,
 	cor string,
 	didProprietario string,
+	vcCRLVID string,
 ) error {
+	if err := processo.ExigirDetran(ctx); err != nil {
+		return err
+	}
+
 	// ============== Validacoes iniciais ==============
 	if placa == "" {
 		return fmt.Errorf("placa não pode ser vazia")
@@ -71,24 +80,25 @@ func (s *SmartContract) CriarVeiculo(
 	}
 
 	if didProprietario == "" {
-		// TODO: valida DID do proprietario via IBC ou consulta cross-chain
 		return fmt.Errorf("didProprietario não pode ser vazio")
+	}
+
+	if vcCRLVID == "" {
+		return fmt.Errorf("vcCRLVID não pode ser vazio")
 	}
 
 	// ============== Valida se existe veiculo com a mesma placa ==============
 	// sem essa checagem o PutState sobrescreveria o veiculo (e o dono) existente
-	chave := chaveVeiculo(placa)
-	existe, err := ctx.GetStub().GetState(chave)
+	existe, err := ctx.GetStub().GetState(chaveVeiculo(placa))
 	if err != nil {
 		return fmt.Errorf("erro ao verificar existencia de veiculo: %v", err)
 	}
 	if existe != nil {
-		return fmt.Errorf("veiculo com placa %s já existe", placa)
+		return fmt.Errorf("VEICULO_EXISTENTE: veiculo com placa %s já existe", placa)
 	}
 
 	// ============= Cria o veiculo ==============
-	// data da transacao (igual em todos os endossantes), nunca time.Now()
-	agora, err := dataTransacao(ctx)
+	agora, err := processo.DataTransacao(ctx)
 	if err != nil {
 		return err
 	}
@@ -99,27 +109,75 @@ func (s *SmartContract) CriarVeiculo(
 		AnoFabricacao:   anoFabricacao,
 		Cor:             cor,
 		DIDProprietario: didProprietario,
+		VCCRLVID:        vcCRLVID,
 		Situacao:        REGULAR,
-		MotivoBloqueio:  "",
+		PedidoAbertoID:  "",
 		CriadoEm:        agora,
 		AtualizadoEm:    agora,
 	}
 
-	veiculoJSON, err := json.Marshal(veiculo)
-	if err != nil {
-		return fmt.Errorf("erro ao serializar veiculo: %v", err)
-	}
-
-	err = ctx.GetStub().PutState(chave, veiculoJSON)
-	if err != nil {
-		return fmt.Errorf("erro ao salvar veiculo no ledger: %v", err)
-	}
-
-	return nil
+	return salvarVeiculo(ctx, &veiculo)
 }
 
 // Funcao para buscar um veiculo pela placa
 func (s *SmartContract) GetVeiculo(
+	ctx contractapi.TransactionContextInterface,
+	placa string,
+) (*Veiculo, error) {
+	return lerVeiculo(ctx, placa)
+}
+
+// Tranca o veiculo para um pedido de transferencia para evitar vender duas vezes,
+// confere o dono e a situacao e devolve a CRLV vigente.
+func (s *SmartContract) ReservarParaTransferencia(
+	ctx contractapi.TransactionContextInterface,
+	placa string,
+	pedidoID string,
+	didVendedor string,
+) (string, error) {
+	// Validacoes iniciais
+	if err := processo.ExigirDetran(ctx); err != nil {
+		return "", err
+	}
+
+	if pedidoID == "" || didVendedor == "" {
+		return "", fmt.Errorf("pedidoID e didVendedor não podem ser vazios")
+	}
+
+	// Busca o veiculo e confere se o dono bate com o vendedor
+	veiculo, err := lerVeiculo(ctx, placa)
+	if err != nil {
+		return "", err
+	}
+
+	if veiculo.DIDProprietario != didVendedor {
+		return "", fmt.Errorf("PROPRIETARIO_DIVERGENTE: %s não é o dono atual do veiculo %s", didVendedor, placa)
+	}
+
+	// confere se o veiculo esta livre para transferencia e tranca (evita vender duas vezes)
+	if veiculo.Situacao != REGULAR {
+		return "", fmt.Errorf("VEICULO_RESERVADO: veiculo %s já está reservado pelo pedido %s", placa, veiculo.PedidoAbertoID)
+	}
+
+	veiculo.Situacao = EM_TRANSFERENCIA
+	veiculo.PedidoAbertoID = pedidoID
+	if err := atualizarVeiculo(ctx, veiculo); err != nil {
+		return "", err
+	}
+	return veiculo.VCCRLVID, nil
+}
+
+// ============== Funcoes Auxiliares ==============
+
+// monta a chave do veiculo no world state; o prefixo evita colisao com outros registros
+func chaveVeiculo(
+	placa string,
+) string {
+	return "VEICULO:" + placa
+}
+
+// le o veiculo do ledger e desserializa, sem exigir que esteja reservado
+func lerVeiculo(
 	ctx contractapi.TransactionContextInterface,
 	placa string,
 ) (*Veiculo, error) {
@@ -131,38 +189,42 @@ func (s *SmartContract) GetVeiculo(
 	if err != nil {
 		return nil, fmt.Errorf("erro ao ler veiculo do ledger: %v", err)
 	}
-
 	if veiculoJSON == nil {
-		return nil, fmt.Errorf("veiculo com placa %s não encontrado", placa)
+		return nil, fmt.Errorf("VEICULO_NAO_ENCONTRADO: veiculo com placa %s não encontrado", placa)
 	}
 
 	var veiculo Veiculo
-	err = json.Unmarshal(veiculoJSON, &veiculo)
-	if err != nil {
+	if err := json.Unmarshal(veiculoJSON, &veiculo); err != nil {
 		return nil, fmt.Errorf("erro ao desserializar veiculo: %v", err)
 	}
-
 	return &veiculo, nil
 }
 
-// ============== Funcoes Auxiliares ==============
-
-// monta a chave do veiculo no world state (VEICULO:<placa>); o prefixo evita
-// colisao com outros registros do chaincode (titularidades, reservas)
-func chaveVeiculo(placa string) string {
-	return "VEICULO:" + placa
+// atualiza a data de alteracao e grava
+func atualizarVeiculo(
+	ctx contractapi.TransactionContextInterface,
+	veiculo *Veiculo,
+) error {
+	agora, err := processo.DataTransacao(ctx)
+	if err != nil {
+		return err
+	}
+	veiculo.AtualizadoEm = agora
+	return salvarVeiculo(ctx, veiculo)
 }
 
-// retorna a data da transacao no formato RFC3339 (YYYY-MM-DDTHH:MM:SSZ)
-func dataTransacao(
+func salvarVeiculo(
 	ctx contractapi.TransactionContextInterface,
-) (string, error) {
-	ts, err := ctx.GetStub().GetTxTimestamp()
+	veiculo *Veiculo,
+) error {
+	veiculoJSON, err := json.Marshal(veiculo)
 	if err != nil {
-		return "", fmt.Errorf("erro ao ler o timestamp da transacao: %v", err)
+		return fmt.Errorf("erro ao serializar veiculo: %v", err)
 	}
-	loc := time.FixedZone("BRT", -3*60*60)
-	return ts.AsTime().In(loc).Format(time.RFC3339), nil
+	if err := ctx.GetStub().PutState(chaveVeiculo(veiculo.Placa), veiculoJSON); err != nil {
+		return fmt.Errorf("erro ao salvar veiculo no ledger: %v", err)
+	}
+	return nil
 }
 
 func main() {
