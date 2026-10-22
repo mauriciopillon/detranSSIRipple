@@ -13,27 +13,27 @@ orderer:
   nodes:                 
     - name: "orderer0"   
       host: "orderer0.detran.com" 
-      port: 7060
-      admin_port: 7061
+      port: 7001
+      admin_port: 7002
 
     - name: "orderer1"
       host: "orderer1.detran.com"
-      port: 7062
-      admin_port: 7063
+      port: 7003
+      admin_port: 7004
 
     - name: "orderer2"
       host: "orderer2.detran.com"
-      port: 7064
-      admin_port: 7065
+      port: 7005
+      admin_port: 7006
        
     - name: "orderer3"
       host: "orderer3.detran.com"
-      port: 7066
-      admin_port: 7067
+      port: 7007
+      admin_port: 7008
   ca:
     name: "ca-orderer"
     host: "ca.orderer.detran.com" 
-    port: 7054
+    port: 7010
 
 organizations:
   - name: "Detran"
@@ -41,12 +41,12 @@ organizations:
     ca:
       name: "ca-detran"
       host: "ca.detran.detran.com"
-      port: 8054
+      port: 7011
     peers:
       - name: "peer0"
         host: "peer0.detran.detran.com"
-        port: 7051
-        chaincode_port: 7052
+        port: 7012
+        chaincode_port: 7013
         
 channels:
   - name: "detran-channel"
@@ -60,5 +60,14 @@ chaincodes:
     lang: "go"                       
     version: "1.0"
     sequence: 1
-    port: 9999
+    port: 7100
     endorsement_policy: "OR('DetranMSP.member')"
+  - name: "cc_transferencia"
+    path: "./chaincode/cc_transferencia"
+    channel: "detran-channel"
+    lang: "go"
+    version: "1.0"
+    sequence: 1
+    port: 7101
+    endorsement_policy: "OR('DetranMSP.member')"
+
