@@ -1,0 +1,84 @@
+sequenceDiagram
+    autonumber
+
+    actor ven as Vendedor
+    actor comp as Comprador
+    participant svc as Serviço do Detran <br/> (off-chain)
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant cc_transf as cc_transferencia
+        participant cc_ibc
+    end
+
+    box rgb(255, 236, 179) Relayer
+        participant pfx as path_fabric_xrpl
+    end
+
+    box rgb(189, 230, 210) XRPL
+        participant mx as Módulo <br/> IBC
+        participant emX as Escrow <br/> Manager
+        actor compX as Comprador <br/> (conta XRPL)
+        actor venX as Vendedor <br/> (conta XRPL)
+        actor detX as Detran <br/> (conta XRPL)
+    end
+
+    rect rgb(213, 232, 212)
+    Note over ven,detX: Pagamento
+        Note over svc, cc_ibc: Ver como encaixar essa parte com a etapa de AuthN/Z
+        
+        svc->>cc_transf: AvancarPedido (id_pedido) <br/> ack da identidade aprovado
+        cc_transf->>cc_ibc: C2C SendPacket <br/> (RequestEscrow: id_pedido, contas XRPL)
+        cc_ibc-->>cc_transf: sequência do pacote
+        cc_transf-->>svc: pedido AGUARDANDO_PAGAMENTO
+
+        pfx->>cc_ibc: lê o pacote enviado <br/> e a prova 
+        pfx->>mx: UpdateClient <br/>+<br/> RecvPacket
+        
+        mx->>mx: client fabric-msp </br>verifica o endosso
+        mx->>emX: RequestEscrow(id_pedido, contas, <br/> valor, taxa, prazo)
+        emX->>emX: cria o escrow do pedido <br/> e escreve o ack (escrow criado)
+        
+        pfx->>mx: lê o ack e a prova
+        pfx->>cc_ibc: UpdateClient <br/>+<br/> Acknowledgement
+        
+        cc_ibc->>cc_ibc: guarda o ack e emite </br>o evento AckRecebido
+        cc_ibc-->>svc: evento AckRecebido (sequência)
+        svc-->>comp: solicita pagamento <br/> (id_pedido, valor + taxa, Escrow Manager, prazo)
+
+        Note over emX: aguarda o pagamento <br/> até o prazo definido em RequestEscrow
+        
+        compX->>emX: realiza o pagamento</br>(id_pedido)
+        emX->>emX: confere pagador, valor e prazo <br/> e o saldo fica em custódia
+        emX->>mx: envia PagamentoCustodiado <br/> (id_pedido, pagador, valor, taxa, hash da tx)
+        mx->>mx: grava o pacote
+
+        pfx->>mx: lê o pacote enviado <br/> e a prova
+        pfx->>cc_ibc: UpdateClient <br/>+<br/> RecvPacket
+        cc_ibc->>cc_ibc: light client verifica a prova, <br/> guarda o pacote, </br>escreve o ack e </br>emite o evento PacoteRecebido
+        pfx->>cc_ibc: lê o ack </br>e a prova
+        pfx->>mx: UpdateClient <br/>+<br/> Acks
+        cc_ibc-->>svc: evento PacoteRecebido (sequência)
+
+        svc->>cc_transf: RegistrarPagamento </br>(id_pedido, sequência)
+        cc_transf->>cc_ibc: C2C QueryReceivedPacket (sequência)
+        cc_ibc-->>cc_transf: PagamentoCustodiado
+        cc_transf->>cc_transf: valida o comprovante <br/> (pedido, pagador, valor, taxa, sequência ainda não usada)
+        cc_transf-->>svc: pagamento confirmado, </br>segue para a execução
+        svc-->>comp: pagamento em custódia
+    end
+
+    rect rgb(255, 242, 204)
+    Note over ven,detX: Liberação do escrow (fim da execução do contrato)
+        Note over svc,cc_transf: nova CRLV emitida e dono trocado
+        svc->>cc_transf: AvancarPedido (id_pedido) <br/> nova CRLV confirmada
+        cc_transf->>cc_ibc: C2C SendPacket </br>(ReleaseEscrow: id_pedido)
+        cc_ibc-->>cc_transf: sequência do pacote
+        pfx->>cc_ibc: lê o pacote enviado <br/> e a prova
+        pfx->>mx: UpdateClient <br/>+<br/> RecvPacket
+        mx->>emX: ReleaseEscrow(id_pedido)
+        emX->>venX: transfere o valor do veículo
+        emX->>detX: transfere a taxa???? Detran ganha algo?
+        emX->>emX: encerra o escrow </br>e escreve o ack
+        pfx->>mx: lê o ack</br>e a prova
+        pfx->>cc_ibc: UpdateClient <br/>+<br/> Acks
+    end
