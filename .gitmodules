@@ -1,0 +1,12 @@
+[submodule "src_codes/yui-relayer"]
+	path = src_codes/yui-relayer
+	url = https://github.com/brunolima2696/yui-relayer.git
+[submodule "src_codes/ethereum-ibc-relay-chain"]
+	path = src_codes/ethereum-ibc-relay-chain
+	url = https://github.com/RianValcanaia/ethereum-ibc-relay-chain.git
+[submodule "src_codes/ibc-hd-signer"]
+	path = src_codes/ibc-hd-signer
+	url = https://github.com/datachainlab/ibc-hd-signer.git
+[submodule "src_codes/besu-ibc-relay-prover"]
+	path = src_codes/besu-ibc-relay-prover
+	url = https://github.com/RianValcanaia/besu-ibc-relay-prover.git

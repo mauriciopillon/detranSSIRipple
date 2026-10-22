@@ -265,22 +265,22 @@ require (
 	sigs.k8s.io/yaml v1.4.0 // indirect
 )
 
-// cc_ibc precisa do light client fabric-msp (T27-T29, bcs/cosmos/app)
+// cc_ibc precisa do light client fabric-msp (T27-T29 do YUI; no IC_Detran em src_codes/cosmos-yui-app)
 // pra registrar ClientState/ConsensusState/Header no InterfaceRegistry
 // local (achado real T33: ConnectionOpenTry/Ack carregam o ClientState
 // da contraparte num Any pra self-client validation - sem o registro,
 // o codec não sabe desempacotar /ibc.lightclients.fabricmsp.v1.ClientState
 // e a transação aborta com "no concrete type registered"). Os replaces
-// abaixo repetem os do próprio go.mod de bcs/cosmos/app porque replace
+// abaixo repetem os do próprio go.mod de src_codes/cosmos-yui-app porque replace
 // não é transitivo entre módulos Go.
-replace github.com/rianvalcanaia/cosmos-yui-app => ../../../../../bcs/cosmos/app
+replace github.com/rianvalcanaia/cosmos-yui-app => ../../../src_codes/cosmos-yui-app
 
-replace github.com/hyperledger/fabric => ../../../../../src_codes/hyperledger-fabric-msp
+replace github.com/hyperledger/fabric => ../../../src_codes/hyperledger-fabric-msp
 
-replace github.com/hyperledger-labs/yui-relayer => ../../../../../src_codes/yui-relayer
+replace github.com/hyperledger-labs/yui-relayer => ../../../src_codes/yui-relayer
 
-replace github.com/datachainlab/ethereum-ibc-relay-chain => ../../../../../src_codes/ethereum-ibc-relay-chain
+replace github.com/datachainlab/ethereum-ibc-relay-chain => ../../../src_codes/ethereum-ibc-relay-chain
 
-replace github.com/datachainlab/ibc-hd-signer => ../../../../../src_codes/ibc-hd-signer
+replace github.com/datachainlab/ibc-hd-signer => ../../../src_codes/ibc-hd-signer
 
-replace github.com/datachainlab/besu-ibc-relay-prover => ../../../../../src_codes/besu-ibc-relay-prover
+replace github.com/datachainlab/besu-ibc-relay-prover => ../../../src_codes/besu-ibc-relay-prover
