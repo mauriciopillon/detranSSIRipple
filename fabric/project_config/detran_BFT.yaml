@@ -71,3 +71,11 @@ chaincodes:
     port: 7101
     endorsement_policy: "OR('DetranMSP.member')"
 
+  - name: "cc_ibc"
+    path: "./chaincode/cc_ibc"
+    channel: "detran-channel"
+    lang: "go"
+    version: "1.0"
+    sequence: 1
+    port: 7102
+    endorsement_policy: "OR('DetranMSP.member')"
