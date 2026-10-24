@@ -1,0 +1,65 @@
+/*
+Configuração do módulo Fabric do relayer: é o formato dos blocos "chain" e
+"prover" do relayer/configs/chains/fabric_chain_0.json. O config.pb.go é
+gerado a partir daqui com o buf (proto/buf.gen.gogo.yaml).
+*/
+syntax = "proto3";
+package relayer.chains.fabric.config;
+
+import "gogoproto/gogo.proto";
+
+option go_package = "github.com/rianvalcanaia/ic-detran/relayer/chains/fabric";
+option (gogoproto.goproto_getters_all) = false;
+
+// ChainConfig diz ao relayer como falar com o Fabric e em quem o client
+// fabric-msp vai confiar. MSPInfos e ChaincodeInfo são estáticos: vêm de
+// arquivos gerados pelo gen-fabric-config, e não são descobertos na rede.
+message ChainConfig {
+  // onde está o cc_ibc
+  string chain_id = 1;
+  string channel_id = 2;
+  string chaincode_name = 3;
+
+  // conexão com o peer (fabric-gateway, com TLS)
+  string gateway_endpoint = 4;
+  string tls_ca_cert_path = 5;
+  string gateway_host_override = 6;
+
+  // identidade com que o relayer assina as transações
+  string msp_id = 7;
+  string cert_path = 8;
+  string key_path = 9;
+
+  // em quem o client fabric-msp confia (vai para o ClientState inicial)
+  repeated MSPInfoConfig msp_infos = 10;
+  ChaincodeInfoConfig chaincode_info = 11;
+
+  uint64 average_block_time_msec = 12;
+}
+
+// ProverConfig é o bloco "prover" do JSON, separado do ChainConfig como no
+// módulo tendermint. Os dois campos são validados, mas o Prover do Fabric
+// ainda não os usa.
+message ProverConfig {
+  int64 trusting_period_sec = 1;
+  int64 max_clock_drift_sec = 2;
+}
+
+// MSPInfoConfig aponta para os arquivos de uma organização: o MSPConfig
+// serializado e, opcionalmente, a política da própria org. Vira um
+// fabricmsp.MSPInfo.
+message MSPInfoConfig {
+  string msp_id = 1;
+  string config_path = 2;
+  string policy_path = 3;
+}
+
+// ChaincodeInfoConfig identifica o cc_ibc e aponta para os arquivos das
+// políticas de endosso e de IBC. Vira um fabricmsp.ChaincodeInfo.
+message ChaincodeInfoConfig {
+  string path = 1;
+  string name = 2;
+  string version = 3;
+  string endorsement_policy_path = 4;
+  string ibc_policy_path = 5;
+}

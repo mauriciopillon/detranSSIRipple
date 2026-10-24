@@ -1,9 +1,10 @@
-.PHONY: up-fabric down-fabric clean gen-fabric-config
+.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer
 
 FABRIC_DIR=fabric
 YAML_FILE=project_config/detran_BFT.yaml
 DETRAN_ORG_DIR=$(CURDIR)/$(FABRIC_DIR)/network/DetranNetwork/organizations/peerOrganizations/Detran.detran.com
 FABRIC_ARTIFACTS=$(CURDIR)/$(FABRIC_DIR)/artifacts
+RELAYER_DIR=relayer
 
 up-fabric:
 	@echo "Iniciando a rede Hyperledger Fabric..."
@@ -18,6 +19,10 @@ gen-fabric-config:
 		-out "$(FABRIC_ARTIFACTS)" \
 		-msp-id DetranMSP \
 		-endorsement-policy "OR('DetranMSP.member')"
+
+build-relayer:
+	@echo "Compilando o yrly..."
+	@cd $(RELAYER_DIR) && go build -o build/yrly .
 
 down-fabric:
 	@echo "Parando a rede Hyperledger Fabric..."

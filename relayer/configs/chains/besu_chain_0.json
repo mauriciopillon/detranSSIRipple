@@ -1,0 +1,33 @@
+{
+  "chain": {
+    "@type": "/relayer.chains.ethereum.config.ChainConfig",
+    "chain_id": "besu_chain_0",
+    "eth_chain_id": 700001,
+    "rpc_addr": "http://localhost:8545",
+    "signer": {
+      "@type": "/relayer.signers.hd.SignerConfig",
+      "mnemonic": "candy maple cake sugar pudding cream honey rich smooth crumble sweet treat",
+      "path": "m/44'/60'/0'/0/0"
+    },
+    "ibc_address": "0x30753E4A8aad7F8597332E813735Def5dD395028",
+    "average_block_time_msec": 1000,
+    "max_retry_for_inclusion": 5,
+    "gas_estimate_rate": {
+      "numerator": 3,
+      "denominator": 2
+    },
+    "max_gas_limit": 10000000,
+    "tx_type": "legacy",
+    "abi_paths": []
+  },
+  "prover": {
+    "@type": "/relayer.provers.qbft.config.ProverConfig",
+    "consensus_type": "qbft",
+    "trusting_period": "336h",
+    "max_clock_drift": "10m",
+    "refresh_threshold_rate": {
+      "numerator": 2,
+      "denominator": 3
+    }
+  }
+}

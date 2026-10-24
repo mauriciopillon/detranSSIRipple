@@ -1,0 +1,16 @@
+/*
+MsgID do módulo Fabric: como o relayer identifica uma Msg que enviou. No
+Fabric é o id da transação (tx_id) devolvido pelo gateway.
+*/
+syntax = "proto3";
+package relayer.chains.fabric.msgid;
+
+import "gogoproto/gogo.proto";
+
+option go_package = "github.com/rianvalcanaia/ic-detran/relayer/chains/fabric";
+option (gogoproto.goproto_getters_all) = false;
+
+// MsgID guarda o id da transação Fabric de uma Msg enviada.
+message MsgID {
+  string tx_id = 1;
+}
