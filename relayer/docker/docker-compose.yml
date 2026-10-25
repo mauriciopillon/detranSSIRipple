@@ -1,0 +1,26 @@
+# ==============================================================================
+# Relayer em container Fabric<->Besu
+# ==============================================================================
+
+name: detran-relayer
+
+services:
+  relayer_fabric_besu:
+    container_name: relayer_fabric_besu
+    image: detran-relayer:local
+    # imagem local, gerada por make build-relayer-image
+    pull_policy: never
+    network_mode: host
+    # usuario do host, para os arquivos do home continuarem dele
+    user: "${RELAYER_UID:-1000}:${RELAYER_GID:-1000}"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      RLY_HOME: ${PROJETO:?PROJETO nao definido}/relayer/home/fabric_besu
+      RELAY_PATH: ${RELAY_PATH:-fabric_detran-besu_chain-consulta}
+      RELAY_INTERVAL: ${RELAY_INTERVAL:-5s}
+      RELAY_LOG: ${RELAY_LOG:-summary}
+      RELAY_HEARTBEAT: ${RELAY_HEARTBEAT:-12}
+    volumes:
+      - ${PROJETO}/relayer/home:${PROJETO}/relayer/home
+      - ${PROJETO}/fabric/artifacts:${PROJETO}/fabric/artifacts:ro

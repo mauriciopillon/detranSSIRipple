@@ -1,4 +1,6 @@
-.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp besu-deploy-consulta yui-ibc-deps handshake-fabric-besu
+.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp besu-deploy-consulta yui-ibc-deps handshake-fabric-besu \
+	channel-consulta channel-mock teste-mensagens \
+	build-relayer-image up-relayer down-relayer logs-relayer
 
 FABRIC_DIR=fabric
 BESU_DIR=besu
@@ -12,6 +14,16 @@ FABRIC_ARTIFACTS=$(CURDIR)/$(FABRIC_DIR)/artifacts
 
 BESU_COMPOSE=docker compose -f $(BESU_DIR)/docker/docker-compose.yml
 BESU_ENV=NETWORK_NAME=besu_chain RPC_URL=http://127.0.0.1:8545 MNEMONIC_INDEX=0
+
+FABRIC_SCRIPTS=$(RELAYER_DIR)/scripts/fabric_besu
+INVOCAR=FABRIC_LOGGING_SPEC=ERROR $(FABRIC_DIR)/identidades/invocar.sh svc-detran
+# chaincodes que podem enviar pela porta detran do cc_ibc
+REMETENTES=cc_transferencia
+
+# relayer em container: home e artefatos montados no mesmo caminho do host
+RELAYER_IMAGE=ic-detran-relayer:local
+RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell id -g) \
+	docker compose -f $(RELAYER_DIR)/docker/docker-compose.yml
 
 # ========================== Fabric =========================
 up-fabric:
@@ -39,6 +51,30 @@ build-relayer:
 
 handshake-fabric-besu: build-relayer gen-fabric-config
 	@$(RELAYER_DIR)/scripts/fabric_besu/handshake.sh
+
+# porta detran do cc_ibc + channel detran <-> ConsultaPartesTeste (path de consulta)
+channel-consulta:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
+	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_besu_consulta_path.json \
+		MSG_PATH_NAME=fabric_detran-besu_chain-consulta $(FABRIC_SCRIPTS)/mensagens.sh
+
+# channel detran <-> IBCMockApp (testes do app de mensagens)
+channel-mock:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
+	@$(FABRIC_SCRIPTS)/mensagens.sh
+
+build-relayer-image:
+	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
+
+# relay continuo do path de consulta (depois do handshake e do channel-consulta)
+up-relayer:
+	@$(RELAYER_COMPOSE) up --detach
+
+down-relayer:
+	@$(RELAYER_COMPOSE) down
+
+logs-relayer:
+	@$(RELAYER_COMPOSE) logs --follow
 
 # ========================== Besu =========================
 up-besu:

@@ -1,0 +1,25 @@
+# contexto = raiz do repositorio; so entra o que o build usa
+*
+
+# modulos referenciados por replace
+!src_codes/yui-relayer
+!src_codes/ethereum-ibc-relay-chain
+!src_codes/ibc-hd-signer
+!src_codes/besu-ibc-relay-prover
+!src_codes/hyperledger-fabric-msp
+!src_codes/cosmos-yui-app
+
+# codigo do relayer
+!relayer/go.mod
+!relayer/go.sum
+!relayer/main.go
+!relayer/altura.go
+!relayer/chains
+!relayer/scripts/utils.sh
+!relayer/docker/docker-entrypoint.sh
+!relayer/docker/relay-log.jq
+
+# dentro do que foi liberado, deixa de fora o que nao serve ao build
+**/.git
+**/node_modules
+**/build
