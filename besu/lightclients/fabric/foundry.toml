@@ -1,0 +1,29 @@
+[profile.default]
+src = "src"
+out = "out"
+test = "test"
+libs = ["../../../src_codes"]
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+# Mesmo fork do genesis de besu_chain_0 (até Cancun): sem isso o EVM de
+# teste do Foundry vem com o precompile P256VERIFY (Osaka) e o P256.sol do
+# OpenZeppelin nunca exercita o caminho em Solidity puro, que é o único que
+# existe no Besu. Os testes de gas sairiam bem mais baratos do que a rede.
+evm_version = "cancun"
+
+# forge-std, yui-ibc-solidity e openzeppelin vem dos submodulos em src_codes
+remappings = [
+    "forge-std/=../../../src_codes/forge-std/src/",
+    "yui-ibc-solidity/=../../../src_codes/yui-ibc-solidity/contracts/",
+    "@openzeppelin/contracts/=../../../src_codes/openzeppelin-contracts/contracts/",
+]
+
+# fixtures hex geradas por
+# src_codes/cosmos-yui-app/lightclients/fabric-msp/cmd/gen-sol-fixtures
+fs_permissions = [{ access = "read", path = "./test/fixtures" }]
+
+# casts int64/uint64/int32 do wire format protobuf são intencionais
+# (complemento de dois), o lint de unsafe-typecast só gera ruído aqui.
+[lint]
+lint_on_build = false
