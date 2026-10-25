@@ -10,3 +10,12 @@
 [submodule "src_codes/besu-ibc-relay-prover"]
 	path = src_codes/besu-ibc-relay-prover
 	url = https://github.com/RianValcanaia/besu-ibc-relay-prover.git
+[submodule "src_codes/yui-ibc-solidity"]
+	path = src_codes/yui-ibc-solidity
+	url = https://github.com/hyperledger-labs/yui-ibc-solidity.git
+[submodule "src_codes/openzeppelin-contracts"]
+	path = src_codes/openzeppelin-contracts
+	url = https://github.com/OpenZeppelin/openzeppelin-contracts.git
+[submodule "src_codes/forge-std"]
+	path = src_codes/forge-std
+	url = https://github.com/foundry-rs/forge-std.git
