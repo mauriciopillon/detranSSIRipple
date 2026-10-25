@@ -12,8 +12,9 @@ encanamento:
     selfAwareClientKeeper (self_client.go), que ensina o ibc-go a validar o
     client fabric-msp que a outra chain tem deste Fabric.
 
-Junto com os keepers ficam o BankKeeper (saldos do ICS-20) e os stores de
-pacotes enviados e recebidos, que o relayer consulta.
+Junto com os keepers ficam o BankKeeper (saldos do ICS-20), os stores de
+pacotes enviados e recebidos, que o relayer consulta, e o AckStore do app de
+mensagens (mensagens.go).
 */
 package ibcadapter
 
@@ -72,10 +73,12 @@ type Keeper struct {
 
 	CapabilityKeeper *capabilitykeeper.Keeper
 	transferScope    capabilitykeeper.ScopedKeeper
+	mensagensScope   capabilitykeeper.ScopedKeeper
 
 	Bank     BankKeeper
 	Sent     SentPacketStore
 	Received ReceivedPacketStore
+	Acks     AckStore
 }
 
 // NewKeeper cria todos os keepers sobre o multistore e faz o que um genesis
@@ -91,6 +94,7 @@ func NewKeeper(cdc codec.BinaryCodec, ms storetypes.MultiStore, keys map[string]
 	capKeeper := capabilitykeeper.NewKeeper(cdc, keys[StoreKeyCapability], memKeys[MemStoreKeyCapability])
 	scopedIBC := capKeeper.ScopeToModule(exported.ModuleName)
 	scopedTransfer := capKeeper.ScopeToModule(ibctransfertypes.ModuleName)
+	scopedMensagens := capKeeper.ScopeToModule(ModuloMensagens)
 	capKeeper.Seal()
 
 	noopParamSubspace := noopParamSubspace{}
@@ -116,9 +120,11 @@ func NewKeeper(cdc codec.BinaryCodec, ms storetypes.MultiStore, keys map[string]
 		PortKeeper:       &portKeeper,
 		CapabilityKeeper: capKeeper,
 		transferScope:    scopedTransfer,
+		mensagensScope:   scopedMensagens,
 		Bank:             NewBankKeeper(bankDB),
 		Sent:             NewSentPacketStore(bankDB),
 		Received:         NewReceivedPacketStore(bankDB),
+		Acks:             NewAckStore(bankDB),
 	}
 
 	// GetParams (client e connection) e GetNextXSequence (client/
@@ -189,11 +195,13 @@ func (k *Keeper) BindTransferPort(ctx sdk.Context) error {
 	return k.transferScope.ClaimCapability(ctx, capability, host.PortPath(ibctransfertypes.PortID))
 }
 
-// SetupRouter cria o router de portas com a rota transfer -> TransferApp e o
-// sela, como o ibckeeper.Keeper.SetRouter do ibc-go.
-func (k *Keeper) SetupRouter() {
+// SetupRouter cria o router de portas com as rotas transfer -> TransferApp e
+// mensagens -> MensagemApp e o sela, como o ibckeeper.Keeper.SetRouter do
+// ibc-go. emitir recebe os eventos do app de mensagens (pode ser nil).
+func (k *Keeper) SetupRouter(emitir Emissor) {
 	rtr := porttypes.NewRouter()
 	rtr.AddRoute(ibctransfertypes.ModuleName, TransferApp{Scope: k.transferScope, Bank: k.Bank})
+	rtr.AddRoute(ModuloMensagens, MensagemApp{Scope: k.mensagensScope, Acks: k.Acks, Emitir: emitir})
 	k.PortKeeper.Router = rtr
 	k.Router = rtr
 	k.Router.Seal()

@@ -3,8 +3,9 @@ cc_ibc: chaincode que coloca o núcleo do IBC (ibc-go v8.2.1) dentro do
 Hyperledger Fabric.
 
 O Fabric não tem IBC nativo. Este chaincode roda os keepers reais do ibc-go
-(clients, connections, channels) e uma aplicação ICS-20 própria, e expõe cada
-mensagem IBC como uma transação Fabric. O relayer chama essas transações pelo
+(clients, connections, channels), uma aplicação ICS-20 própria e o app de
+mensagens do Detran (mensagens.go), e expõe cada mensagem IBC como uma
+transação Fabric. O relayer chama essas transações pelo
 fabric-gateway.
 
 Como funciona uma chamada:
@@ -91,7 +92,7 @@ func newKeeper(stub shim.ChaincodeStubInterface) (*ibcadapter.Keeper, sdk.Contex
 
 	seqValue, seqTimestamp := currentSequence(stub)
 	k := ibcadapter.NewKeeper(cdc, ms, keys, memKeys, seqValue, seqTimestamp, db)
-	k.SetupRouter()
+	k.SetupRouter(stub.SetEvent)
 
 	ctx := sdk.NewContext(ms, cmtproto.Header{ChainID: FabricChainID, Height: int64(seqValue) + 1, Time: time.Now()}, false, log.NewNopLogger())
 
@@ -300,7 +301,7 @@ func (s *SmartContract) ChannelOpenConfirm(ctx contractapi.TransactionContextInt
 }
 
 // RecvPacket (MsgRecvPacket) recebe um pacote da outra chain, depois que o
-// light client verifica a prova, e o entrega ao ICS-20.
+// light client verifica a prova, e o entrega ao app dono da porta.
 func (s *SmartContract) RecvPacket(ctx contractapi.TransactionContextInterface, msgB64 string) (string, error) {
 	var msg channeltypes.MsgRecvPacket
 	if err := decodeArg(msgB64, &msg); err != nil {
@@ -315,7 +316,8 @@ func (s *SmartContract) RecvPacket(ctx contractapi.TransactionContextInterface, 
 }
 
 // Acknowledgement (MsgAcknowledgement) processa o ack de um pacote que esta
-// chain enviou; se o ack for de erro, os tokens voltam ao remetente.
+// chain enviou: no ICS-20, ack de erro devolve os tokens; no app de
+// mensagens, o ack fica guardado para o QueryAck.
 func (s *SmartContract) Acknowledgement(ctx contractapi.TransactionContextInterface, msgB64 string) (string, error) {
 	var msg channeltypes.MsgAcknowledgement
 	if err := decodeArg(msgB64, &msg); err != nil {
@@ -330,7 +332,8 @@ func (s *SmartContract) Acknowledgement(ctx contractapi.TransactionContextInterf
 }
 
 // Timeout (MsgTimeout) trata um pacote enviado que não foi recebido a tempo:
-// os tokens voltam ao remetente.
+// no ICS-20 os tokens voltam ao remetente; no app de mensagens a sequência
+// fica TIMEOUT.
 func (s *SmartContract) Timeout(ctx contractapi.TransactionContextInterface, msgB64 string) (string, error) {
 	var msg channeltypes.MsgTimeout
 	if err := decodeArg(msgB64, &msg); err != nil {

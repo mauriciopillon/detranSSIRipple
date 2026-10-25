@@ -11,7 +11,7 @@ import (
 
 // Cliente do cc_ibc por C2C
 //
-// Interface esperada do cc_ibc (app de mensagens da task T11):
+// Interface do cc_ibc, app de mensagens, cc_ibc/mensagens.go:
 //   SendPacket(porta, canal, dadosBase64, timeoutTimestampNs) -> sequencia
 //   QueryAck(porta, canal, sequencia) -> {"estado": PENDENTE|ACK|TIMEOUT, "ack": base64}
 

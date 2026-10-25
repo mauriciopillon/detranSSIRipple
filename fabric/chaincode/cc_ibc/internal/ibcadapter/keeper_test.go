@@ -48,7 +48,7 @@ func newTestKeeper(t *testing.T) (*ibcadapter.Keeper, sdk.Context) {
 	ms := fabricstore.NewMultiStore(db, keys, memKeys)
 
 	k := ibcadapter.NewKeeper(cdc, ms, keys, memKeys, 0, 0, db)
-	k.SetupRouter()
+	k.SetupRouter(nil)
 
 	ctx := sdk.NewContext(ms, cmtproto.Header{ChainID: "fabric-msp-channel-all", Time: time.Now()}, false, log.NewNopLogger())
 	return k, ctx
