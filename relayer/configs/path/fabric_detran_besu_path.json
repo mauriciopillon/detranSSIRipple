@@ -9,7 +9,7 @@
     "version": "ics20-1"
   },
   "dst": {
-    "chain-id": "besu_chain_0",
+    "chain-id": "besu_chain",
     "client-id": "",
     "connection-id": "",
     "channel-id": "",

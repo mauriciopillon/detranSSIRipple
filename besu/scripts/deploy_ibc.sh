@@ -5,7 +5,7 @@
 # dos contratos num unico script
 #
 # Como usar:
-#   NETWORK_NAME=besu_chain_0 \
+#   NETWORK_NAME=besu_chain \
 #   RPC_URL=http://127.0.0.1:8545 \
 #   MNEMONIC_INDEX=0 \
 #   ./deploy_ibc.sh

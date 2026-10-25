@@ -1,4 +1,4 @@
-.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp yui-ibc-deps
+.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp yui-ibc-deps handshake-fabric-besu
 
 FABRIC_DIR=fabric
 BESU_DIR=besu
@@ -11,7 +11,7 @@ YAML_FILE=project_config/detran_BFT.yaml
 FABRIC_ARTIFACTS=$(CURDIR)/$(FABRIC_DIR)/artifacts
 
 BESU_COMPOSE=docker compose -f $(BESU_DIR)/docker/docker-compose.yml
-BESU_ENV=NETWORK_NAME=besu_chain_0 RPC_URL=http://127.0.0.1:8545 MNEMONIC_INDEX=0
+BESU_ENV=NETWORK_NAME=besu_chain RPC_URL=http://127.0.0.1:8545 MNEMONIC_INDEX=0
 
 # ========================== Fabric =========================
 up-fabric:
@@ -37,13 +37,16 @@ build-relayer:
 	@echo "Compilando o yrly..."
 	@cd $(RELAYER_DIR) && go build -o build/yrly .
 
+handshake-fabric-besu: build-relayer gen-fabric-config
+	@$(RELAYER_DIR)/scripts/fabric_besu/handshake.sh
+
 # ========================== Besu =========================
 up-besu:
-	@echo "Subindo a besu_chain_0..."
+	@echo "Subindo a besu_chain..."
 	@$(BESU_COMPOSE) up --build --detach --wait
 
 down-besu:
-	@echo "Parando a besu_chain_0..."
+	@echo "Parando a besu_chain..."
 	@$(BESU_COMPOSE) down
 
 # instala as dependencias do yui-ibc-solidity 

@@ -4,7 +4,7 @@
 # IBCHandler deployado, e registro do client type "fabric-msp".
 #
 # Como usar (depois de deploy_ibc.sh já ter rodado):
-#   NETWORK_NAME=besu_chain_0 \
+#   NETWORK_NAME=besu_chain \
 #   RPC_URL=http://127.0.0.1:8545 \
 #   MNEMONIC_INDEX=0 \
 #   ./deploy_fabric_msp_client.sh

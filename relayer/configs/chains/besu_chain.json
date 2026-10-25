@@ -1,7 +1,7 @@
 {
   "chain": {
     "@type": "/relayer.chains.ethereum.config.ChainConfig",
-    "chain_id": "besu_chain_0",
+    "chain_id": "besu_chain",
     "eth_chain_id": 700001,
     "rpc_addr": "http://localhost:8545",
     "signer": {

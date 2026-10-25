@@ -20,8 +20,6 @@ RUN mkdir -p /opt/besu
 # copia os scripts necessarios para inicializacao e configuracao da chain.
 COPY scripts/init_chain.sh \
 	scripts/utils.sh \
-	scripts/transfer_ics20.sh \
-	scripts/balance_ics20.sh \
 	docker/docker-entrypoint.sh \
 	/opt/besu/
 

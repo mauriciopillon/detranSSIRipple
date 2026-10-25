@@ -2,7 +2,7 @@
 # Bootstrap chain besu, somente 1 validados
 #
 # Como usar:
-#   NETWORK_NAME=besu_chain_0 \
+#   NETWORK_NAME=besu_chain \
 #   CHAIN_ID=700001 \
 #   RELAYER_ADDRESS=0x627306090abaB3A6e1400e9345bC60c78a8BEf57 \
 #   RELAYER_PRIVATE_KEY=c87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3 \
