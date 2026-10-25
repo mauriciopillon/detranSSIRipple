@@ -127,6 +127,32 @@ func (s *SmartContract) GetVeiculo(
 	return lerVeiculo(ctx, placa)
 }
 
+// Lista todos os veiculos (chaves VEICULO:*), para o front
+func (s *SmartContract) ListarVeiculos(
+	ctx contractapi.TransactionContextInterface,
+) ([]*Veiculo, error) {
+	// ';' e o caractere seguinte a ':', entao o intervalo pega so VEICULO:*
+	iter, err := ctx.GetStub().GetStateByRange("VEICULO:", "VEICULO;")
+	if err != nil {
+		return nil, fmt.Errorf("erro ao ler o ledger: %v", err)
+	}
+	defer iter.Close()
+
+	veiculos := []*Veiculo{}
+	for iter.HasNext() {
+		kv, err := iter.Next()
+		if err != nil {
+			return nil, fmt.Errorf("erro ao ler o ledger: %v", err)
+		}
+		var v Veiculo
+		if err := json.Unmarshal(kv.Value, &v); err != nil {
+			return nil, fmt.Errorf("erro ao desserializar veiculo %s: %v", kv.Key, err)
+		}
+		veiculos = append(veiculos, &v)
+	}
+	return veiculos, nil
+}
+
 // Tranca o veiculo para um pedido de transferencia para evitar vender duas vezes,
 // confere o dono e a situacao e devolve a CRLV vigente.
 func (s *SmartContract) ReservarParaTransferencia(

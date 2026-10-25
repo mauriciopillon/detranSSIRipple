@@ -228,6 +228,32 @@ func (s *SmartContract) ConsultarPedido(
 	return lerPedido(ctx, pedidoID)
 }
 
+// Lista todos os pedidos (chaves PEDIDO:*), para o front
+func (s *SmartContract) ListarPedidos(
+	ctx contractapi.TransactionContextInterface,
+) ([]*PedidoTransferencia, error) {
+	// ';' e o caractere seguinte a ':', entao o intervalo pega so PEDIDO:*
+	iter, err := ctx.GetStub().GetStateByRange("PEDIDO:", "PEDIDO;")
+	if err != nil {
+		return nil, fmt.Errorf("erro ao ler o ledger: %v", err)
+	}
+	defer iter.Close()
+
+	pedidos := []*PedidoTransferencia{}
+	for iter.HasNext() {
+		kv, err := iter.Next()
+		if err != nil {
+			return nil, fmt.Errorf("erro ao ler o ledger: %v", err)
+		}
+		var p PedidoTransferencia
+		if err := json.Unmarshal(kv.Value, &p); err != nil {
+			return nil, fmt.Errorf("erro ao desserializar pedido %s: %v", kv.Key, err)
+		}
+		pedidos = append(pedidos, &p)
+	}
+	return pedidos, nil
+}
+
 // Devolve o pedido que enviou o pacote (canal, sequencia); o servico usa ao receber
 // o evento AckRecebido do cc_ibc
 func (s *SmartContract) PedidoPorSequencia(

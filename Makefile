@@ -1,6 +1,7 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp besu-deploy-consulta yui-ibc-deps handshake-fabric-besu \
 	channel-consulta channel-mock fluxo-feliz teste-mensagens \
-	build-relayer-image up-relayer down-relayer logs-relayer
+	build-relayer-image up-relayer down-relayer logs-relayer \
+	up-front down-front
 
 FABRIC_DIR=fabric
 BESU_DIR=besu
@@ -24,6 +25,11 @@ REMETENTES=cc_transferencia
 RELAYER_IMAGE=detran-relayer:local
 RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell id -g) \
 	docker compose -f $(RELAYER_DIR)/docker/docker-compose.yml
+
+# front minimo (frontend/): pagina e API em http://localhost:$(FRONT_PORT)
+FRONT_PORT=50000
+FRONT_COMPOSE=PROJETO=$(CURDIR) FRONT_UID=$(shell id -u) FRONT_GID=$(shell id -g) FRONT_PORT=$(FRONT_PORT) \
+	docker compose -f frontend/docker-compose.yml
 
 # ========================== Fabric =========================
 up-fabric:
@@ -108,6 +114,14 @@ fluxo-feliz:
 teste-mensagens:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
 	@$(FABRIC_SCRIPTS)/teste_mensagens.sh
+
+# ========================== Front =========================
+up-front:
+	@$(FRONT_COMPOSE) up --detach --build
+	@echo "Front disponivel em http://localhost:$(FRONT_PORT)"
+
+down-front:
+	@$(FRONT_COMPOSE) down
 
 clean:
 	@echo "Limpando arquivos"

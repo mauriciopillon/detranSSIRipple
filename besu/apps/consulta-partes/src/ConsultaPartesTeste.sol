@@ -38,6 +38,9 @@ contract ConsultaPartesTeste is IBCAppBase, Ownable {
     mapping(string => RegistroVC) public registroVC;
 
     event ConsultaRespondida(string pedidoID, uint64 sequencia);
+    // registro gravado; o front lista DIDs e VCs pelos logs (mappings nao enumeram)
+    event DIDGravado(string did, bool ativo, string hashDoc);
+    event VCGravada(string id, bool ativa, string emissor);
 
     error VersaoInvalida(string versao);
     error OrdemInvalida();
@@ -58,12 +61,14 @@ contract ConsultaPartesTeste is IBCAppBase, Ownable {
         _exigirSemEscape(did);
         _exigirSemEscape(hashDoc);
         registroDID[did] = RegistroDID(ativo, hashDoc);
+        emit DIDGravado(did, ativo, hashDoc);
     }
 
     function setVC(string calldata id, bool ativa, string calldata emissor) external onlyOwner {
         _exigirSemEscape(id);
         _exigirSemEscape(emissor);
         registroVC[id] = RegistroVC(ativa, emissor);
+        emit VCGravada(id, ativa, emissor);
     }
 
     // ============== IBC ==============

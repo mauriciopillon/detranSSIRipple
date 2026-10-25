@@ -114,6 +114,15 @@ contract ConsultaPartesTesteTest is Test {
         app.onRecvPacket(_pacote('{"pedidoID":"TRF-1","dids":null,"vcs":null}'), address(0));
     }
 
+    function test_RegistroEmiteEventos() public {
+        vm.expectEmit(address(app));
+        emit ConsultaPartesTeste.DIDGravado(DID_VENDEDOR, true, "0xaaa");
+        app.setDID(DID_VENDEDOR, true, "0xaaa");
+        vm.expectEmit(address(app));
+        emit ConsultaPartesTeste.VCGravada("crlv-1", false, DID_DETRAN);
+        app.setVC("crlv-1", false, DID_DETRAN);
+    }
+
     function test_SoODonoGravaORegistro() public {
         vm.prank(address(0xBEEF));
         vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, address(0xBEEF)));

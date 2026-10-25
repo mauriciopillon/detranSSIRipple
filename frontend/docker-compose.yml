@@ -1,0 +1,31 @@
+# ==============================================================================
+# Front minimo do Detran
+# ==============================================================================
+#
+# Rede: network_mode host, como o relayer (peer em localhost:7012, Besu em
+# localhost:8545); a pagina fica em http://localhost:${FRONT_PORT:-50000}.
+# Le, sem escrever, a identidade svc-detran e a CA de TLS do peer
+# (fabric/network), o endereco do ConsultaPartesTeste (besu/deployments) e o
+# channel de consulta (relayer/home), montados no mesmo caminho do host.
+#
+# Uso pelo Makefile (que exporta PROJETO e o usuario do host):
+#   make up-front / make down-front
+
+name: detran-front
+
+services:
+  front:
+    container_name: detran_front
+    build: .
+    image: detran-front:local
+    network_mode: host
+    # usuario do host: a chave do svc-detran so e legivel pelo dono
+    user: "${FRONT_UID:-1000}:${FRONT_GID:-1000}"
+    restart: unless-stopped
+    environment:
+      PROJETO: ${PROJETO:?PROJETO nao definido}
+      PORT: ${FRONT_PORT:-50000}
+    volumes:
+      - ${PROJETO}/fabric/network:${PROJETO}/fabric/network:ro
+      - ${PROJETO}/besu/deployments:${PROJETO}/besu/deployments:ro
+      - ${PROJETO}/relayer/home:${PROJETO}/relayer/home:ro

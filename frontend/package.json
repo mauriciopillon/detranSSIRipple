@@ -1,0 +1,15 @@
+{
+  "name": "detran-front",
+  "version": "0.1.0",
+  "private": true,
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "1.12.5",
+    "@hyperledger/fabric-gateway": "1.7.1",
+    "ethers": "6.13.5",
+    "express": "4.21.2"
+  }
+}

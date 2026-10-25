@@ -12,12 +12,14 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"sort"
 	"testing"
 	"time"
 
 	"github.com/hyperledger/fabric-chaincode-go/v2/pkg/cid"
 	"github.com/hyperledger/fabric-chaincode-go/v2/shim"
 	"github.com/hyperledger/fabric-contract-api-go/v2/contractapi"
+	"github.com/hyperledger/fabric-protos-go-apiv2/ledger/queryresult"
 	"github.com/hyperledger/fabric-protos-go-apiv2/msp"
 	"github.com/hyperledger/fabric-protos-go-apiv2/peer"
 	"google.golang.org/protobuf/proto"
@@ -60,6 +62,41 @@ func (s *Stub) PutState(chave string, valor []byte) error {
 }
 
 func (s *Stub) DelState(chave string) error { delete(s.Estado, chave); return nil }
+
+// GetStateByRange devolve as chaves de [inicio, fim) em ordem, como o peer
+func (s *Stub) GetStateByRange(inicio, fim string) (shim.StateQueryIteratorInterface, error) {
+	var chaves []string
+	for k := range s.Estado {
+		if k >= inicio && (fim == "" || k < fim) {
+			chaves = append(chaves, k)
+		}
+	}
+	sort.Strings(chaves)
+	it := &iterador{}
+	for _, k := range chaves {
+		it.itens = append(it.itens, &queryresult.KV{Key: k, Value: s.Estado[k]})
+	}
+	return it, nil
+}
+
+// iterador sobre um resultado ja calculado do GetStateByRange
+type iterador struct {
+	itens []*queryresult.KV
+	pos   int
+}
+
+func (it *iterador) HasNext() bool { return it.pos < len(it.itens) }
+
+func (it *iterador) Next() (*queryresult.KV, error) {
+	if !it.HasNext() {
+		return nil, fmt.Errorf("iterador sem itens")
+	}
+	kv := it.itens[it.pos]
+	it.pos++
+	return kv, nil
+}
+
+func (it *iterador) Close() error { return nil }
 
 func (s *Stub) GetTxID() string { return s.TxID }
 

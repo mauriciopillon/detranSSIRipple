@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Detran</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+    <link href="css/style.css" rel="stylesheet">
+</head>
+<body>
+<nav class="navbar-detran">
+    <span class="marca"><i class="fa-solid fa-car-side"></i> Detran</span>
+    <div class="seletor-area">
+        <button class="area-btn ativo" data-area="veiculos"><i class="fa-solid fa-car"></i> Veículos</button>
+        <button class="area-btn" data-area="identidades"><i class="fa-solid fa-id-card"></i> Identidades</button>
+        <button class="area-btn" data-area="transferencias"><i class="fa-solid fa-right-left"></i> Transferências</button>
+    </div>
+</nav>
+
+<div class="app">
+    <!-- ===================== barras laterais ===================== -->
+    <aside class="sidebar" data-area="veiculos">
+        <div class="sidebar-titulo">Veículos</div>
+        <a class="sidebar-link ativo" data-painel="veiculo-cadastrar"><i class="fa-solid fa-circle-plus"></i> Cadastrar veículo</a>
+        <a class="sidebar-link" data-painel="veiculo-listar"><i class="fa-solid fa-list"></i> Listar veículos</a>
+    </aside>
+    <aside class="sidebar d-none" data-area="identidades">
+        <div class="sidebar-titulo">Identidades</div>
+        <a class="sidebar-link ativo" data-painel="did-cadastrar"><i class="fa-solid fa-user-plus"></i> Cadastrar DID</a>
+        <a class="sidebar-link" data-painel="vc-cadastrar"><i class="fa-solid fa-certificate"></i> Cadastrar VC</a>
+        <a class="sidebar-link" data-painel="did-listar"><i class="fa-solid fa-users"></i> Listar DIDs</a>
+        <a class="sidebar-link" data-painel="vc-listar"><i class="fa-solid fa-list-check"></i> Listar VCs</a>
+    </aside>
+    <aside class="sidebar d-none" data-area="transferencias">
+        <div class="sidebar-titulo">Transferências</div>
+        <a class="sidebar-link ativo" data-painel="config"><i class="fa-solid fa-gear"></i> Configurar processo</a>
+        <a class="sidebar-link" data-painel="pedido-solicitar"><i class="fa-solid fa-file-signature"></i> Solicitar transferência</a>
+        <a class="sidebar-link" data-painel="pedido-listar"><i class="fa-solid fa-list"></i> Listar pedidos</a>
+    </aside>
+
+    <main class="conteudo">
+        <!-- ===================== Veiculos ===================== -->
+        <section class="painel ativo" id="veiculo-cadastrar">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fa-solid fa-circle-plus"></i> Cadastrar veículo</h5>
+                <form id="form-veiculo" class="vstack gap-3">
+                    <div class="row g-3">
+                        <div class="col-md-6"><label class="form-label">Placa</label><input class="form-control" name="placa" placeholder="Ex.: ABC1D23" required></div>
+                        <div class="col-md-6"><label class="form-label">Modelo</label><input class="form-control" name="modelo" placeholder="Ex.: Onix" required></div>
+                        <div class="col-md-6"><label class="form-label">Ano de fabricação</label><input class="form-control" name="anoFabricacao" type="number" min="1900" required></div>
+                        <div class="col-md-6"><label class="form-label">Cor</label><input class="form-control" name="cor" required></div>
+                        <div class="col-md-6"><label class="form-label">DID do proprietário</label><input class="form-control" name="didProprietario" list="lista-dids" required></div>
+                        <div class="col-md-6"><label class="form-label">Id da VC da CRLV</label><input class="form-control" name="vcCRLVID" list="lista-vcs" required></div>
+                    </div>
+                    <button class="btn btn-primary">Cadastrar</button>
+                    <div class="resultado"></div>
+                </form>
+            </div></div>
+        </section>
+
+        <section class="painel" id="veiculo-listar">
+            <div class="card"><div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="card-title mb-0"><i class="fa-solid fa-list"></i> Veículos</h5>
+                    <button class="btn btn-sm btn-outline-secondary" data-acao="listar-veiculos"><i class="fa-solid fa-rotate"></i> Atualizar</button>
+                </div>
+                <div class="table-responsive"><table class="table table-sm align-middle">
+                    <thead><tr><th>Placa</th><th>Modelo</th><th>Ano</th><th>Cor</th><th>Proprietário</th><th>CRLV</th><th>Situação</th><th>Pedido aberto</th></tr></thead>
+                    <tbody id="tabela-veiculos"></tbody>
+                </table></div>
+            </div></div>
+        </section>
+
+        <!-- ===================== Identidades ===================== -->
+        <section class="painel" id="did-cadastrar">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fa-solid fa-user-plus"></i> Cadastrar DID</h5>
+                <form id="form-did" class="vstack gap-3">
+                    <div><label class="form-label">DID</label><input class="form-control" name="did" placeholder="Ex.: did:indybesu:ana" required></div>
+                    <div><label class="form-label">Documento do DID</label><textarea class="form-control" name="documento" rows="4" required></textarea>
+                        <div class="form-text">O hash do documento é o que fica no registro e o que o pedido de transferência confere.</div></div>
+                    <label class="form-check"><input class="form-check-input" type="checkbox" name="ativo" checked> <span class="form-check-label">Ativo</span></label>
+                    <button class="btn btn-primary">Gravar DID</button>
+                    <div class="resultado"></div>
+                </form>
+            </div></div>
+        </section>
+
+        <section class="painel" id="vc-cadastrar">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fa-solid fa-certificate"></i> Cadastrar VC</h5>
+                <p class="text-secondary small">Emitida por <code id="did-detran"></code>. Use um id por credencial, por exemplo <code>cnh-ana</code> ou <code>crlv-ABC1D23</code>.</p>
+                <form id="form-vc" class="vstack gap-3">
+                    <div><label class="form-label">Id da VC</label><input class="form-control" name="id" required></div>
+                    <label class="form-check"><input class="form-check-input" type="checkbox" name="ativa" checked> <span class="form-check-label">Ativa (desmarque para revogar)</span></label>
+                    <button class="btn btn-primary">Gravar VC</button>
+                    <div class="resultado"></div>
+                </form>
+            </div></div>
+        </section>
+
+        <section class="painel" id="did-listar">
+            <div class="card"><div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="card-title mb-0"><i class="fa-solid fa-users"></i> DIDs</h5>
+                    <button class="btn btn-sm btn-outline-secondary" data-acao="listar-identidades"><i class="fa-solid fa-rotate"></i> Atualizar</button>
+                </div>
+                <div class="table-responsive"><table class="table table-sm align-middle">
+                    <thead><tr><th>DID</th><th>Ativo</th><th>Hash do documento</th></tr></thead>
+                    <tbody id="tabela-dids"></tbody>
+                </table></div>
+            </div></div>
+        </section>
+
+        <section class="painel" id="vc-listar">
+            <div class="card"><div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="card-title mb-0"><i class="fa-solid fa-list-check"></i> VCs</h5>
+                    <button class="btn btn-sm btn-outline-secondary" data-acao="listar-identidades"><i class="fa-solid fa-rotate"></i> Atualizar</button>
+                </div>
+                <div class="table-responsive"><table class="table table-sm align-middle">
+                    <thead><tr><th>Id</th><th>Ativa</th><th>Emissor</th></tr></thead>
+                    <tbody id="tabela-vcs"></tbody>
+                </table></div>
+            </div></div>
+        </section>
+
+        <!-- ===================== Transferencias ===================== -->
+        <section class="painel" id="config">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fa-solid fa-gear"></i> Configurar processo</h5>
+                <p class="small" id="config-atual"></p>
+                <form id="form-config" class="vstack gap-3">
+                    <div><label class="form-label">Channel da consulta</label><input class="form-control" name="canalIndy">
+                        <div class="form-text">Sugestão lida do relayer (<code>make channel-consulta</code>).</div></div>
+                    <button class="btn btn-primary">Configurar</button>
+                    <div class="resultado"></div>
+                </form>
+            </div></div>
+        </section>
+
+        <section class="painel" id="pedido-solicitar">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fa-solid fa-file-signature"></i> Solicitar transferência</h5>
+                <form id="form-pedido" class="vstack gap-3">
+                    <div><label class="form-label">Veículo</label><select class="form-select" name="placa" id="select-placa" required></select>
+                        <div class="form-text">Só os veículos livres. O vendedor é o dono e a CRLV é a vigente.</div></div>
+                    <div class="row g-3">
+                        <div class="col-md-6"><label class="form-label">DID do comprador</label><input class="form-control" name="didComprador" list="lista-dids" required></div>
+                        <div class="col-md-6"><label class="form-label">Valor (unidades mínimas)</label><input class="form-control" name="valorVeiculo" type="number" min="1" required></div>
+                        <div class="col-md-6"><label class="form-label">CNH do vendedor</label><input class="form-control" name="cnhVendedor" list="lista-vcs" required></div>
+                        <div class="col-md-6"><label class="form-label">CNH do comprador</label><input class="form-control" name="cnhComprador" list="lista-vcs" required></div>
+                        <div class="col-md-6"><label class="form-label">Conta XRPL do vendedor</label><input class="form-control" name="contaXRPLVendedor" value="rVendedor"></div>
+                        <div class="col-md-6"><label class="form-label">Conta XRPL do comprador</label><input class="form-control" name="contaXRPLComprador" value="rComprador"></div>
+                    </div>
+                    <button class="btn btn-primary">Solicitar</button>
+                    <div class="resultado"></div>
+                </form>
+            </div></div>
+        </section>
+
+        <section class="painel" id="pedido-listar">
+            <div class="card"><div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="card-title mb-0"><i class="fa-solid fa-list"></i> Pedidos</h5>
+                    <button class="btn btn-sm btn-outline-secondary" data-acao="listar-pedidos"><i class="fa-solid fa-rotate"></i> Atualizar</button>
+                </div>
+                <div class="table-responsive"><table class="table table-sm align-middle">
+                    <thead><tr><th>Pedido</th><th>Placa</th><th>Vendedor → comprador</th><th>Estado</th><th>Seq</th><th></th></tr></thead>
+                    <tbody id="tabela-pedidos"></tbody>
+                </table></div>
+                <div class="resultado"></div>
+                <div id="detalhe-pedido" class="d-none mt-3">
+                    <h6>Detalhes de <code id="detalhe-id"></code></h6>
+                    <p class="mb-2">Consulta ao Indy: <span id="detalhe-ack"></span></p>
+                    <pre id="detalhe-json" class="detalhe"></pre>
+                </div>
+            </div></div>
+        </section>
+    </main>
+</div>
+
+<datalist id="lista-dids"></datalist>
+<datalist id="lista-vcs"></datalist>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script src="js/api.js"></script>
+<script src="js/veiculos.js"></script>
+<script src="js/identidades.js"></script>
+<script src="js/transferencias.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
