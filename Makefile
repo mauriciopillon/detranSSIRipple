@@ -1,4 +1,4 @@
-.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp yui-ibc-deps handshake-fabric-besu
+.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp besu-deploy-consulta yui-ibc-deps handshake-fabric-besu
 
 FABRIC_DIR=fabric
 BESU_DIR=besu
@@ -61,6 +61,10 @@ besu-deploy-ibc: yui-ibc-deps
 # deploy do contrato fabric-msp-client na besu_chain
 besu-deploy-fabric-msp:
 	@$(BESU_ENV) $(BESU_DIR)/scripts/deploy_fabric_msp_client.sh
+
+# deploy do contrato de teste que responde o ConsultaPartes
+besu-deploy-consulta:
+	@$(BESU_ENV) $(BESU_DIR)/scripts/deploy_consulta_partes.sh
 
 clean:
 	@echo "Limpando arquivos"

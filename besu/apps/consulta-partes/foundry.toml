@@ -1,0 +1,19 @@
+[profile.default]
+src = "src"
+out = "out"
+test = "test"
+libs = ["../../../src_codes"]
+optimizer = true
+optimizer_runs = 200
+# mesmo fork do genesis da besu_chain (ate Cancun)
+evm_version = "cancun"
+
+# forge-std, yui-ibc-solidity e openzeppelin vem dos submodulos em src_codes
+remappings = [
+    "forge-std/=../../../src_codes/forge-std/src/",
+    "yui-ibc-solidity/=../../../src_codes/yui-ibc-solidity/contracts/",
+    "@openzeppelin/contracts/=../../../src_codes/openzeppelin-contracts/contracts/",
+]
+
+[lint]
+lint_on_build = false
