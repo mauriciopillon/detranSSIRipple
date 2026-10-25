@@ -49,9 +49,7 @@ retry() {
 	done
 }
 
-# Registra no home do relayer so os configs das chains do par (o `chains
-# add-dir` registra todos os arquivos da pasta). Os arquivos de
-# relayer/configs/chains se chamam <chain_id>.json.
+# Registra no home do relayer so os configs das chains do par 
 # Uso: add_pair_chains <pasta dos configs> <chain_id>...
 add_pair_chains() {
 	local src="$1" dir id
@@ -60,6 +58,10 @@ add_pair_chains() {
 	for id in "$@"; do
 		cp "$src/$id.json" "$dir/"
 	done
+    
+	if [[ -n "${FABRIC_ARTIFACTS:-}" ]]; then
+		sed -i "s|\${FABRIC_ARTIFACTS}|$FABRIC_ARTIFACTS|g" "$dir"/*.json
+	fi
 	"${RLY[@]}" chains add-dir "$dir"
 	rm -rf "$dir"
 }

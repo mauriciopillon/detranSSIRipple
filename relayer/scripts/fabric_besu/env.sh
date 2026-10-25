@@ -8,6 +8,8 @@ RLY_BINARY="${RLY_BINARY:-$SCRIPT_DIR/../../build/yrly}"
 RLY_HOME="${RLY_HOME:-$SCRIPT_DIR/../../home/fabric_besu}"
 
 CHAINS_DIR="${CHAINS_DIR:-$SCRIPT_DIR/../../configs/chains}"
+
+FABRIC_ARTIFACTS="${FABRIC_ARTIFACTS:-$(cd "$SCRIPT_DIR/../../.." && pwd)/fabric/artifacts}"
 PATH_FILE="${PATH_FILE:-$SCRIPT_DIR/../../configs/path/fabric_detran_besu_path.json}"
 
 FABRIC_CHAIN_ID="${FABRIC_CHAIN_ID:-fabric_detran}"

@@ -5,23 +5,23 @@
     "channel_id": "detran-channel",
     "chaincode_name": "cc_ibc",
     "gateway_endpoint": "localhost:7012",
-    "tls_ca_cert_path": "/home/rcvalcanaia/Desktop/IC/IC_Detran/fabric/artifacts/peer_tls_ca.pem",
+    "tls_ca_cert_path": "${FABRIC_ARTIFACTS}/peer_tls_ca.pem",
     "gateway_host_override": "peer0.Detran.detran.com",
     "msp_id": "DetranMSP",
-    "cert_path": "/home/rcvalcanaia/Desktop/IC/IC_Detran/fabric/artifacts/relayer_cert.pem",
-    "key_path": "/home/rcvalcanaia/Desktop/IC/IC_Detran/fabric/artifacts/relayer_key.pem",
+    "cert_path": "${FABRIC_ARTIFACTS}/relayer_cert.pem",
+    "key_path": "${FABRIC_ARTIFACTS}/relayer_key.pem",
     "msp_infos": [
       {
         "msp_id": "DetranMSP",
-        "config_path": "/home/rcvalcanaia/Desktop/IC/IC_Detran/fabric/artifacts/msp_config.pb"
+        "config_path": "${FABRIC_ARTIFACTS}/msp_config.pb"
       }
     ],
     "chaincode_info": {
       "path": "",
       "name": "cc_ibc",
       "version": "1.0",
-      "endorsement_policy_path": "/home/rcvalcanaia/Desktop/IC/IC_Detran/fabric/artifacts/endorsement_policy.pb",
-      "ibc_policy_path": "/home/rcvalcanaia/Desktop/IC/IC_Detran/fabric/artifacts/ibc_policy.pb"
+      "endorsement_policy_path": "${FABRIC_ARTIFACTS}/endorsement_policy.pb",
+      "ibc_policy_path": "${FABRIC_ARTIFACTS}/ibc_policy.pb"
     },
     "average_block_time_msec": 2000
   },

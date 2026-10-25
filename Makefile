@@ -1,5 +1,5 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp besu-deploy-consulta yui-ibc-deps handshake-fabric-besu \
-	channel-consulta channel-mock teste-mensagens \
+	channel-consulta channel-mock fluxo-feliz teste-mensagens \
 	build-relayer-image up-relayer down-relayer logs-relayer
 
 FABRIC_DIR=fabric
@@ -21,7 +21,7 @@ INVOCAR=FABRIC_LOGGING_SPEC=ERROR $(FABRIC_DIR)/identidades/invocar.sh svc-detra
 REMETENTES=cc_transferencia
 
 # relayer em container: home e artefatos montados no mesmo caminho do host
-RELAYER_IMAGE=ic-detran-relayer:local
+RELAYER_IMAGE=detran-relayer:local
 RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell id -g) \
 	docker compose -f $(RELAYER_DIR)/docker/docker-compose.yml
 
@@ -57,11 +57,6 @@ channel-consulta:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
 	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_besu_consulta_path.json \
 		MSG_PATH_NAME=fabric_detran-besu_chain-consulta $(FABRIC_SCRIPTS)/mensagens.sh
-
-# channel detran <-> IBCMockApp (testes do app de mensagens)
-channel-mock:
-	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
-	@$(FABRIC_SCRIPTS)/mensagens.sh
 
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
@@ -101,6 +96,18 @@ besu-deploy-fabric-msp:
 # deploy do contrato de teste que responde o ConsultaPartes
 besu-deploy-consulta:
 	@$(BESU_ENV) $(BESU_DIR)/scripts/deploy_consulta_partes.sh
+
+# ========================== Testes ==========================
+channel-mock:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
+	@$(FABRIC_SCRIPTS)/mensagens.sh
+
+fluxo-feliz:
+	@$(FABRIC_SCRIPTS)/fluxo_feliz.sh
+
+teste-mensagens:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
+	@$(FABRIC_SCRIPTS)/teste_mensagens.sh
 
 clean:
 	@echo "Limpando arquivos"
