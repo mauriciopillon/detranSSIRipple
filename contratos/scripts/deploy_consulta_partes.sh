@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Deploy do ConsultaPartesTeste (app IBC que simula o Indy na Fase A) na chain
-# besu ja com o IBCHandler, e bind da porta (padrao "detran").
+# Deploy do ConsultaPartesTeste (app IBC que responde o ConsultaPartes no lugar
+# dos registros Indy, ate a T23) na chain ja com o IBCHandler, e bind da porta
+# (padrao "detran").
 #
 # Como usar (depois de deploy_ibc.sh):
-#   NETWORK_NAME=besu_chain \
-#   RPC_URL=http://127.0.0.1:8545 \
+#   NETWORK_NAME=indy_besu \
+#   RPC_URL=http://127.0.0.1:8645 \
 #   MNEMONIC_INDEX=0 \
+#   DEPLOYMENTS_DIR=indy-besu/deployments \
 #   ./deploy_consulta_partes.sh
 
 set -euo pipefail
@@ -16,13 +18,14 @@ source "$SCRIPT_DIR/utils.sh"
 NETWORK_NAME="${NETWORK_NAME:?NETWORK_NAME precisa ser definido}"
 RPC_URL="${RPC_URL:?RPC_URL precisa ser definido}"
 MNEMONIC_INDEX="${MNEMONIC_INDEX:?MNEMONIC_INDEX precisa ser definido}"
+DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:?DEPLOYMENTS_DIR precisa ser definido (pasta deployments da rede)}"
 PORTA="${PORTA:-detran}"
 
 # mesma conta dona do IBCHandler (deploy_ibc.sh): bindPort e onlyOwner
 MNEMONIC="${MNEMONIC:-candy maple cake sugar pudding cream honey rich smooth crumble sweet treat}"
 
-APP_DIR="$SCRIPT_DIR/../apps/consulta-partes"
-OUT_FILE="$SCRIPT_DIR/../deployments/$NETWORK_NAME.json"
+APP_DIR="$SCRIPT_DIR/../consulta-partes"
+OUT_FILE="$DEPLOYMENTS_DIR/$NETWORK_NAME.json"
 
 FORGE_BIN="${FORGE_BIN:-forge}"
 CAST_BIN="${CAST_BIN:-cast}"

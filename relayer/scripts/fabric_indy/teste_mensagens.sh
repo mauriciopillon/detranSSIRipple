@@ -12,7 +12,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
 
 PORTA="${PORTA:-detran}"
-MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-besu_chain-mock}"
+MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-mock}"
 TIMEOUT_CURTO="${TIMEOUT_CURTO:-20}" # segundos do caso 3
 LOG="${LOG:-$RLY_HOME/teste_mensagens.log}"
 
@@ -56,8 +56,8 @@ confere_caso() {
 
 if relayer_em_container; then
 	detail "Parando o relayer em container durante o teste..."
-	docker stop relayer_fabric_besu >/dev/null
-	trap 'detail "Religando o relayer em container..."; docker start relayer_fabric_besu >/dev/null' EXIT
+	docker stop relayer_fabric_indy >/dev/null
+	trap 'detail "Religando o relayer em container..."; docker start relayer_fabric_indy >/dev/null' EXIT
 fi
 infoln "Teste do app de mensagens ($PORTA/$CANAL, log em $LOG)"
 

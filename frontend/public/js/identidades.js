@@ -9,7 +9,7 @@ const Identidades = (() => {
         const tVcs = document.getElementById('tabela-vcs');
         const [dids, vcs] = await Promise.all([apiGet('/api/identidades/dids'), apiGet('/api/identidades/vcs')]);
 
-        if (!dids.ok) linhaVazia(tDids, 3, 'Falha ao ler o registro (Besu no ar?)');
+        if (!dids.ok) linhaVazia(tDids, 3, 'Falha ao ler o registro (Indy-Besu no ar?)');
         else if (dids.dados.length === 0) linhaVazia(tDids, 3, 'Nenhum DID gravado.');
         else {
             tDids.innerHTML = dids.dados.map((d) => `
@@ -21,7 +21,7 @@ const Identidades = (() => {
             preencherDatalist('lista-dids', dids.dados.map((d) => d.did));
         }
 
-        if (!vcs.ok) linhaVazia(tVcs, 3, 'Falha ao ler o registro (Besu no ar?)');
+        if (!vcs.ok) linhaVazia(tVcs, 3, 'Falha ao ler o registro (Indy-Besu no ar?)');
         else if (vcs.dados.length === 0) linhaVazia(tVcs, 3, 'Nenhuma VC gravada.');
         else {
             tVcs.innerHTML = vcs.dados.map((v) => `

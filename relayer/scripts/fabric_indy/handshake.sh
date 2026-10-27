@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Handshake IBC completo Fabric<->Besu:
+# Handshake IBC completo Fabric<->Indy-Besu:
 #   init.sh -> clients.sh -> connection.sh -> channel.sh
 
 set -euo pipefail

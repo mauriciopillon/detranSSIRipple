@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Funcoes dos testes do par Fabric<->Besu
+# Funcoes dos testes do par Fabric<->Indy-Besu
 
 FABRIC_DIR="$(cd "$SCRIPT_DIR/../../../fabric" && pwd)"
 INVOCAR="$FABRIC_DIR/identidades/invocar.sh"
@@ -76,7 +76,7 @@ canal_do_path() {
 
 # true se o relayer em container (make up-relayer) esta rodando
 relayer_em_container() {
-	[[ "$(docker inspect -f '{{.State.Running}}' relayer_fabric_besu 2>/dev/null)" == "true" ]]
+	[[ "$(docker inspect -f '{{.State.Running}}' relayer_fabric_indy 2>/dev/null)" == "true" ]]
 }
 
 # espera o pacote sair de PENDENTE (o relayer em container entrega e traz o

@@ -7,7 +7,7 @@ set -euo pipefail
 # Configuração
 # ==============================================================================
 
-NETWORK_NAME="${NETWORK_NAME:-besu_chain}"
+NETWORK_NAME="${NETWORK_NAME:-indy_besu}"
 
 # define onde os dados da chain serao armazenados dentro do container.
 export HOME_DIR="${HOME_DIR:-/opt/besu/testdata/$NETWORK_NAME}"

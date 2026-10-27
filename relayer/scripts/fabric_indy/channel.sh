@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Abre o channel ICS-04 Fabric<->Besu 
+# Abre o channel ICS-04 Fabric<->Indy-Besu 
 
 set -euo pipefail
 

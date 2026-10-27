@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Cria os clients IBC nas duas chains: hb-qbft no cc_ibc (Fabric verifica o
-# Besu) e fabric-msp no IBCHandler (Besu verifica o Fabric).
+# Cria os clients IBC nas duas chains: hb-qbft no cc_ibc (Fabric verifica a
+# Indy-Besu) e fabric-msp no IBCHandler (Indy-Besu verifica o Fabric).
 
 set -euo pipefail
 

@@ -1,9 +1,9 @@
 {
   "chain": {
     "@type": "/relayer.chains.ethereum.config.ChainConfig",
-    "chain_id": "besu_chain",
-    "eth_chain_id": 700001,
-    "rpc_addr": "http://localhost:8545",
+    "chain_id": "indy_besu",
+    "eth_chain_id": 700002,
+    "rpc_addr": "http://localhost:8645",
     "signer": {
       "@type": "/relayer.signers.hd.SignerConfig",
       "mnemonic": "candy maple cake sugar pudding cream honey rich smooth crumble sweet treat",

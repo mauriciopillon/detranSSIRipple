@@ -2,7 +2,7 @@
 pragma solidity ^0.8.20;
 
 /*
-ConsultaPartesTeste: app IBC de teste no Besu que faz o papel do Indy
+ConsultaPartesTeste: app IBC de teste na indy_besu que faz o papel dos registros Indy
 
 Recebe o ConsultaPartes do cc_transferencia e responde, no ack, uma
 RespostaConsulta com o status de cada DID e VC pedidos, lido de um registro 
@@ -38,7 +38,7 @@ contract ConsultaPartesTeste is IBCAppBase, Ownable {
     mapping(string => RegistroVC) public registroVC;
 
     event ConsultaRespondida(string pedidoID, uint64 sequencia);
-    // registro gravado; o front lista DIDs e VCs pelos logs (mappings nao enumeram)
+    // registro gravado; o front lista DIDs e VCs pelos logs 
     event DIDGravado(string did, bool ativo, string hashDoc);
     event VCGravada(string id, bool ativa, string emissor);
 

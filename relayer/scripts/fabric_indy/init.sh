@@ -15,17 +15,17 @@ detail "Inicializando configuracao..."
 "${RLY[@]}" config init
 
 detail "Registrando chains ($CHAINS_DIR)..."
-add_pair_chains "$CHAINS_DIR" "$FABRIC_CHAIN_ID" "$BESU_CHAIN_ID"
+add_pair_chains "$CHAINS_DIR" "$FABRIC_CHAIN_ID" "$INDY_CHAIN_ID"
 
 successln "Relayer configurado."
 
 infoln "Registrando path..."
-detail "Path: $FABRIC_CHAIN_ID <-> $BESU_CHAIN_ID"
+detail "Path: $FABRIC_CHAIN_ID <-> $INDY_CHAIN_ID"
 detail "Nome: $PATH_NAME"
 
 "${RLY[@]}" paths add \
 	"$FABRIC_CHAIN_ID" \
-	"$BESU_CHAIN_ID" \
+	"$INDY_CHAIN_ID" \
 	"$PATH_NAME" \
 	--file="$PATH_FILE"
 

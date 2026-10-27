@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
 // Configuracao do servidor: onde ficam o peer, a identidade do servico do
-// Detran, o Besu e os arquivos gerados pelo resto do projeto. Tudo vem de
+// Detran, a Indy-Besu e os arquivos gerados pelo resto do projeto. Tudo vem de
 // variaveis de ambiente (o docker-compose passa os caminhos do clone); os
 // padroes servem para rodar direto na raiz do repositorio.
 
@@ -28,17 +28,17 @@ module.exports = {
     canal: 'detran-channel',
   },
 
-  besu: {
-    rpc: process.env.BESU_RPC || 'http://127.0.0.1:8545',
+  indy: {
+    rpc: process.env.INDY_RPC || 'http://127.0.0.1:8645',
     // dona do ConsultaPartesTeste (conta 0 do mnemonico do relayer, chave de desenvolvimento)
-    chave: process.env.BESU_PK || '0xc87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3',
-    deployments: path.join(PROJETO, 'besu', 'deployments', 'besu_chain.json'),
+    chave: process.env.INDY_PK || '0xc87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3',
+    deployments: path.join(PROJETO, 'indy-besu', 'deployments', 'indy_besu.json'),
   },
 
   relayer: {
     // config.json do home do relayer: de onde sai o channel de consulta
-    config: path.join(PROJETO, 'relayer', 'home', 'fabric_besu', 'config', 'config.json'),
-    pathConsulta: 'fabric_detran-besu_chain-consulta',
+    config: path.join(PROJETO, 'relayer', 'home', 'fabric_indy', 'config', 'config.json'),
+    pathConsulta: 'fabric_detran-indy_besu-consulta',
   },
 
   // DID do Detran: emissor de todas as VCs (o mesmo do Configurar)

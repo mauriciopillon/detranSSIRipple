@@ -37,7 +37,7 @@ require_established_path() {
 	: "${RELAY_PATH:?RELAY_PATH nao definido}"
 	RLY=(yrly --home "$RLY_HOME")
 	if [[ ! -f "$RLY_HOME/config/config.json" ]]; then
-		errorln "Home $RLY_HOME sem configuracao: rode make handshake-fabric-besu antes"
+		errorln "Home $RLY_HOME sem configuracao: rode make handshake-fabric-indy antes"
 		exit 1
 	fi
 	local paths src dst

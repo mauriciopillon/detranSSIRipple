@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # deploy do FabricMSPClient.sol (light client "fabric-msp", Besu
-# valida Fabric) + FabricEndorsementVerifier na chain besu (besu_chain ou
-# indy_besu) já com o IBCHandler deployado, e registro do client type "fabric-msp".
+# valida Fabric) + FabricEndorsementVerifier na indy_besu
+# já com o IBCHandler deployado, e registro do client type "fabric-msp".
 #
 # Como usar (depois de deploy_ibc.sh já ter rodado):
-#   NETWORK_NAME=besu_chain \
-#   RPC_URL=http://127.0.0.1:8545 \
+#   NETWORK_NAME=indy_besu \
+#   RPC_URL=http://127.0.0.1:8645 \
 #   MNEMONIC_INDEX=0 \
-#   DEPLOYMENTS_DIR=besu/deployments \
+#   DEPLOYMENTS_DIR=indy-besu/deployments \
 #   ./deploy_fabric_msp_client.sh
 
 set -euo pipefail

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Abre a connection IBC Fabric<->Besu
+# Abre a connection IBC Fabric<->Indy-Besu
 
 set -euo pipefail
 

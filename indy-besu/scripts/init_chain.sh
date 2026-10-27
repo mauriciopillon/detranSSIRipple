@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/utils.sh"
 
 # VAR="${VAR:-default}"
 BINARY="${BINARY:-besu}"
-NETWORK_NAME="${NETWORK_NAME:-besu_chain}"
+NETWORK_NAME="${NETWORK_NAME:-indy_besu}"
 HOME_DIR="${HOME_DIR:-$SCRIPT_DIR/../testdata/$NETWORK_NAME}"
 
 CHAIN_ID="${CHAIN_ID:-700001}"

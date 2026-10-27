@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
-// Acesso ao ConsultaPartesTeste no Besu, que faz o papel dos registros do Indy
-// na Fase A: grava DIDs (com o hash do documento) e VCs, e lista o que foi
+// Acesso ao ConsultaPartesTeste na indy_besu, que faz o papel dos registros
+// Indy ate a T23: grava DIDs (com o hash do documento) e VCs, e lista o que foi
 // gravado pelos eventos DIDGravado/VCGravada.
 
 const fs = require('fs');
 const { ethers } = require('ethers');
-const { besu } = require('./config');
+const { indy } = require('./config');
 
 const ABI = [
   'function setDID(string did, bool ativo, string hashDoc)',
@@ -19,12 +19,12 @@ const ABI = [
 
 // o endereco muda a cada deploy: le o deployments a cada chamada
 function app() {
-  const deploy = JSON.parse(fs.readFileSync(besu.deployments, 'utf8'));
+  const deploy = JSON.parse(fs.readFileSync(indy.deployments, 'utf8'));
   if (!deploy.consulta_partes) {
-    throw new Error('ConsultaPartesTeste sem deploy (make besu-deploy-consulta)');
+    throw new Error('ConsultaPartesTeste sem deploy (make indy-deploy-consulta)');
   }
-  const provider = new ethers.JsonRpcProvider(besu.rpc);
-  const carteira = new ethers.Wallet(besu.chave, provider);
+  const provider = new ethers.JsonRpcProvider(indy.rpc);
+  const carteira = new ethers.Wallet(indy.chave, provider);
   return new ethers.Contract(deploy.consulta_partes, ABI, carteira);
 }
 

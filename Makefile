@@ -1,11 +1,10 @@
-.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp besu-deploy-consulta yui-ibc-deps handshake-fabric-besu \
+.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	channel-consulta channel-mock fluxo-feliz teste-mensagens \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
-	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp
+	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-consulta
 
 FABRIC_DIR=fabric
-BESU_DIR=besu
 RELAYER_DIR=relayer
 YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
 
@@ -14,18 +13,15 @@ DETRAN_ORG_DIR=$(CURDIR)/$(FABRIC_DIR)/network/DetranNetwork/organizations/peerO
 YAML_FILE=project_config/detran_BFT.yaml
 FABRIC_ARTIFACTS=$(CURDIR)/$(FABRIC_DIR)/artifacts
 
-BESU_COMPOSE=docker compose -f $(BESU_DIR)/docker/docker-compose.yml
-BESU_ENV=NETWORK_NAME=besu_chain RPC_URL=http://127.0.0.1:8545 MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(BESU_DIR)/deployments
-
 INDY_DIR=indy-besu
 INDY_COMPOSE=INDY_UID=$(shell id -u) INDY_GID=$(shell id -g) docker compose -f $(INDY_DIR)/docker/docker-compose.yml
 INDY_GENESIS=src_codes/indy-besu/smart_contracts/ContractsGenesis.json
 INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=http://127.0.0.1:8645 MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(INDY_DIR)/deployments
 
-# contratos e scripts de deploy comuns a besu_chain e indy_besu
+# contratos e scripts de deploy da indy_besu
 CONTRATOS_DIR=contratos
 
-FABRIC_SCRIPTS=$(RELAYER_DIR)/scripts/fabric_besu
+FABRIC_SCRIPTS=$(RELAYER_DIR)/scripts/fabric_indy
 INVOCAR=FABRIC_LOGGING_SPEC=ERROR $(FABRIC_DIR)/identidades/invocar.sh svc-detran
 # chaincodes que podem enviar pela porta detran do cc_ibc
 REMETENTES=cc_transferencia
@@ -63,14 +59,14 @@ build-relayer:
 	@echo "Compilando o yrly..."
 	@cd $(RELAYER_DIR) && go build -o build/yrly .
 
-handshake-fabric-besu: build-relayer gen-fabric-config
-	@$(RELAYER_DIR)/scripts/fabric_besu/handshake.sh
+handshake-fabric-indy: build-relayer gen-fabric-config
+	@$(FABRIC_SCRIPTS)/handshake.sh
 
 # porta detran do cc_ibc + channel detran <-> ConsultaPartesTeste (path de consulta)
 channel-consulta:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
-	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_besu_consulta_path.json \
-		MSG_PATH_NAME=fabric_detran-besu_chain-consulta $(FABRIC_SCRIPTS)/mensagens.sh
+	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_indy_consulta_path.json \
+		MSG_PATH_NAME=fabric_detran-indy_besu-consulta $(FABRIC_SCRIPTS)/mensagens.sh
 
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
@@ -84,32 +80,6 @@ down-relayer:
 
 logs-relayer:
 	@$(RELAYER_COMPOSE) logs --follow
-
-# ========================== Besu =========================
-up-besu:
-	@echo "Subindo a besu_chain..."
-	@$(BESU_COMPOSE) up --build --detach --wait
-
-down-besu:
-	@echo "Parando a besu_chain..."
-	@$(BESU_COMPOSE) down
-
-# instala as dependencias do yui-ibc-solidity 
-yui-ibc-deps:
-	@test -d $(YUI_SOLIDITY_DIR)/node_modules/@openzeppelin/contracts || \
-		(cd $(YUI_SOLIDITY_DIR) && npm ci --no-audit --no-fund)
-
-# deploy do contrato yui-ibc-solidity na besu_chain
-besu-deploy-ibc: yui-ibc-deps
-	@$(BESU_ENV) $(CONTRATOS_DIR)/scripts/deploy_ibc.sh
-
-# deploy do contrato fabric-msp-client na besu_chain
-besu-deploy-fabric-msp:
-	@$(BESU_ENV) $(CONTRATOS_DIR)/scripts/deploy_fabric_msp_client.sh
-
-# deploy do contrato de teste que responde o ConsultaPartes
-besu-deploy-consulta:
-	@$(BESU_ENV) $(BESU_DIR)/scripts/deploy_consulta_partes.sh
 
 # ========================== Testes ==========================
 channel-mock:
@@ -138,6 +108,11 @@ down-indy:
 	@echo "Parando a indy_besu..."
 	@$(INDY_COMPOSE) down
 
+# instala as dependencias do yui-ibc-solidity 
+yui-ibc-deps:
+	@test -d $(YUI_SOLIDITY_DIR)/node_modules/@openzeppelin/contracts || \
+		(cd $(YUI_SOLIDITY_DIR) && npm ci --no-audit --no-fund)
+
 # deploy dos contratos ibc na indy_besu
 indy-deploy-ibc: yui-ibc-deps
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_ibc.sh
@@ -145,6 +120,10 @@ indy-deploy-ibc: yui-ibc-deps
 # deploy do fabricmspclient na indy_besu e registro do client 
 indy-deploy-fabric-msp:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_fabric_msp_client.sh
+
+# deploy do contrato de teste que responde o ConsultaPartes (ate a T23)
+indy-deploy-consulta:
+	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_consulta_partes.sh
 
 # ========================== Front =========================
 up-front:

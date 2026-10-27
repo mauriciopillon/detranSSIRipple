@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Deploy dos contratos IBC (yui-ibc-solidity) numa chain besu (besu_chain ou
-# indy_besu), via Foundry. Comum as duas redes: os enderecos vao para
+# Deploy dos contratos IBC (yui-ibc-solidity) na indy_besu (ou outra
+# chain besu), via Foundry: os enderecos vao para
 # $DEPLOYMENTS_DIR/$NETWORK_NAME.json, na pasta da rede.
 #
 # O script Deploy.s.sol do próprio yui-ibc-solidity faz o deploy
 # dos contratos num unico script
 #
 # Como usar:
-#   NETWORK_NAME=besu_chain \
-#   RPC_URL=http://127.0.0.1:8545 \
+#   NETWORK_NAME=indy_besu \
+#   RPC_URL=http://127.0.0.1:8645 \
 #   MNEMONIC_INDEX=0 \
-#   DEPLOYMENTS_DIR=besu/deployments \
+#   DEPLOYMENTS_DIR=indy-besu/deployments \
 #   ./deploy_ibc.sh
 
 set -euo pipefail

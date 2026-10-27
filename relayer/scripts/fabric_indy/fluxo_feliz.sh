@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fluxo feliz da AuthN/Z contra o Besu:
+# Fluxo feliz da AuthN/Z contra a Indy-Besu:
 #   Configurar -> registro dos DIDs e VCs no contrato -> CriarVeiculo ->
 #   SolicitarTransferencia (ConsultaPartes por IBC) -> relayer (pacote e ack) ->
 #   AvancarPedido
@@ -10,17 +10,17 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
 
-BESU_DIR="$(cd "$SCRIPT_DIR/../../../besu" && pwd)"
+INDY_DIR="$(cd "$SCRIPT_DIR/../../../indy-besu" && pwd)"
 PORTA="${PORTA:-detran}"
-CONSULTA_PATH_NAME="${CONSULTA_PATH_NAME:-fabric_detran-besu_chain-consulta}"
+CONSULTA_PATH_NAME="${CONSULTA_PATH_NAME:-fabric_detran-indy_besu-consulta}"
 LOG="${LOG:-$RLY_HOME/fluxo_feliz.log}"
 
-# besu: dono do ConsultaPartesTeste (conta 0 do mnemonico do relayer)
-RPC_URL="${RPC_URL:-http://127.0.0.1:8545}"
-BESU_PK="${BESU_PK:-0xc87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3}"
-DEPLOYMENTS="$BESU_DIR/deployments/$BESU_CHAIN_ID.json"
+# indy_besu: dono do ConsultaPartesTeste 
+RPC_URL="${RPC_URL:-http://127.0.0.1:8645}"
+INDY_PK="${INDY_PK:-0xc87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3}"
+DEPLOYMENTS="$INDY_DIR/deployments/$INDY_CHAIN_ID.json"
 
-# dados do teste (ficticios)
+# dados do teste 
 DID_DETRAN="did:indybesu:detran"
 DID_VENDEDOR="did:indybesu:vendedor"
 DID_COMPRADOR="did:indybesu:comprador"
@@ -52,15 +52,15 @@ CONFIG="$(jq -cn --arg porta "$PORTA" --arg canal "$CANAL" --arg did "$DID_DETRA
 cc_invoke cc_transferencia "$(jq -cn --arg c "$CONFIG" '{function: "Configurar", Args: [$c]}')"
 confere "canalIndy" "$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}' | jq -r .canalIndy)" "$CANAL"
 
-infoln "Registro dos DIDs e VCs no ConsultaPartesTeste (simula o Indy)"
+infoln "Registro dos DIDs e VCs no ConsultaPartesTeste (simula os registros Indy)"
 APP="$(jq -r .consulta_partes "$DEPLOYMENTS")"
-besu_send() {
-	cast send "$APP" "$@" --rpc-url "$RPC_URL" --private-key "$BESU_PK" --legacy >>"$LOG" 2>&1
+indy_send() {
+	cast send "$APP" "$@" --rpc-url "$RPC_URL" --private-key "$INDY_PK" --legacy >>"$LOG" 2>&1
 }
-besu_send "setDID(string,bool,string)" "$DID_VENDEDOR" true "$HASH_VENDEDOR"
-besu_send "setDID(string,bool,string)" "$DID_COMPRADOR" true "$HASH_COMPRADOR"
+indy_send "setDID(string,bool,string)" "$DID_VENDEDOR" true "$HASH_VENDEDOR"
+indy_send "setDID(string,bool,string)" "$DID_COMPRADOR" true "$HASH_COMPRADOR"
 for vc in "$CNH_VENDEDOR" "$CNH_COMPRADOR" "$CRLV"; do
-	besu_send "setVC(string,bool,string)" "$vc" true "$DID_DETRAN"
+	indy_send "setVC(string,bool,string)" "$vc" true "$DID_DETRAN"
 done
 detail "contrato $APP: 2 DIDs e 3 VCs ativos, emitidos por $DID_DETRAN"
 
@@ -96,7 +96,7 @@ else
 	confere "recusa" "$(grep -o 'VEICULO_RESERVADO' "$LOG" | tail -1)" "VEICULO_RESERVADO"
 fi
 
-infoln "Relayer: ConsultaPartes ao Besu e RespostaConsulta de volta"
+infoln "Relayer: ConsultaPartes a Indy-Besu e RespostaConsulta de volta"
 if ((CONTAINER == 1)); then
 	detail "relayer em container ligado: aguardando o pacote e o ack (ate 120s)"
 else

@@ -1,12 +1,12 @@
 # ==============================================================================
-# Relayer em container Fabric<->Besu
+# Relayer em container Fabric<->Indy-Besu
 # ==============================================================================
 
 name: detran-relayer
 
 services:
-  relayer_fabric_besu:
-    container_name: relayer_fabric_besu
+  relayer_fabric_indy:
+    container_name: relayer_fabric_indy
     image: detran-relayer:local
     # imagem local, gerada por make build-relayer-image
     pull_policy: never
@@ -16,8 +16,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 30s
     environment:
-      RLY_HOME: ${PROJETO:?PROJETO nao definido}/relayer/home/fabric_besu
-      RELAY_PATH: ${RELAY_PATH:-fabric_detran-besu_chain-consulta}
+      RLY_HOME: ${PROJETO:?PROJETO nao definido}/relayer/home/fabric_indy
+      RELAY_PATH: ${RELAY_PATH:-fabric_detran-indy_besu-consulta}
       RELAY_INTERVAL: ${RELAY_INTERVAL:-5s}
       RELAY_LOG: ${RELAY_LOG:-summary}
       RELAY_HEARTBEAT: ${RELAY_HEARTBEAT:-12}

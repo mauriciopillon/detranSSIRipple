@@ -7,7 +7,7 @@
 const fs = require('fs');
 const express = require('express');
 const { submit, consulta } = require('../src/fabric');
-const besu = require('../src/besu');
+const indy = require('../src/indy');
 const { relayer, didDetran } = require('../src/config');
 
 const router = express.Router();
@@ -89,8 +89,8 @@ router.post('/pedidos', async (req, res) => {
   const { placa, didComprador, cnhVendedor, cnhComprador, valorVeiculo, contaXRPLVendedor, contaXRPLComprador } = req.body;
   try {
     const veiculo = await consulta('cc_veiculo', 'GetVeiculo', placa);
-    const vendedor = await besu.lerDID(veiculo.didProprietario);
-    const comprador = await besu.lerDID(didComprador);
+    const vendedor = await indy.lerDID(veiculo.didProprietario);
+    const comprador = await indy.lerDID(didComprador);
     const credenciais = [
       { id: cnhVendedor, papel: 'CNH_VENDEDOR' },
       { id: cnhComprador, papel: 'CNH_COMPRADOR' },
