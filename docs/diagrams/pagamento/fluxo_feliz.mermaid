@@ -24,13 +24,14 @@ sequenceDiagram
 
     rect rgb(213, 232, 212)
     Note over ven,detX: Pagamento
-        Note over svc, cc_ibc: Ver como encaixar essa parte com a etapa de AuthN/Z
         
-        svc->>cc_transf: AvancarPedido (id_pedido) <br/> ack da identidade aprovado
-        cc_transf->>cc_ibc: C2C SendPacket <br/> (RequestEscrow: id_pedido, contas XRPL)
-        cc_ibc-->>cc_transf: sequência do pacote
-        cc_transf-->>svc: pedido AGUARDANDO_PAGAMENTO
-
+        rect rgba(87, 224, 255, 1)
+            note over svc, cc_ibc: Mesma função de AvancarPedido no final do fluxo de AuthN/Z
+            svc->>cc_transf: AvancarPedido (id_pedido) <br/> ack da identidade aprovado
+            cc_transf->>cc_ibc: C2C SendPacket <br/> (RequestEscrow: id_pedido, contas XRPL)
+            cc_ibc-->>cc_transf: sequência do pacote
+            cc_transf-->>svc: pedido AGUARDANDO_PAGAMENTO
+        end
         pfx->>cc_ibc: lê o pacote enviado <br/> e a prova 
         pfx->>mx: UpdateClient <br/>+<br/> RecvPacket
         
