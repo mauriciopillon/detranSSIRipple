@@ -1,7 +1,8 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer up-besu down-besu besu-deploy-ibc besu-deploy-fabric-msp besu-deploy-consulta yui-ibc-deps handshake-fabric-besu \
 	channel-consulta channel-mock fluxo-feliz teste-mensagens \
 	build-relayer-image up-relayer down-relayer logs-relayer \
-	up-front down-front
+	up-front down-front \
+	up-indy down-indy build-indy-contracts
 
 FABRIC_DIR=fabric
 BESU_DIR=besu
@@ -15,6 +16,10 @@ FABRIC_ARTIFACTS=$(CURDIR)/$(FABRIC_DIR)/artifacts
 
 BESU_COMPOSE=docker compose -f $(BESU_DIR)/docker/docker-compose.yml
 BESU_ENV=NETWORK_NAME=besu_chain RPC_URL=http://127.0.0.1:8545 MNEMONIC_INDEX=0
+
+INDY_DIR=indy-besu
+INDY_COMPOSE=INDY_UID=$(shell id -u) INDY_GID=$(shell id -g) docker compose -f $(INDY_DIR)/docker/docker-compose.yml
+INDY_GENESIS=src_codes/indy-besu/smart_contracts/ContractsGenesis.json
 
 FABRIC_SCRIPTS=$(RELAYER_DIR)/scripts/fabric_besu
 INVOCAR=FABRIC_LOGGING_SPEC=ERROR $(FABRIC_DIR)/identidades/invocar.sh svc-detran
@@ -114,6 +119,21 @@ fluxo-feliz:
 teste-mensagens:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
 	@$(FABRIC_SCRIPTS)/teste_mensagens.sh
+
+# ========================== Indy-Besu =========================
+# gera o ContractsGenesis.json (contratos Indy do genesis) no submodulo
+build-indy-contracts:
+	@echo "Gerando os contratos Indy do genesis..."
+	@$(INDY_COMPOSE) --profile tools run --rm indy-contracts-builder
+
+up-indy:
+	@test -f $(INDY_GENESIS) || $(MAKE) --no-print-directory build-indy-contracts
+	@echo "Subindo a indy_besu..."
+	@$(INDY_COMPOSE) up --build --detach --wait indy_besu
+
+down-indy:
+	@echo "Parando a indy_besu..."
+	@$(INDY_COMPOSE) down
 
 # ========================== Front =========================
 up-front:

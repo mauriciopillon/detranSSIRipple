@@ -19,3 +19,6 @@
 [submodule "src_codes/forge-std"]
 	path = src_codes/forge-std
 	url = https://github.com/foundry-rs/forge-std.git
+[submodule "src_codes/indy-besu"]
+	path = src_codes/indy-besu
+	url = https://github.com/hyperledger/indy-besu.git
