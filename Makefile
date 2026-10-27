@@ -2,7 +2,7 @@
 	channel-consulta channel-mock fluxo-feliz teste-mensagens \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
-	up-indy down-indy build-indy-contracts
+	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp
 
 FABRIC_DIR=fabric
 BESU_DIR=besu
@@ -15,11 +15,15 @@ YAML_FILE=project_config/detran_BFT.yaml
 FABRIC_ARTIFACTS=$(CURDIR)/$(FABRIC_DIR)/artifacts
 
 BESU_COMPOSE=docker compose -f $(BESU_DIR)/docker/docker-compose.yml
-BESU_ENV=NETWORK_NAME=besu_chain RPC_URL=http://127.0.0.1:8545 MNEMONIC_INDEX=0
+BESU_ENV=NETWORK_NAME=besu_chain RPC_URL=http://127.0.0.1:8545 MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(BESU_DIR)/deployments
 
 INDY_DIR=indy-besu
 INDY_COMPOSE=INDY_UID=$(shell id -u) INDY_GID=$(shell id -g) docker compose -f $(INDY_DIR)/docker/docker-compose.yml
 INDY_GENESIS=src_codes/indy-besu/smart_contracts/ContractsGenesis.json
+INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=http://127.0.0.1:8645 MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(INDY_DIR)/deployments
+
+# contratos e scripts de deploy comuns a besu_chain e indy_besu
+CONTRATOS_DIR=contratos
 
 FABRIC_SCRIPTS=$(RELAYER_DIR)/scripts/fabric_besu
 INVOCAR=FABRIC_LOGGING_SPEC=ERROR $(FABRIC_DIR)/identidades/invocar.sh svc-detran
@@ -31,7 +35,6 @@ RELAYER_IMAGE=detran-relayer:local
 RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell id -g) \
 	docker compose -f $(RELAYER_DIR)/docker/docker-compose.yml
 
-# front minimo (frontend/): pagina e API em http://localhost:$(FRONT_PORT)
 FRONT_PORT=50000
 FRONT_COMPOSE=PROJETO=$(CURDIR) FRONT_UID=$(shell id -u) FRONT_GID=$(shell id -g) FRONT_PORT=$(FRONT_PORT) \
 	docker compose -f frontend/docker-compose.yml
@@ -72,7 +75,7 @@ channel-consulta:
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
 
-# relay continuo do path de consulta (depois do handshake e do channel-consulta)
+# relay continuo
 up-relayer:
 	@$(RELAYER_COMPOSE) up --detach
 
@@ -98,11 +101,11 @@ yui-ibc-deps:
 
 # deploy do contrato yui-ibc-solidity na besu_chain
 besu-deploy-ibc: yui-ibc-deps
-	@$(BESU_ENV) $(BESU_DIR)/scripts/deploy_ibc.sh
+	@$(BESU_ENV) $(CONTRATOS_DIR)/scripts/deploy_ibc.sh
 
 # deploy do contrato fabric-msp-client na besu_chain
 besu-deploy-fabric-msp:
-	@$(BESU_ENV) $(BESU_DIR)/scripts/deploy_fabric_msp_client.sh
+	@$(BESU_ENV) $(CONTRATOS_DIR)/scripts/deploy_fabric_msp_client.sh
 
 # deploy do contrato de teste que responde o ConsultaPartes
 besu-deploy-consulta:
@@ -134,6 +137,14 @@ up-indy:
 down-indy:
 	@echo "Parando a indy_besu..."
 	@$(INDY_COMPOSE) down
+
+# deploy dos contratos ibc na indy_besu
+indy-deploy-ibc: yui-ibc-deps
+	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_ibc.sh
+
+# deploy do fabricmspclient na indy_besu e registro do client 
+indy-deploy-fabric-msp:
+	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_fabric_msp_client.sh
 
 # ========================== Front =========================
 up-front:

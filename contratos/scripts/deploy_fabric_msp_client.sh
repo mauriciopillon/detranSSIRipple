@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # deploy do FabricMSPClient.sol (light client "fabric-msp", Besu
-# valida Fabric) + FabricEndorsementVerifier na chain besu já com o
-# IBCHandler deployado, e registro do client type "fabric-msp".
+# valida Fabric) + FabricEndorsementVerifier na chain besu (besu_chain ou
+# indy_besu) já com o IBCHandler deployado, e registro do client type "fabric-msp".
 #
 # Como usar (depois de deploy_ibc.sh já ter rodado):
 #   NETWORK_NAME=besu_chain \
 #   RPC_URL=http://127.0.0.1:8545 \
 #   MNEMONIC_INDEX=0 \
+#   DEPLOYMENTS_DIR=besu/deployments \
 #   ./deploy_fabric_msp_client.sh
 
 set -euo pipefail
@@ -21,8 +22,8 @@ MNEMONIC_INDEX="${MNEMONIC_INDEX:?MNEMONIC_INDEX precisa ser definido}"
 # Mesma conta dona do IBCHandler (deploy_ibc.sh) - registerClient é onlyOwner.
 MNEMONIC="${MNEMONIC:-candy maple cake sugar pudding cream honey rich smooth crumble sweet treat}"
 
-LIGHTCLIENT_DIR="$SCRIPT_DIR/../lightclients/fabric"
-DEPLOYMENTS_DIR="$SCRIPT_DIR/../deployments"
+LIGHTCLIENT_DIR="$SCRIPT_DIR/../fabric-msp-client"
+DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:?DEPLOYMENTS_DIR precisa ser definido (pasta deployments da rede)}"
 OUT_FILE="$DEPLOYMENTS_DIR/$NETWORK_NAME.json"
 
 FORGE_BIN="${FORGE_BIN:-forge}"

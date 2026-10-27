@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Deploy dos contratos IBC (yui-ibc-solidity) numa chain besu, via Foundry.
+# Deploy dos contratos IBC (yui-ibc-solidity) numa chain besu (besu_chain ou
+# indy_besu), via Foundry. Comum as duas redes: os enderecos vao para
+# $DEPLOYMENTS_DIR/$NETWORK_NAME.json, na pasta da rede.
 #
 # O script Deploy.s.sol do próprio yui-ibc-solidity faz o deploy
 # dos contratos num unico script
@@ -8,6 +10,7 @@
 #   NETWORK_NAME=besu_chain \
 #   RPC_URL=http://127.0.0.1:8545 \
 #   MNEMONIC_INDEX=0 \
+#   DEPLOYMENTS_DIR=besu/deployments \
 #   ./deploy_ibc.sh
 
 set -euo pipefail
@@ -19,15 +22,13 @@ NETWORK_NAME="${NETWORK_NAME:?NETWORK_NAME precisa ser definido}"
 RPC_URL="${RPC_URL:?RPC_URL precisa ser definido}"
 MNEMONIC_INDEX="${MNEMONIC_INDEX:?MNEMONIC_INDEX precisa ser definido}"
 
-# Mesmo mnemônico da conta do relayer. O indice decide qual chave: 
-# 0 = besu_chain_0,
-# 1 = besu_chain_1. 
-# É essa conta que faz o deploy e depois vira dona dos contratos. 
+# Mesmo mnemônico da conta do relayer; o indice 0 e a conta 0x6273... (a mesma
+# nas duas redes). É essa conta que faz o deploy e depois vira dona dos contratos. 
 # NAO MUDAR A FRASE
 MNEMONIC="${MNEMONIC:-candy maple cake sugar pudding cream honey rich smooth crumble sweet treat}"
 
 SOLIDITY_DIR="$SCRIPT_DIR/../../src_codes/yui-ibc-solidity"
-DEPLOYMENTS_DIR="$SCRIPT_DIR/../deployments"
+DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:?DEPLOYMENTS_DIR precisa ser definido (pasta deployments da rede)}"
 OUT_FILE="$DEPLOYMENTS_DIR/$NETWORK_NAME.json"
 
 FORGE_BIN="${FORGE_BIN:-forge}"
