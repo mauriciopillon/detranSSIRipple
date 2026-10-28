@@ -8,14 +8,23 @@ use indy_besu_vdr::{
         build_create_credential_definition_transaction, resolve_credential_definition,
     },
     did_ethr_registry::build_did_set_attribute_transaction,
+    did_resolver::resolve_did,
     legacy_mapping_registry::{
         build_create_did_mapping_transaction, build_create_resource_mapping_transaction,
-        build_get_resource_mapping_transaction, parse_resource_mapping_result,
+        build_get_did_mapping_transaction, build_get_resource_mapping_transaction,
+        parse_did_mapping_result, parse_resource_mapping_result,
     },
-    role_control::build_assign_role_transaction,
+    revocation_registry::{
+        build_create_revocation_registry_definition_transaction,
+        build_create_revocation_registry_entry_transaction, resolve_revocation_registry_definition,
+        resolve_revocation_registry_status_list,
+    },
+    role_control::{build_assign_role_transaction, build_get_role_transaction, parse_get_role_result},
     schema_registry::{build_create_schema_transaction, resolve_schema},
-    Address, ContractConfig, DidDocAttribute, Ed25519Signature, LedgerClient, LegacyDid,
-    LegacyVerkey, ResourceIdentifier, Role, Status, Transaction, Validity,
+    Address, ContractConfig, DidDocAttribute, DidDocumentWithMeta, Ed25519Signature, LedgerClient,
+    LegacyDid, LegacyVerkey, ResourceIdentifier, RevocationRegistryDefinition,
+    RevocationRegistryDefinitionId, RevocationRegistryEntry, RevocationStatusList, Role, Status,
+    Transaction, Validity, DID,
 };
 use indy_credx::types::{CredentialDefinition, Schema};
 use serde::Deserialize;
@@ -214,6 +223,36 @@ impl BesuLedger {
         cred_def.id()
     }
 
+    pub async fn publish_rev_reg_def(
+        &self,
+        account: &Address,
+        rev_reg_def: &RevocationRegistryDefinition,
+        wallet: &BesuWallet,
+    ) -> RevocationRegistryDefinitionId {
+        let mut transaction =
+            build_create_revocation_registry_definition_transaction(&self.client, account, rev_reg_def)
+                .await
+                .unwrap();
+        self.sign_and_submit_transaction(&mut transaction, wallet, account)
+            .await;
+        rev_reg_def.id()
+    }
+
+    // a entrada leva o acumulador atual (e o anterior, se ja houver um na rede)
+    pub async fn publish_rev_reg_entry(
+        &self,
+        account: &Address,
+        entry: &RevocationRegistryEntry,
+        wallet: &BesuWallet,
+    ) {
+        let mut transaction =
+            build_create_revocation_registry_entry_transaction(&self.client, account, entry)
+                .await
+                .unwrap();
+        self.sign_and_submit_transaction(&mut transaction, wallet, account)
+            .await;
+    }
+
     async fn sign_and_submit_transaction(
         &self,
         transaction: &mut Transaction,
@@ -251,6 +290,78 @@ impl BesuLedger {
         .await
         .map_err(|e| format!("CredDef {id}: {e}"))?;
         Ok((&cred_def).into())
+    }
+
+    // leituras diretas nos registros, pelos ids da indy_besu
+
+    pub async fn resolve_schema(
+        &self,
+        id: &indy_besu_vdr::SchemaId,
+    ) -> Result<indy_besu_vdr::Schema, String> {
+        resolve_schema(&self.client, id)
+            .await
+            .map_err(|e| format!("schema {}: {e}", id.as_ref()))
+    }
+
+    pub async fn resolve_cred_def(
+        &self,
+        id: &indy_besu_vdr::CredentialDefinitionId,
+    ) -> Result<indy_besu_vdr::CredentialDefinition, String> {
+        resolve_credential_definition(&self.client, id)
+            .await
+            .map_err(|e| format!("CredDef {}: {e}", id.as_ref()))
+    }
+
+    pub async fn resolve_rev_reg_def(
+        &self,
+        id: &RevocationRegistryDefinitionId,
+    ) -> Result<RevocationRegistryDefinition, String> {
+        resolve_revocation_registry_definition(&self.client, id)
+            .await
+            .map_err(|e| format!("registro de revogacao {}: {e}", id.as_ref()))
+    }
+
+    // lista de revogacao (0 = ativa, 1 = revogada) e acumulador mais recentes
+    pub async fn resolve_rev_status_list(
+        &self,
+        id: &RevocationRegistryDefinitionId,
+    ) -> Result<RevocationStatusList, String> {
+        resolve_revocation_registry_status_list(&self.client, id, u64::MAX)
+            .await
+            .map_err(|e| format!("lista de revogacao {}: {e}", id.as_ref()))
+    }
+
+    pub async fn resolve_did(&self, did: &str) -> Result<DidDocumentWithMeta, String> {
+        resolve_did(&self.client, &DID::from(did), None)
+            .await
+            .map_err(|e| format!("DID {did}: {e}"))
+    }
+
+    pub async fn get_role(&self, account: &Address) -> Result<Role, String> {
+        let transaction = build_get_role_transaction(&self.client, account)
+            .await
+            .map_err(|e| e.to_string())?;
+        let response = self
+            .client
+            .submit_transaction(&transaction)
+            .await
+            .map_err(|e| e.to_string())?;
+        parse_get_role_result(&self.client, &response).map_err(|e| e.to_string())
+    }
+
+    // did:ethr mapeado para o DID legado
+    pub async fn get_did_mapping(&self, legacy_did: &str) -> Result<String, String> {
+        let transaction = build_get_did_mapping_transaction(&self.client, &LegacyDid::from(legacy_did))
+            .await
+            .map_err(|e| e.to_string())?;
+        let response = self
+            .client
+            .submit_transaction(&transaction)
+            .await
+            .map_err(|e| e.to_string())?;
+        parse_did_mapping_result(&self.client, &response)
+            .map(|did| did.as_ref().to_string())
+            .map_err(|e| format!("mapeamento do DID {legacy_did}: {e}"))
     }
 
     pub async fn get_resource_mapping(

@@ -76,3 +76,53 @@ fn objetos_convertidos_para_a_indy_besu() {
     assert!(cred_def.id().as_ref().starts_with(&e.issuer.besu_did));
     assert!(e.issuer.besu_did.starts_with("did:ethr:0x"));
 }
+
+#[test]
+fn cred_def_revogavel_e_registro_de_revogacao() {
+    use crate::detran::acumulador;
+    use indy_credx::{
+        tails::TailsFileWriter,
+        types::{
+            AttributeNames, CredentialDefinitionConfig, DidValue, IssuanceType, RegistryType,
+            SignatureType,
+        },
+    };
+
+    let origem = DidValue(Issuer::setup().indy_did);
+    let schema = indy_credx::issuer::create_schema(
+        &origem,
+        "CRLV",
+        "1.0",
+        AttributeNames::from(vec!["did_titular".to_string(), "placa".to_string(), "validade".to_string()]),
+        None,
+    )
+    .unwrap();
+    let (cred_def, _, _) = indy_credx::issuer::create_credential_definition(
+        &origem,
+        &schema,
+        "detran",
+        SignatureType::CL,
+        CredentialDefinitionConfig::new(true),
+    )
+    .unwrap();
+    assert!(json!(cred_def)["value"]["revocation"].is_object());
+
+    let dir = std::env::temp_dir().join(format!("tails-teste-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut tails = TailsFileWriter::new(Some(dir.to_string_lossy().to_string()));
+    let (rev_reg_def, _, rev_reg, _) = indy_credx::issuer::create_revocation_registry(
+        &origem,
+        &cred_def,
+        "r1",
+        RegistryType::CL_ACCUM,
+        IssuanceType::ISSUANCE_BY_DEFAULT,
+        10,
+        &mut tails,
+    )
+    .unwrap();
+    let def = json!(rev_reg_def);
+    let hash = def["value"]["tailsHash"].as_str().unwrap();
+    assert!(dir.join(hash).is_file());
+    assert!(!acumulador(&rev_reg).unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

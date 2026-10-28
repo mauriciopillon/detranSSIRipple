@@ -3,7 +3,7 @@
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-consulta \
-	build-credenciais test-credenciais vp-teste verificador
+	build-credenciais test-credenciais vp-teste verificador detran-artefatos detran-resolver did-novo did-resolver
 
 FABRIC_DIR=fabric
 RELAYER_DIR=relayer
@@ -140,6 +140,20 @@ test-credenciais:
 # emite credenciais de teste
 vp-teste: build-credenciais
 	@cd $(CREDENCIAIS_DIR) && ./target/release/register_test_data vp-request.json
+
+# DID, schemas CNH/CRLV, CredDefs e registros de revogacao do Detran na indy_besu
+detran-artefatos: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/detran artefatos
+
+# le os artefatos do Detran direto dos registros da indy_besu
+detran-resolver: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/detran resolver
+
+did-novo: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/did novo
+
+did-resolver: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/did resolver $(DID)
 
 # verificador AnonCreds em http://127.0.0.1:8080/verify
 verificador: build-credenciais

@@ -37,7 +37,12 @@ impl Issuer {
     }
 
     pub fn setup_with_besu_private_key(private_key: Option<&str>) -> Issuer {
-        let indy_wallet = IndyWallet::new(None);
+        Self::setup_with_keys(private_key, None)
+    }
+
+    // emissor com conta e DID legado fixos
+    pub fn setup_with_keys(private_key: Option<&str>, indy_seed: Option<&str>) -> Issuer {
+        let indy_wallet = IndyWallet::new(indy_seed);
         let besu_wallet = BesuWallet::new(private_key);
 
         let indy_did = indy_wallet.did.clone();
@@ -203,6 +208,41 @@ impl Issuer {
     ) -> indy_besu_vdr::CredentialDefinitionId {
         ledger
             .publish_cred_def(&self.account, cred_def, &self.besu_wallet)
+            .await
+    }
+
+    pub async fn publish_rev_reg_def_to_besu(
+        &self,
+        ledger: &BesuLedger,
+        rev_reg_def: &indy_besu_vdr::RevocationRegistryDefinition,
+    ) -> indy_besu_vdr::RevocationRegistryDefinitionId {
+        ledger
+            .publish_rev_reg_def(&self.account, rev_reg_def, &self.besu_wallet)
+            .await
+    }
+
+    pub async fn publish_rev_reg_entry_to_besu(
+        &self,
+        ledger: &BesuLedger,
+        entry: &indy_besu_vdr::RevocationRegistryEntry,
+    ) {
+        ledger
+            .publish_rev_reg_entry(&self.account, entry, &self.besu_wallet)
+            .await
+    }
+
+    // mapeamento generico id legado -> id da indy_besu (schema, CredDef ou
+    // registro de revogacao)
+    pub async fn publish_id_mapping_to_besu(&self, ledger: &BesuLedger, legacy_id: &str, new_id: &str) {
+        ledger
+            .publish_resource_mapping(
+                &self.account,
+                &indy_besu_vdr::DID::from(self.besu_did.as_str()),
+                &indy_data_types::did::DidValue(self.indy_did.to_string()),
+                &ResourceIdentifier::from(legacy_id),
+                &ResourceIdentifier::from(new_id),
+                &self.besu_wallet,
+            )
             .await
     }
 
