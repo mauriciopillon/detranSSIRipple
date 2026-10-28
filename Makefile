@@ -2,7 +2,8 @@
 	channel-consulta channel-mock fluxo-feliz teste-mensagens \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
-	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-consulta
+	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-consulta \
+	build-credenciais test-credenciais vp-teste verificador
 
 FABRIC_DIR=fabric
 RELAYER_DIR=relayer
@@ -30,6 +31,10 @@ REMETENTES=cc_transferencia
 RELAYER_IMAGE=detran-relayer:local
 RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell id -g) \
 	docker compose -f $(RELAYER_DIR)/docker/docker-compose.yml
+
+# AnonCreds
+CREDENCIAIS_DIR=credenciais
+CARGO=$(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
 
 FRONT_PORT=50000
 FRONT_COMPOSE=PROJETO=$(CURDIR) FRONT_UID=$(shell id -u) FRONT_GID=$(shell id -g) FRONT_PORT=$(FRONT_PORT) \
@@ -124,6 +129,21 @@ indy-deploy-fabric-msp:
 # deploy do contrato de teste que responde o ConsultaPartes (ate a T23)
 indy-deploy-consulta:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_consulta_partes.sh
+
+# ========================== Credenciais =========================
+build-credenciais:
+	@cd $(CREDENCIAIS_DIR) && $(CARGO) build --release
+
+test-credenciais:
+	@cd $(CREDENCIAIS_DIR) && $(CARGO) test
+
+# emite credenciais de teste
+vp-teste: build-credenciais
+	@cd $(CREDENCIAIS_DIR) && ./target/release/register_test_data vp-request.json
+
+# verificador AnonCreds em http://127.0.0.1:8080/verify
+verificador: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/verify_service
 
 # ========================== Front =========================
 up-front:

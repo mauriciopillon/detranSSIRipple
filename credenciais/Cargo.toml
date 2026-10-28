@@ -1,0 +1,22 @@
+[package]
+name = "detran-credenciais"
+description = "AnonCreds do Detran sobre a indy_besu"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+
+[dependencies]
+async-std = { version = "1.12.0", features = ["attributes", "tokio1"] }
+bs58 = "0.5.0"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+indy-credx = "1.1.1"
+indy-data-types = "0.7.1"
+rand = "0.8.5"
+# VDR do indy-besu oficial (submodulo src_codes/indy-besu)
+indy-besu-vdr = { path = "../src_codes/indy-besu/vdr", features = ["migration", "basic_signer"] }
+serde = { version = "1.0.188", features = ["derive"] }
+serde_json = "1.0.107"
+tiny_http = "0.12"
+
+[patch.crates-io]
+web3 = { git = "https://github.com/DSRCorporation/rust-web3.git" }

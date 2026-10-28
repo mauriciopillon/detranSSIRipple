@@ -103,6 +103,7 @@ cat >"$HOME_DIR/qbftConfigFile.json" <<EOF
       "grayGlacierBlock": 0,
       "shanghaiTime": 0,
       "cancunTime": 0,
+      "zeroBaseFee": true,
       "qbft": {
         "blockperiodseconds": $BLOCK_PERIOD_SECONDS,
         "epochlength": $EPOCH_LENGTH,
