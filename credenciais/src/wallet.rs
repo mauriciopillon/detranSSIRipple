@@ -16,7 +16,9 @@ impl IndyWallet {
     // seed de 32 bytes, como no Indy; sem seed, chave aleatoria
     pub fn new(seed: Option<&str>) -> IndyWallet {
         let key = match seed {
-            Some(seed) => SigningKey::from_bytes(seed.as_bytes().try_into().expect("seed de 32 bytes")),
+            Some(seed) => {
+                SigningKey::from_bytes(seed.as_bytes().try_into().expect("seed de 32 bytes"))
+            }
             None => SigningKey::generate(&mut rand::rngs::OsRng),
         };
 

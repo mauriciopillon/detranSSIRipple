@@ -6,7 +6,7 @@ use crate::{ledger::BesuLedger, wallet::IndyWallet};
 use indy_credx::types::{
     Credential, CredentialDefinition, CredentialDefinitionId, CredentialOffer, CredentialRequest,
     CredentialRequestMetadata, DidValue, LinkSecret, PresentCredentials, Presentation,
-    PresentationRequest, Schema, SchemaId,
+    PresentationRequest, RevocationRegistryDefinition, Schema, SchemaId,
 };
 use std::collections::HashMap;
 
@@ -56,6 +56,16 @@ impl Holder {
         credential: &mut Credential,
         cred_def: &CredentialDefinition,
     ) {
+        self.store_credential_with_rev_reg(credential, cred_def, None)
+    }
+
+    // credencial revogavel: confere tambem a parte de revogacao
+    pub fn store_credential_with_rev_reg(
+        &self,
+        credential: &mut Credential,
+        cred_def: &CredentialDefinition,
+        rev_reg_def: Option<&RevocationRegistryDefinition>,
+    ) {
         let cred_request_meta = self
             .cred_request_meta
             .as_ref()
@@ -65,7 +75,7 @@ impl Holder {
             cred_request_meta,
             &self.master_secret,
             cred_def,
-            None,
+            rev_reg_def,
         )
         .unwrap();
     }

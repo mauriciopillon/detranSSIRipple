@@ -15,7 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 #[async_std::main]
 async fn main() {
-    let saida = std::env::args().nth(1).unwrap_or_else(|| "vp-request.json".to_string());
+    let saida = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "vp-request.json".to_string());
     let ledger = BesuLedger::new().await.unwrap_or_else(|e| panic!("{e}"));
 
     let trustee = Trustee::setup();
@@ -77,7 +79,9 @@ async fn main() {
     let besu_cred_def =
         CredentialDefinition::from_indy_format(&cred_def, &issuer.besu_did, new_schema_id.as_ref())
             .expect("credential definition invalida");
-    let new_cred_def_id = issuer.publish_cred_def_to_besu(&ledger, &besu_cred_def).await;
+    let new_cred_def_id = issuer
+        .publish_cred_def_to_besu(&ledger, &besu_cred_def)
+        .await;
     issuer
         .publish_cred_def_id_mapping_to_besu(&ledger, &cred_def_id, &new_cred_def_id)
         .await;

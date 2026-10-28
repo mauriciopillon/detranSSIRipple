@@ -32,20 +32,33 @@ fn emitir() -> Emitido {
     }
 }
 
-fn verificar(e: &Emitido, request: &indy_credx::types::PresentationRequest, prova: &Presentation) -> Result<bool, String> {
+fn verificar(
+    e: &Emitido,
+    request: &indy_credx::types::PresentationRequest,
+    prova: &Presentation,
+) -> Result<bool, String> {
     let schemas = HashMap::from([(e.credential.schema_id.clone(), e.schema.clone())]);
     let cred_defs = HashMap::from([(
         e.credential.cred_def_id.clone(),
         serde_json::from_value(json!(e.cred_def)).unwrap(),
     )]);
-    Verifier::verify_with(request, prova, &schemas, &cred_defs)
+    Verifier::verify_with(
+        request,
+        prova,
+        &schemas,
+        &cred_defs,
+        &HashMap::new(),
+        &HashMap::new(),
+    )
 }
 
 #[test]
 fn prova_de_credencial_emitida_e_valida() {
     let e = emitir();
     let request = Verifier::request();
-    let prova = e.holder.make_proof_with(&request, &e.credential, &e.schema, &e.cred_def);
+    let prova = e
+        .holder
+        .make_proof_with(&request, &e.credential, &e.schema, &e.cred_def);
     assert_eq!(verificar(&e, &request, &prova), Ok(true));
     let revelado = &prova.requested_proof.revealed_attrs["attr1_referent"];
     assert_eq!(revelado.raw, "Alex");
@@ -55,7 +68,9 @@ fn prova_de_credencial_emitida_e_valida() {
 fn prova_nao_vale_para_outro_pedido() {
     let e = emitir();
     let request = Verifier::request();
-    let prova = e.holder.make_proof_with(&request, &e.credential, &e.schema, &e.cred_def);
+    let prova = e
+        .holder
+        .make_proof_with(&request, &e.credential, &e.schema, &e.cred_def);
     let mut outro = json!(request);
     outro["nonce"] = json!("999999999999");
     let outro = serde_json::from_value(outro).unwrap();
@@ -93,7 +108,11 @@ fn cred_def_revogavel_e_registro_de_revogacao() {
         &origem,
         "CRLV",
         "1.0",
-        AttributeNames::from(vec!["did_titular".to_string(), "placa".to_string(), "validade".to_string()]),
+        AttributeNames::from(vec![
+            "did_titular".to_string(),
+            "placa".to_string(),
+            "validade".to_string(),
+        ]),
         None,
     )
     .unwrap();
@@ -125,4 +144,216 @@ fn cred_def_revogavel_e_registro_de_revogacao() {
     assert!(dir.join(hash).is_file());
     assert!(!acumulador(&rev_reg).unwrap().is_empty());
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// credencial revogavel emitida localmente: prova de nao revogacao aceita com o
+// acumulador da emissao e recusada com o acumulador depois da revogacao
+#[test]
+fn nao_revogacao_aceita_e_recusada_depois_da_revogacao() {
+    use crate::revogacao;
+    use indy_besu_vdr::{RevocationRegistryDefinitionId, RevocationStatusList, DID};
+    use indy_credx::{
+        tails::{TailsFileReader, TailsFileWriter},
+        types::{
+            AttributeNames, AttributeValues, CredentialDefinitionConfig,
+            CredentialRevocationConfig, CredentialValues, DidValue, IssuanceType,
+            PresentCredentials, RegistryType, SignatureType,
+        },
+        utils::encode_credential_attribute,
+    };
+    use std::collections::HashSet;
+
+    let issuer = Issuer::setup();
+    let origem = DidValue(issuer.indy_did.clone());
+    let schema = indy_credx::issuer::create_schema(
+        &origem,
+        "CRLV",
+        "1.0",
+        AttributeNames::from(vec!["placa".to_string()]),
+        None,
+    )
+    .unwrap();
+    let (cred_def, cred_def_priv, proof) = indy_credx::issuer::create_credential_definition(
+        &origem,
+        &schema,
+        "detran",
+        SignatureType::CL,
+        CredentialDefinitionConfig::new(true),
+    )
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("tails-revogacao-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut tails = TailsFileWriter::new(Some(dir.to_string_lossy().to_string()));
+    let (rev_def, rev_priv, rev_reg, _) = indy_credx::issuer::create_revocation_registry(
+        &origem,
+        &cred_def,
+        "r1",
+        RegistryType::CL_ACCUM,
+        IssuanceType::ISSUANCE_BY_DEFAULT,
+        10,
+        &mut tails,
+    )
+    .unwrap();
+
+    let mut holder = Holder::setup();
+    let offer =
+        indy_credx::issuer::create_credential_offer(schema.id(), &cred_def, &proof).unwrap();
+    let req = holder.create_credential_request_with_cred_def(&offer, &cred_def);
+    let valores = HashMap::from([(
+        "placa".to_string(),
+        AttributeValues {
+            raw: "ABC1D23".to_string(),
+            encoded: encode_credential_attribute("ABC1D23").unwrap(),
+        },
+    )]);
+    let (mut credential, _, _) = indy_credx::issuer::create_credential(
+        &cred_def,
+        &cred_def_priv,
+        &offer,
+        &req,
+        CredentialValues(valores),
+        Some(CredentialRevocationConfig {
+            reg_def: &rev_def,
+            reg_def_private: &rev_priv,
+            registry: &rev_reg,
+            registry_idx: 1,
+            registry_used: &HashSet::new(),
+        }),
+    )
+    .unwrap();
+    holder.store_credential_with_rev_reg(&mut credential, &cred_def, Some(&rev_def));
+
+    // estado do titular a partir da lista como a rede guarda (nenhuma revogada)
+    let lista = RevocationStatusList {
+        issuer_id: DID::from("did:ethr:0x0"),
+        rev_reg_def_id: RevocationRegistryDefinitionId::from("r1"),
+        revocation_list: vec![0; 10],
+        current_accumulator: crate::detran::acumulador(&rev_reg).unwrap(),
+        timestamp: 100,
+    };
+    let delta = revogacao::delta_credx(&lista).unwrap();
+    let hash = json!(rev_def)["value"]["tailsHash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let estado = indy_credx::prover::create_or_update_revocation_state(
+        TailsFileReader::new(dir.join(&hash)),
+        &rev_def,
+        &delta,
+        1,
+        100,
+        None,
+    )
+    .unwrap();
+
+    let request = serde_json::from_value(json!({
+        "nonce": "1234567890", "name": "t", "version": "1.0",
+        "requested_attributes": {"crlv": {"names": ["placa"]}},
+        "requested_predicates": {},
+        "non_revoked": {"to": 200}
+    }))
+    .unwrap();
+    let mut present = PresentCredentials::new();
+    present
+        .add_credential(&credential, Some(100), Some(&estado))
+        .add_requested_attribute("crlv", true);
+    let prova = indy_credx::prover::create_presentation(
+        &request,
+        present,
+        None,
+        &holder.master_secret,
+        &HashMap::from([(credential.schema_id.clone(), &schema)]),
+        &HashMap::from([(credential.cred_def_id.clone(), &cred_def)]),
+    )
+    .unwrap();
+
+    let rev_id = credential.rev_reg_id.clone().unwrap();
+    let schemas = HashMap::from([(credential.schema_id.clone(), schema.clone())]);
+    let cred_defs = HashMap::from([(
+        credential.cred_def_id.clone(),
+        serde_json::from_value(json!(cred_def)).unwrap(),
+    )]);
+    let rev_defs = HashMap::from([(
+        rev_id.clone(),
+        serde_json::from_value(json!(rev_def)).unwrap(),
+    )]);
+    let com = |registro| HashMap::from([(rev_id.clone(), HashMap::from([(100u64, registro)]))]);
+
+    let antes = com(revogacao::registro_credx(&lista.current_accumulator).unwrap());
+    assert_eq!(
+        Verifier::verify_with(&request, &prova, &schemas, &cred_defs, &rev_defs, &antes),
+        Ok(true)
+    );
+
+    let (revogado, _) =
+        indy_credx::issuer::revoke_credential(&cred_def, &rev_def, &rev_priv, &rev_reg, 1).unwrap();
+    let depois = com(revogado);
+    assert_ne!(
+        Verifier::verify_with(&request, &prova, &schemas, &cred_defs, &rev_defs, &depois),
+        Ok(true)
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn delta_da_lista_da_rede() {
+    use indy_besu_vdr::{RevocationRegistryDefinitionId, RevocationStatusList, DID};
+    use indy_credx::{
+        tails::TailsFileWriter,
+        types::{
+            AttributeNames, CredentialDefinitionConfig, DidValue, IssuanceType, RegistryType,
+            SignatureType,
+        },
+    };
+
+    let origem = DidValue(Issuer::setup().indy_did);
+    let schema = indy_credx::issuer::create_schema(
+        &origem,
+        "CRLV",
+        "1.0",
+        AttributeNames::from(vec!["placa".to_string()]),
+        None,
+    )
+    .unwrap();
+    let (cred_def, _, _) = indy_credx::issuer::create_credential_definition(
+        &origem,
+        &schema,
+        "detran",
+        SignatureType::CL,
+        CredentialDefinitionConfig::new(true),
+    )
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!("tails-delta-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut tails = TailsFileWriter::new(Some(dir.to_string_lossy().to_string()));
+    let (_, _, rev_reg, _) = indy_credx::issuer::create_revocation_registry(
+        &origem,
+        &cred_def,
+        "r1",
+        RegistryType::CL_ACCUM,
+        IssuanceType::ISSUANCE_BY_DEFAULT,
+        5,
+        &mut tails,
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let lista = RevocationStatusList {
+        issuer_id: DID::from("did:ethr:0x0"),
+        rev_reg_def_id: RevocationRegistryDefinitionId::from("r1"),
+        // posicoes 0 e 3 revogadas na rede = indices 1 e 4 no indy-credx
+        revocation_list: vec![1, 0, 0, 1, 0],
+        current_accumulator: crate::detran::acumulador(&rev_reg).unwrap(),
+        timestamp: 1,
+    };
+    let delta = json!(crate::revogacao::delta_credx(&lista).unwrap());
+    let mut revogadas: Vec<u64> = delta["value"]["revoked"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect();
+    revogadas.sort();
+    assert_eq!(revogadas, vec![1, 4]);
+    assert_eq!(crate::revogacao::indice_na_rede(4), 3);
 }

@@ -77,7 +77,11 @@ fn main() {
                 (Ok(s), Ok(b)) => (s, b),
                 (Err(e), _) | (_, Err(e)) => {
                     eprintln!("Falha ao verificar {}: {e}", input.request_id);
-                    responder(request, 500, &json!({"request_id": input.request_id, "erro": e}));
+                    responder(
+                        request,
+                        500,
+                        &json!({"request_id": input.request_id, "erro": e}),
+                    );
                     continue;
                 }
             };

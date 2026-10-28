@@ -3,7 +3,8 @@
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-consulta \
-	build-credenciais test-credenciais vp-teste verificador detran-artefatos detran-resolver did-novo did-resolver
+	build-credenciais test-credenciais vp-teste verificador detran-artefatos detran-resolver did-novo did-resolver \
+	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao
 
 FABRIC_DIR=fabric
 RELAYER_DIR=relayer
@@ -154,6 +155,28 @@ did-novo: build-credenciais
 
 did-resolver: build-credenciais
 	@$(CREDENCIAIS_DIR)/target/release/did resolver $(DID)
+
+# make carteira-nova NOME=ana
+carteira-nova: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/carteira nova $(NOME)
+
+carteira-mostrar: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/carteira mostrar $(NOME)
+
+# make detran-emitir TIPO=CNH CARTEIRA=ana ATRIBUTOS="categoria=B validade=20310101"
+detran-emitir: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/detran emitir $(TIPO) $(CARTEIRA) $(ATRIBUTOS)
+
+detran-emitidas: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/detran emitidas
+
+# make detran-revogar TIPO=CRLV INDICE=1
+detran-revogar: build-credenciais
+	@$(CREDENCIAIS_DIR)/target/release/detran revogar $(TIPO) $(INDICE)
+
+# emissao, provas e revogacao contra a indy_besu
+teste-emissao: build-credenciais
+	@$(CREDENCIAIS_DIR)/scripts/teste_emissao.sh
 
 # verificador AnonCreds em http://127.0.0.1:8080/verify
 verificador: build-credenciais

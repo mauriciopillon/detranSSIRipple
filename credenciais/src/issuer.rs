@@ -13,6 +13,7 @@ use indy_credx::types::{
     CredentialOffer, CredentialRequest, CredentialValues, DidValue, Schema, SchemaId,
     SignatureType,
 };
+use indy_credx::utils::encode_credential_attribute;
 use std::collections::HashMap;
 
 pub struct Issuer {
@@ -51,24 +52,19 @@ impl Issuer {
         let secpkey = besu_wallet.secpkey.clone();
         let besu_did = DID::build("ethr", None, account.as_ref());
 
-        // atributos e valores de teste da poc (encodings fixos: T20 troca)
+        // atributos e valores de teste da poc, com a codificacao padrao
         let schema_attributes = vec!["name".to_string(), "age".to_string()];
 
         let mut credential_values: HashMap<String, AttributeValues> = HashMap::new();
-        credential_values.insert(
-            "name".to_string(),
-            AttributeValues {
-                raw: "Alex".to_string(),
-                encoded: "1139481716457488690172217916278103335".to_string(),
-            },
-        );
-        credential_values.insert(
-            "age".to_string(),
-            AttributeValues {
-                raw: "28".to_string(),
-                encoded: "28".to_string(),
-            },
-        );
+        for (name, raw) in [("name", "Alex"), ("age", "28")] {
+            credential_values.insert(
+                name.to_string(),
+                AttributeValues {
+                    raw: raw.to_string(),
+                    encoded: encode_credential_attribute(raw).unwrap(),
+                },
+            );
+        }
 
         Issuer {
             indy_wallet,
@@ -233,7 +229,12 @@ impl Issuer {
 
     // mapeamento generico id legado -> id da indy_besu (schema, CredDef ou
     // registro de revogacao)
-    pub async fn publish_id_mapping_to_besu(&self, ledger: &BesuLedger, legacy_id: &str, new_id: &str) {
+    pub async fn publish_id_mapping_to_besu(
+        &self,
+        ledger: &BesuLedger,
+        legacy_id: &str,
+        new_id: &str,
+    ) {
         ledger
             .publish_resource_mapping(
                 &self.account,

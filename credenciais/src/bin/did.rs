@@ -16,7 +16,12 @@ fn falha(msg: impl std::fmt::Display) -> ! {
 #[async_std::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
         ["novo"] => {
             // todo did:ethr ja existe: o documento padrao tem a propria conta
             let mut chave = [0u8; 32];
@@ -25,7 +30,10 @@ async fn main() {
             let wallet = BesuWallet::new(Some(&chave));
             println!("chave privada: 0x{chave}");
             println!("conta:         {}", wallet.account.as_ref());
-            println!("did:           {}", DID::build("ethr", None, wallet.account.as_ref()).as_ref());
+            println!(
+                "did:           {}",
+                DID::build("ethr", None, wallet.account.as_ref()).as_ref()
+            );
         }
         ["resolver", did] => {
             let ledger = BesuLedger::new().await.unwrap_or_else(|e| falha(e));

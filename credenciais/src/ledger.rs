@@ -2,7 +2,7 @@
 // https://www.dsr-corporation.com
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::wallet::BesuWallet;
+use crate::{revogacao, wallet::BesuWallet};
 use indy_besu_vdr::{
     credential_definition_registry::{
         build_create_credential_definition_transaction, resolve_credential_definition,
@@ -19,7 +19,9 @@ use indy_besu_vdr::{
         build_create_revocation_registry_entry_transaction, resolve_revocation_registry_definition,
         resolve_revocation_registry_status_list,
     },
-    role_control::{build_assign_role_transaction, build_get_role_transaction, parse_get_role_result},
+    role_control::{
+        build_assign_role_transaction, build_get_role_transaction, parse_get_role_result,
+    },
     schema_registry::{build_create_schema_transaction, resolve_schema},
     Address, ContractConfig, DidDocAttribute, DidDocumentWithMeta, Ed25519Signature, LedgerClient,
     LegacyDid, LegacyVerkey, ResourceIdentifier, RevocationRegistryDefinition,
@@ -62,11 +64,13 @@ fn config_path() -> PathBuf {
         .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("config/indy_besu.json"))
 }
 
-// raiz do indy-besu, onde ficam os ABIs 
+// raiz do indy-besu, onde ficam os ABIs
 fn indy_besu_dir() -> PathBuf {
     env::var("INDY_BESU_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src_codes/indy-besu"))
+        .unwrap_or_else(|_| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src_codes/indy-besu")
+        })
 }
 
 pub struct BesuLedger {
@@ -229,10 +233,13 @@ impl BesuLedger {
         rev_reg_def: &RevocationRegistryDefinition,
         wallet: &BesuWallet,
     ) -> RevocationRegistryDefinitionId {
-        let mut transaction =
-            build_create_revocation_registry_definition_transaction(&self.client, account, rev_reg_def)
-                .await
-                .unwrap();
+        let mut transaction = build_create_revocation_registry_definition_transaction(
+            &self.client,
+            account,
+            rev_reg_def,
+        )
+        .await
+        .unwrap();
         self.sign_and_submit_transaction(&mut transaction, wallet, account)
             .await;
         rev_reg_def.id()
@@ -351,9 +358,10 @@ impl BesuLedger {
 
     // did:ethr mapeado para o DID legado
     pub async fn get_did_mapping(&self, legacy_did: &str) -> Result<String, String> {
-        let transaction = build_get_did_mapping_transaction(&self.client, &LegacyDid::from(legacy_did))
-            .await
-            .map_err(|e| e.to_string())?;
+        let transaction =
+            build_get_did_mapping_transaction(&self.client, &LegacyDid::from(legacy_did))
+                .await
+                .map_err(|e| e.to_string())?;
         let response = self
             .client
             .submit_transaction(&transaction)
@@ -362,6 +370,35 @@ impl BesuLedger {
         parse_did_mapping_result(&self.client, &response)
             .map(|did| did.as_ref().to_string())
             .map_err(|e| format!("mapeamento do DID {legacy_did}: {e}"))
+    }
+
+    // definicao do registro de revogacao pelo id legado, no formato do indy-credx
+    pub async fn get_rev_reg_def(
+        &self,
+        rev_reg_id: &str,
+        cred_def_id: &str,
+    ) -> Result<indy_credx::types::RevocationRegistryDefinition, String> {
+        let id = self.get_resource_mapping(rev_reg_id).await?;
+        let def = self
+            .resolve_rev_reg_def(&RevocationRegistryDefinitionId::from(id.as_ref()))
+            .await?;
+        revogacao::definicao_credx(&def, rev_reg_id, cred_def_id)
+    }
+
+    // lista de revogacao pelo id legado, na ultima entrada ate `ate` (Unix, s)
+    pub async fn get_rev_status(
+        &self,
+        rev_reg_id: &str,
+        ate: u64,
+    ) -> Result<RevocationStatusList, String> {
+        let id = self.get_resource_mapping(rev_reg_id).await?;
+        resolve_revocation_registry_status_list(
+            &self.client,
+            &RevocationRegistryDefinitionId::from(id.as_ref()),
+            ate,
+        )
+        .await
+        .map_err(|e| format!("lista de revogacao {rev_reg_id}: {e}"))
     }
 
     pub async fn get_resource_mapping(

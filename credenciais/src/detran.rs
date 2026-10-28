@@ -1,24 +1,35 @@
 // Artefatos do Detran na indy_besu: DID, schemas CNH
 // e CRLV, CredDefs com revogacao e um registro de revogacao por CredDef.
 
-use crate::{issuer::Issuer, ledger::BesuLedger, trustee::Trustee};
+use crate::{
+    carteira::{agora, Carteira, CredencialGuardada},
+    issuer::Issuer,
+    ledger::BesuLedger,
+    revogacao,
+    trustee::Trustee,
+};
 use indy_besu_vdr::{
-    Accumulator, AccumKey, DidDocAttribute, PublicKeyAttribute, PublicKeyPurpose, PublicKeyType,
+    AccumKey, Accumulator, DidDocAttribute, PublicKeyAttribute, PublicKeyPurpose, PublicKeyType,
     PublicKeys, RevocationRegistryDefinitionId, RevocationRegistryDefinitionValue,
     RevocationRegistryEntry, Role, DID,
 };
 use indy_credx::{
     tails::TailsFileWriter,
     types::{
-        AttributeNames, CredentialDefinition, CredentialDefinitionConfig,
-        CredentialDefinitionPrivate, CredentialKeyCorrectnessProof, DidValue, IssuanceType,
-        RegistryType, RevocationRegistry, RevocationRegistryDefinition,
-        RevocationRegistryDefinitionPrivate, Schema, SignatureType,
+        AttributeNames, AttributeValues, CredentialDefinition, CredentialDefinitionConfig,
+        CredentialDefinitionPrivate, CredentialKeyCorrectnessProof, CredentialRevocationConfig,
+        CredentialValues, DidValue, IssuanceType, RegistryType, RevocationRegistry,
+        RevocationRegistryDefinition, RevocationRegistryDefinitionPrivate, Schema, SignatureType,
     },
+    utils::encode_credential_attribute,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{env, fs, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    env, fs,
+    path::PathBuf,
+};
 
 // conta e DID legado do Detran (chaves de desenvolvimento)
 const CHAVE_DETRAN: &str = "0xae6ae8e5ccbfb04590405997ee2d52d2b330726137b875053c36d94e974d162f";
@@ -56,6 +67,18 @@ pub struct ArtefatoCredencial {
     pub rev_reg: RevocationRegistry,
     // nome do arquivo tails em <dados>/tails (e o tailsLocation publicado)
     pub tails: String,
+    #[serde(default)]
+    pub emitidas: Vec<Emitida>,
+}
+
+// credencial emitida pelo Detran (o indice e a posicao no registro de revogacao)
+#[derive(Serialize, Deserialize)]
+pub struct Emitida {
+    pub indice: u32,
+    pub carteira: String,
+    pub valores: BTreeMap<String, String>,
+    #[serde(default)]
+    pub revogada: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -69,6 +92,13 @@ pub struct ArtefatosDetran {
 impl ArtefatosDetran {
     pub fn credencial(&self, nome: &str) -> Option<&ArtefatoCredencial> {
         self.credenciais.iter().find(|c| c.nome == nome)
+    }
+
+    fn credencial_mut(&mut self, nome: &str) -> Result<&mut ArtefatoCredencial, String> {
+        self.credenciais
+            .iter_mut()
+            .find(|c| c.nome == nome)
+            .ok_or_else(|| format!("credencial {nome} desconhecida (CNH ou CRLV)"))
     }
 }
 
@@ -92,7 +122,7 @@ pub fn carregar() -> Result<ArtefatosDetran, String> {
     serde_json::from_slice(&bz).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn salvar(artefatos: &ArtefatosDetran) -> Result<PathBuf, String> {
+pub fn salvar(artefatos: &ArtefatosDetran) -> Result<PathBuf, String> {
     let path = arquivo_artefatos();
     fs::create_dir_all(dados_dir()).map_err(|e| e.to_string())?;
     let bz = serde_json::to_vec_pretty(artefatos).map_err(|e| e.to_string())?;
@@ -188,16 +218,17 @@ async fn publicar_credencial(
         .map_err(|e| e.to_string())?;
     fs::create_dir_all(tails_dir()).map_err(|e| e.to_string())?;
     let mut tails_writer = TailsFileWriter::new(Some(tails_dir().to_string_lossy().to_string()));
-    let (rev_reg_def, rev_reg_def_priv, rev_reg, _) = indy_credx::issuer::create_revocation_registry(
-        &origem,
-        &cred_def,
-        TAG_REV_REG,
-        RegistryType::CL_ACCUM,
-        IssuanceType::ISSUANCE_BY_DEFAULT,
-        MAX_CRED_NUM,
-        &mut tails_writer,
-    )
-    .map_err(|e| e.to_string())?;
+    let (rev_reg_def, rev_reg_def_priv, rev_reg, _) =
+        indy_credx::issuer::create_revocation_registry(
+            &origem,
+            &cred_def,
+            TAG_REV_REG,
+            RegistryType::CL_ACCUM,
+            IssuanceType::ISSUANCE_BY_DEFAULT,
+            MAX_CRED_NUM,
+            &mut tails_writer,
+        )
+        .map_err(|e| e.to_string())?;
     let RevocationRegistryDefinition::RevocationRegistryDefinitionV1(def) = &rev_reg_def;
     let tails = def.value.tails_hash.clone();
 
@@ -215,7 +246,9 @@ async fn publicar_credencial(
         schema_id.as_ref(),
     )
     .map_err(|e| e.to_string())?;
-    let cred_def_id = issuer.publish_cred_def_to_besu(ledger, &cred_def_besu).await;
+    let cred_def_id = issuer
+        .publish_cred_def_to_besu(ledger, &cred_def_besu)
+        .await;
     issuer
         .publish_id_mapping_to_besu(ledger, &cred_def.id().0, cred_def_id.as_ref())
         .await;
@@ -239,7 +272,9 @@ async fn publicar_credencial(
             tails_location: tails.clone(),
         },
     );
-    let rev_reg_id = issuer.publish_rev_reg_def_to_besu(ledger, &rev_reg_besu).await;
+    let rev_reg_id = issuer
+        .publish_rev_reg_def_to_besu(ledger, &rev_reg_besu)
+        .await;
     issuer
         .publish_id_mapping_to_besu(ledger, &def.id.0, rev_reg_id.as_ref())
         .await;
@@ -273,7 +308,243 @@ async fn publicar_credencial(
         rev_reg_def_priv,
         rev_reg,
         tails,
+        emitidas: Vec::new(),
     })
+}
+
+// emite a credencial `tipo` para a carteira, com did_titular = DID da carteira
+// e os demais atributos em `valores`. Na poc as duas pontas rodam juntas:
+// oferta, pedido e credencial nao passam por um canal entre Detran e titular.
+pub fn emitir(
+    artefatos: &mut ArtefatosDetran,
+    tipo: &str,
+    carteira: &mut Carteira,
+    valores: &BTreeMap<String, String>,
+) -> Result<u32, String> {
+    let art = artefatos.credencial_mut(tipo)?;
+    let atributos = SCHEMAS
+        .iter()
+        .find(|(nome, _)| *nome == tipo)
+        .map(|(_, a)| a)
+        .unwrap();
+    let esperados: Vec<&str> = atributos
+        .iter()
+        .copied()
+        .filter(|a| *a != "did_titular")
+        .collect();
+    let informados: Vec<&str> = valores.keys().map(String::as_str).collect();
+    if esperados.iter().any(|a| !valores.contains_key(*a)) || informados.len() != esperados.len() {
+        return Err(format!("{tipo} pede os atributos {}", esperados.join(", ")));
+    }
+    let validade = &valores["validade"];
+    if validade.len() != 8 || validade.parse::<u32>().is_err() {
+        return Err(format!("validade {validade} fora do formato AAAAMMDD"));
+    }
+
+    let indice = art.emitidas.len() as u32 + 1;
+    if indice > MAX_CRED_NUM {
+        return Err(format!(
+            "registro de revogacao de {tipo} cheio ({MAX_CRED_NUM})"
+        ));
+    }
+
+    let offer = indy_credx::issuer::create_credential_offer(
+        art.schema.id(),
+        &art.cred_def,
+        &art.correctness_proof,
+    )
+    .map_err(|e| e.to_string())?;
+    let (request, metadata) = indy_credx::prover::create_credential_request(
+        &DidValue(carteira.did_legado.clone()),
+        &art.cred_def,
+        &carteira.link_secret,
+        "carteira",
+        &offer,
+    )
+    .map_err(|e| e.to_string())?;
+
+    let mut brutos = valores.clone();
+    brutos.insert("did_titular".to_string(), carteira.did.clone());
+    let mut codificados = HashMap::new();
+    for (nome, raw) in &brutos {
+        let encoded = encode_credential_attribute(raw).map_err(|e| e.to_string())?;
+        codificados.insert(
+            nome.clone(),
+            AttributeValues {
+                raw: raw.clone(),
+                encoded,
+            },
+        );
+    }
+
+    let usados: HashSet<u32> = art.emitidas.iter().map(|e| e.indice).collect();
+    let (mut credencial, registro, _) = indy_credx::issuer::create_credential(
+        &art.cred_def,
+        &art.cred_def_priv,
+        &offer,
+        &request,
+        CredentialValues(codificados),
+        Some(CredentialRevocationConfig {
+            reg_def: &art.rev_reg_def,
+            reg_def_private: &art.rev_reg_def_priv,
+            registry: &art.rev_reg,
+            registry_idx: indice,
+            registry_used: &usados,
+        }),
+    )
+    .map_err(|e| e.to_string())?;
+    // emissao por padrao: emitir nao muda o acumulador publicado
+    if let Some(registro) = registro {
+        if acumulador(&registro)? != acumulador(&art.rev_reg)? {
+            return Err("a emissao mudou o acumulador do registro".to_string());
+        }
+    }
+    indy_credx::prover::process_credential(
+        &mut credencial,
+        &metadata,
+        &carteira.link_secret,
+        &art.cred_def,
+        Some(&art.rev_reg_def),
+    )
+    .map_err(|e| e.to_string())?;
+
+    art.emitidas.push(Emitida {
+        indice,
+        carteira: carteira.nome.clone(),
+        valores: brutos,
+        revogada: false,
+    });
+    carteira.credenciais.push(CredencialGuardada {
+        tipo: tipo.to_string(),
+        indice,
+        credencial,
+    });
+    salvar(artefatos)?;
+    carteira.salvar()?;
+    Ok(indice)
+}
+
+// revoga a credencial `indice` de `tipo`: novo acumulador local e entrada na
+// indy_besu com o acumulador anterior e o indice revogado
+pub async fn revogar(
+    ledger: &BesuLedger,
+    artefatos: &mut ArtefatosDetran,
+    tipo: &str,
+    indice: u32,
+) -> Result<(), String> {
+    let did = artefatos.did.clone();
+    let art = artefatos.credencial_mut(tipo)?;
+    let emitida = art
+        .emitidas
+        .iter()
+        .position(|e| e.indice == indice)
+        .ok_or_else(|| format!("{tipo} {indice} nao foi emitida"))?;
+    if art.emitidas[emitida].revogada {
+        return Err(format!("{tipo} {indice} ja revogada"));
+    }
+
+    let (novo, _) = indy_credx::issuer::revoke_credential(
+        &art.cred_def,
+        &art.rev_reg_def,
+        &art.rev_reg_def_priv,
+        &art.rev_reg,
+        indice,
+    )
+    .map_err(|e| e.to_string())?;
+    let entrada = RevocationRegistryEntry::new(
+        RevocationRegistryDefinitionId::from(art.rev_reg_id.as_str()),
+        DID::from(did.as_str()),
+        Accumulator::from(acumulador(&novo)?.as_str()),
+        Some(Accumulator::from(acumulador(&art.rev_reg)?.as_str())),
+        None,
+        Some(vec![revogacao::indice_na_rede(indice)]),
+    );
+    emissor()
+        .publish_rev_reg_entry_to_besu(ledger, &entrada)
+        .await;
+
+    art.rev_reg = novo;
+    art.emitidas[emitida].revogada = true;
+    salvar(artefatos)?;
+    Ok(())
+}
+
+// data de hoje em AAAAMMDD (UTC), ou HOJE se definido
+pub fn hoje() -> u32 {
+    if let Some(h) = env::var("HOJE").ok().and_then(|h| h.parse().ok()) {
+        return h;
+    }
+    // dias desde 1970-01-01 -> data civil (algoritmo de H. Hinnant)
+    let z = (agora() / 86_400) as i64 + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let dia = doy - (153 * mp + 2) / 5 + 1;
+    let mes = if mp < 10 { mp + 3 } else { mp - 9 };
+    let ano = yoe + era * 400 + i64::from(mes <= 2);
+    (ano * 10_000 + mes * 100 + dia) as u32
+}
+
+// pedido de prova do vendedor: CNH e CRLV da placa, as duas do Detran,
+// validas hoje e nao revogadas; revela o DID das duas e a placa
+pub fn pedido_vendedor(artefatos: &ArtefatosDetran, placa: &str) -> Result<Value, String> {
+    let cnh = restricao(artefatos, "CNH", None)?;
+    let crlv = restricao(artefatos, "CRLV", Some(placa))?;
+    pedido(
+        "transferencia-vendedor",
+        json!({
+            "cnh": {"names": ["did_titular"], "restrictions": [cnh]},
+            "crlv": {"names": ["did_titular", "placa"], "restrictions": [crlv]},
+        }),
+        json!({
+            "cnh_validade": validade(&cnh),
+            "crlv_validade": validade(&crlv),
+        }),
+    )
+}
+
+// pedido de prova do comprador: CNH do Detran valida hoje e nao revogada
+pub fn pedido_comprador(artefatos: &ArtefatosDetran) -> Result<Value, String> {
+    let cnh = restricao(artefatos, "CNH", None)?;
+    pedido(
+        "transferencia-comprador",
+        json!({"cnh": {"names": ["did_titular"], "restrictions": [cnh]}}),
+        json!({"cnh_validade": validade(&cnh)}),
+    )
+}
+
+fn restricao(
+    artefatos: &ArtefatosDetran,
+    tipo: &str,
+    placa: Option<&str>,
+) -> Result<Value, String> {
+    let art = artefatos
+        .credencial(tipo)
+        .ok_or_else(|| format!("credencial {tipo} desconhecida"))?;
+    let mut r = json!({"cred_def_id": art.cred_def_id_legado});
+    if let Some(placa) = placa {
+        r["attr::placa::value"] = json!(placa);
+    }
+    Ok(r)
+}
+
+fn validade(restricao: &Value) -> Value {
+    json!({"name": "validade", "p_type": ">=", "p_value": hoje(), "restrictions": [restricao]})
+}
+
+// nonce novo a cada pedido; nao revogada ate agora
+fn pedido(nome: &str, atributos: Value, predicados: Value) -> Result<Value, String> {
+    let nonce = indy_credx::verifier::generate_nonce().map_err(|e| e.to_string())?;
+    Ok(json!({
+        "name": nome,
+        "version": "1.0",
+        "nonce": nonce,
+        "requested_attributes": atributos,
+        "requested_predicates": predicados,
+        "non_revoked": {"to": agora()},
+    }))
 }
 
 // acumulador atual do registro de revogacao do indy-credx
@@ -307,7 +578,9 @@ pub async fn conferir(ledger: &BesuLedger, artefatos: &ArtefatosDetran) -> Resul
             .resolve_schema(&indy_besu_vdr::SchemaId::from(c.schema_id.as_str()))
             .await?;
         let cred_def = ledger
-            .resolve_cred_def(&indy_besu_vdr::CredentialDefinitionId::from(c.cred_def_id.as_str()))
+            .resolve_cred_def(&indy_besu_vdr::CredentialDefinitionId::from(
+                c.cred_def_id.as_str(),
+            ))
             .await?;
         let rev_id = RevocationRegistryDefinitionId::from(c.rev_reg_id.as_str());
         let rev_reg_def = ledger.resolve_rev_reg_def(&rev_id).await?;
