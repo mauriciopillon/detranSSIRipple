@@ -3,7 +3,8 @@
 // um pedido de prova, com a prova de nao revogacao lida da indy_besu.
 
 use crate::{
-    detran::{dados_dir, tails_dir},
+    assinatura,
+    detran::{dados_dir, id_credencial, tails_dir},
     ledger::BesuLedger,
     revogacao,
     wallet::{BesuWallet, IndyWallet},
@@ -33,6 +34,13 @@ pub struct CredencialGuardada {
     // indice no registro de revogacao
     pub indice: u32,
     pub credencial: Credential,
+}
+
+#[derive(Serialize)]
+pub struct CredencialUsada {
+    pub id: String,
+    pub tipo: String,
+    pub indice: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,6 +94,21 @@ impl Carteira {
         Ok(carteira)
     }
 
+    // todas as carteiras de <dados>/carteiras, por nome
+    pub fn listar() -> Result<Vec<Carteira>, String> {
+        let dir = dados_dir().join("carteiras");
+        if !dir.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut nomes: Vec<String> = fs::read_dir(&dir)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter_map(|n| n.strip_suffix(".json").map(str::to_string))
+            .collect();
+        nomes.sort();
+        nomes.iter().map(|n| Carteira::carregar(n)).collect()
+    }
+
     pub fn carregar(nome: &str) -> Result<Carteira, String> {
         let path = arquivo(nome);
         let bz = fs::read(&path)
@@ -113,19 +136,25 @@ impl Carteira {
                     .iter()
                     .map(|(k, v)| (k, &v.raw))
                     .collect();
-                serde_json::json!({"tipo": c.tipo, "indice": c.indice, "valores": valores})
+                serde_json::json!({
+                    "id": id_credencial(&c.tipo, c.indice),
+                    "tipo": c.tipo,
+                    "indice": c.indice,
+                    "valores": valores,
+                })
             })
             .collect();
         serde_json::json!({"nome": self.nome, "did": self.did, "credenciais": credenciais})
     }
 
     // prova para o pedido: cada item usa a primeira credencial que atende as
-    // restricoes (e o predicado); a nao revogacao usa a lista mais recente
+    // restricoes (e o predicado); a nao revogacao usa a lista mais recente.
+    // Devolve tambem as credenciais usadas (so a carteira sabe quais foram).
     pub async fn provar(
         &self,
         ledger: &BesuLedger,
         pedido: &Value,
-    ) -> Result<Presentation, String> {
+    ) -> Result<(Presentation, Vec<CredencialUsada>), String> {
         let request: PresentationRequest =
             serde_json::from_value(pedido.clone()).map_err(|e| format!("pedido de prova: {e}"))?;
 
@@ -203,7 +232,7 @@ impl Carteira {
             schemas.iter().map(|(k, v)| (k.clone(), v)).collect();
         let cred_def_refs: HashMap<CredentialDefinitionId, &CredentialDefinition> =
             cred_defs.iter().map(|(k, v)| (k.clone(), v)).collect();
-        indy_credx::prover::create_presentation(
+        let prova = indy_credx::prover::create_presentation(
             &request,
             present,
             None,
@@ -211,7 +240,21 @@ impl Carteira {
             &schema_refs,
             &cred_def_refs,
         )
-        .map_err(|e| format!("prova: {e}"))
+        .map_err(|e| format!("prova: {e}"))?;
+        let usadas = usos
+            .keys()
+            .map(|&i| CredencialUsada {
+                id: id_credencial(&self.credenciais[i].tipo, self.credenciais[i].indice),
+                tipo: self.credenciais[i].tipo.clone(),
+                indice: self.credenciais[i].indice,
+            })
+            .collect();
+        Ok((prova, usadas))
+    }
+
+    // assinatura do nonce com a chave do DID da carteira (prova de controle)
+    pub fn assinar(&self, nonce: &str) -> Result<String, String> {
+        assinatura::assinar(&self.chave, nonce)
     }
 
     // indice da primeira credencial nao revogada que atende as restricoes do item

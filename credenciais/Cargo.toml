@@ -12,6 +12,9 @@ ed25519-dalek = { version = "2", features = ["rand_core"] }
 indy-credx = "1.1.1"
 indy-data-types = "0.7.1"
 rand = "0.8.5"
+# assinatura do nonce com a chave do did:ethr 
+secp256k1 = { version = "0.28", features = ["recovery"] }
+sha3 = "0.10"
 # VDR do indy-besu oficial (submodulo src_codes/indy-besu)
 indy-besu-vdr = { path = "../src_codes/indy-besu/vdr", features = ["migration", "basic_signer"] }
 serde = { version = "1.0.188", features = ["derive"] }

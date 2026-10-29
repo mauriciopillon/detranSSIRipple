@@ -1,61 +1,51 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
-// DIDs e VCs no ConsultaPartesTeste (no lugar dos registros do Indy na Fase A).
-// O hash do documento do DID e calculado aqui, como o servico faria ao ler o
-// documento; as VCs saem emitidas pelo DID do Detran.
+// Identidades no Indy-Besu pelo servico AnonCreds do Detran: artefatos do
+// Detran, carteiras de teste (DID did:ethr + link secret), emissao e revogacao
+// de CNH e CRLV.
 
 const express = require('express');
+const credenciais = require('../src/credenciais');
 const indy = require('../src/indy');
-const { didDetran } = require('../src/config');
 
 const router = express.Router();
 
-// o ethers embrulha o erro do no; o motivo real fica em err.info.error
-function mensagemDoErro(err) {
-  return err.info?.error?.message || err.reason || err.shortMessage || err.message;
+// encaminha ao servico; erro dele vira 400 com a mensagem
+function rota(fn) {
+  return async (req, res) => {
+    try {
+      res.json(await fn(req));
+    } catch (err) {
+      res.status(400).json({ erro: err.message });
+    }
+  };
 }
 
-router.get('/dids', async (req, res) => {
-  try {
-    res.json(await indy.listarDIDs());
-  } catch (err) {
-    res.status(500).json({ erro: err.message });
-  }
-});
+router.get('/artefatos', rota(() => credenciais.get('/artefatos')));
+router.post('/artefatos', rota(() => credenciais.post('/artefatos')));
+router.get('/carteiras', rota(() => credenciais.get('/carteiras')));
+router.post('/carteiras', rota((req) => credenciais.post('/carteiras', { nome: req.body.nome })));
+router.get('/emitidas', rota(() => credenciais.get('/emitidas')));
 
-router.post('/dids', async (req, res) => {
-  const { did, documento, ativo } = req.body;
-  if (!did || !documento) {
-    return res.status(400).json({ erro: 'did e documento sao obrigatorios' });
-  }
-  try {
-    const hashDoc = indy.hashDocumento(documento);
-    const tx = await indy.gravarDID(did, ativo !== false, hashDoc);
-    res.json({ ok: true, did, hashDoc, tx });
-  } catch (err) {
-    res.status(400).json({ erro: mensagemDoErro(err) });
-  }
-});
+// CNH: categoria e validade; CRLV: placa e validade (AAAA-MM-DD do formulario
+// vira AAAAMMDD)
+router.post('/emitir', rota((req) => {
+  const { tipo, carteira, categoria, placa } = req.body;
+  const validade = String(req.body.validade || '').replaceAll('-', '');
+  const valores = tipo === 'CNH' ? { categoria, validade } : { placa, validade };
+  return credenciais.post('/emitir', { tipo, carteira, valores });
+}));
 
-router.get('/vcs', async (req, res) => {
+// revoga no Indy e, ate a T23, marca a VC inativa no ConsultaPartesTeste
+router.post('/revogar', rota(async (req) => {
+  const { tipo, indice } = req.body;
+  const revogada = await credenciais.post('/revogar', { tipo, indice: Number(indice) });
   try {
-    res.json(await indy.listarVCs());
+    await indy.gravarVC(revogada.id, false, await credenciais.didDetran());
   } catch (err) {
-    res.status(500).json({ erro: err.message });
+    revogada.aviso = `revogada no Indy, mas o ConsultaPartesTeste nao foi atualizado: ${err.message}`;
   }
-});
-
-router.post('/vcs', async (req, res) => {
-  const { id, ativa } = req.body;
-  if (!id) {
-    return res.status(400).json({ erro: 'id e obrigatorio' });
-  }
-  try {
-    const tx = await indy.gravarVC(id, ativa !== false, didDetran);
-    res.json({ ok: true, id, emissor: didDetran, tx });
-  } catch (err) {
-    res.status(400).json({ erro: mensagemDoErro(err) });
-  }
-});
+  return revogada;
+}));
 
 module.exports = router;

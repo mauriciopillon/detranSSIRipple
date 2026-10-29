@@ -357,3 +357,25 @@ fn delta_da_lista_da_rede() {
     assert_eq!(revogadas, vec![1, 4]);
     assert_eq!(crate::revogacao::indice_na_rede(4), 3);
 }
+
+// assinatura EIP-191 igual a do cast wallet sign (mesma chave e mensagem) e
+// recuperacao do did:ethr de quem assinou
+#[test]
+fn assinatura_do_nonce_com_a_chave_do_did() {
+    use crate::assinatura::{assinar, signatario};
+    let chave = "0x8f2a55949038a9610f50fb23b5883af3b4ecb3c3bb792cbcefbd1542c692be63";
+    let nonce = "639042126041287657351896";
+    let assinatura = assinar(chave, nonce).unwrap();
+    assert_eq!(
+        assinatura,
+        "0xdf7404d79a8f66e2a83754f57426732eca30248e1bc353609f6718004388b82621fa7b0a4b507ed3ba67b6fb863aea333bfef7adb096bf2bb38fde67d45a7f5a1b"
+    );
+    assert_eq!(
+        signatario(nonce, &assinatura).unwrap(),
+        "did:ethr:0xfe3b557e8fb62b89f4916b721be55ceb828dbd73"
+    );
+    assert_ne!(
+        signatario("outro nonce", &assinatura).unwrap(),
+        "did:ethr:0xfe3b557e8fb62b89f4916b721be55ceb828dbd73"
+    );
+}

@@ -2,6 +2,7 @@
 // https://www.dsr-corporation.com
 // SPDX-License-Identifier: Apache-2.0
 
+pub mod assinatura;
 pub mod carteira;
 pub mod detran;
 pub mod holder;

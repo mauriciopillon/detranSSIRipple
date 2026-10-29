@@ -2,7 +2,7 @@
 // https://www.dsr-corporation.com
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::{ledger::BesuLedger, revogacao};
+use crate::{assinatura, ledger::BesuLedger, revogacao};
 use indy_credx::{
     types::{
         CredentialDefinition, CredentialDefinitionId, Presentation, PresentationRequest,
@@ -16,13 +16,27 @@ use std::collections::{BTreeMap, HashMap};
 
 pub struct Verifier;
 
-// resultado da verificacao: motivo da recusa e valores revelados por item
+// resultado da verificacao: motivo da recusa e valores revelados por item; na
+// verificacao do Detran, tambem o titular (quem assinou o nonce) e as CredDefs
 #[derive(Serialize)]
 pub struct Veredito {
     pub valida: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub motivo: Option<String>,
     pub revelados: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub titular: Option<String>,
+    #[serde(rename = "credDefs", skip_serializing_if = "Vec::is_empty")]
+    pub cred_defs: Vec<CredDefVerificada>,
+}
+
+// CredDef usada na prova: id na indy_besu, keccak256 do id (a chave no
+// CredentialDefinitionRegistry) e o DID emissor
+#[derive(Serialize)]
+pub struct CredDefVerificada {
+    pub id: String,
+    pub hash: String,
+    pub emissor: String,
 }
 
 impl Veredito {
@@ -31,12 +45,14 @@ impl Veredito {
             valida: false,
             motivo: Some(motivo),
             revelados: BTreeMap::new(),
+            titular: None,
+            cred_defs: Vec::new(),
         }
     }
 }
 
 impl Verifier {
-    // pedido de prova da poc: revela o atributo name (nonce fixo: T21 troca)
+    // pedido de prova de teste da poc: revela o atributo name
     pub fn request() -> PresentationRequest {
         serde_json::from_value(json!({
            "nonce":"123432421212",
@@ -127,10 +143,82 @@ impl Verifier {
                 valida: true,
                 motivo: None,
                 revelados,
+                titular: None,
+                cred_defs: Vec::new(),
             }),
             Ok(false) => Ok(Veredito::recusa("prova criptografica invalida".to_string())),
             Err(e) => Ok(Veredito::recusa(e)),
         }
+    }
+
+    // verificacao do Detran: a prova AnonCreds, a assinatura do nonce pelo
+    // titular (todo did_titular revelado tem de ser de quem assinou) e as
+    // CredDefs, que precisam ser do DID do Detran
+    pub async fn verificar_detran(
+        ledger: &BesuLedger,
+        proof_request: &PresentationRequest,
+        proof: &Presentation,
+        assinatura_do_nonce: &str,
+        did_detran: &str,
+    ) -> Result<Veredito, String> {
+        let mut veredito = Self::verificar(ledger, proof_request, proof).await?;
+        if !veredito.valida {
+            return Ok(veredito);
+        }
+
+        let nonce = json!(proof_request)["nonce"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        let titular = match assinatura::signatario(&nonce, assinatura_do_nonce) {
+            Ok(did) => did,
+            Err(e) => return Ok(Veredito::recusa(e)),
+        };
+        let dids: Vec<&String> = veredito
+            .revelados
+            .values()
+            .filter_map(|item| item.get("did_titular"))
+            .collect();
+        if dids.is_empty() {
+            return Ok(Veredito::recusa(
+                "a prova nao revela did_titular".to_string(),
+            ));
+        }
+        if let Some(outro) = dids.iter().find(|d| d.to_lowercase() != titular) {
+            return Ok(Veredito::recusa(format!(
+                "nonce assinado por {titular}, mas a credencial e de {outro}"
+            )));
+        }
+
+        let mut cred_defs: Vec<CredDefVerificada> = Vec::new();
+        for id in &proof.identifiers {
+            let novo = ledger.get_resource_mapping(&id.cred_def_id.0).await?;
+            if cred_defs.iter().any(|c| c.id == novo.as_ref()) {
+                continue;
+            }
+            let cred_def = ledger
+                .resolve_cred_def(&indy_besu_vdr::CredentialDefinitionId::from(novo.as_ref()))
+                .await?;
+            if cred_def.issuer_id.as_ref() != did_detran {
+                return Ok(Veredito::recusa(format!(
+                    "CredDef {} emitida por {}, nao pelo Detran",
+                    novo.as_ref(),
+                    cred_def.issuer_id.as_ref()
+                )));
+            }
+            cred_defs.push(CredDefVerificada {
+                id: novo.as_ref().to_string(),
+                hash: format!(
+                    "0x{}",
+                    assinatura::hex(&assinatura::keccak(novo.as_ref().as_bytes()))
+                ),
+                emissor: cred_def.issuer_id.as_ref().to_string(),
+            });
+        }
+
+        veredito.titular = Some(titular);
+        veredito.cred_defs = cred_defs;
+        Ok(veredito)
     }
 
     pub fn verify_with(

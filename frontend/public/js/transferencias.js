@@ -7,13 +7,32 @@ const Transferencias = (() => {
         const select = document.getElementById('select-placa');
         const livres = veiculos.filter((v) => v.situacao === 'Regular');
         select.innerHTML = '<option value="">Escolha o veículo</option>' + livres.map((v) =>
-            `<option value="${esc(v.placa)}">${esc(v.placa)} · ${esc(v.modelo)} · ${esc(v.didProprietario)}</option>`).join('');
+            `<option value="${esc(v.placa)}" data-did="${esc(v.didProprietario)}">${esc(v.placa)} · ${esc(v.modelo)} · ${esc(v.didProprietario)}</option>`).join('');
+    }
+
+    // ao escolher o veiculo, sugere a carteira do proprietario como vendedor
+    function sugerirVendedor() {
+        const did = document.getElementById('select-placa').selectedOptions[0]?.dataset.did?.toLowerCase();
+        const vendedor = document.getElementById('select-vendedor');
+        const opcao = [...vendedor.options].find((o) => o.dataset.did && o.dataset.did.toLowerCase() === did);
+        if (opcao) vendedor.value = opcao.value;
+    }
+
+    // resumo das duas verificacoes (aceitas ou a recusada)
+    function resumoVerificacao(verificacao) {
+        if (!verificacao) return '';
+        return Object.entries(verificacao).map(([parte, { veredito, usadas }]) => {
+            const usou = (usadas || []).map((u) => esc(u.id)).join(', ');
+            return veredito.valida
+                ? `<br>✔ ${esc(parte)}: <span class="mono">${esc(veredito.titular)}</span> provou ${usou}`
+                : `<br>✘ ${esc(parte)}: ${esc(veredito.motivo)}`;
+        }).join('');
     }
 
     async function carregarConfig() {
         const { ok, dados } = await apiGet('/api/transferencias/config');
         if (!ok) return;
-        document.getElementById('did-detran').textContent = dados.didDetran;
+        if (dados.didDetran) document.getElementById('did-detran').textContent = dados.didDetran;
         const campo = document.querySelector('#form-config [name=canalIndy]');
         if (!campo.value) campo.value = dados.atual?.canalIndy || dados.canalSugerido;
         document.getElementById('config-atual').innerHTML = dados.atual
@@ -33,9 +52,13 @@ const Transferencias = (() => {
         e.preventDefault();
         const form = e.target;
         const resp = await comBotao(form, () => apiPost('/api/transferencias/pedidos', lerFormulario(form)));
-        resultadoDaApi(form, resp, resp.ok
-            ? `Pedido <strong class="mono">${esc(resp.dados.pedidoID)}</strong> criado, aguardando a identidade. Acompanhe em <em>Listar pedidos</em>.`
-            : '');
+        if (resp.ok) {
+            resultado(form, true, `Pedido <strong class="mono">${esc(resp.dados.pedidoID)}</strong> criado, aguardando a identidade. Acompanhe em <em>Listar pedidos</em>.`
+                + resumoVerificacao(resp.dados.verificacao));
+        } else {
+            resultado(form, false, `${resp.dados.etapa ? 'Recusado pelo front, nada foi enviado ao Fabric: ' : ''}${esc(resp.dados.erro)}`
+                + resumoVerificacao(resp.dados.verificacao));
+        }
         if (resp.ok) {
             listar();
             Veiculos.listar();
@@ -88,6 +111,7 @@ const Transferencias = (() => {
     function iniciar() {
         document.getElementById('form-config').addEventListener('submit', configurar);
         document.getElementById('form-pedido').addEventListener('submit', solicitar);
+        document.getElementById('select-placa').addEventListener('change', sugerirVendedor);
         document.getElementById('tabela-pedidos').addEventListener('click', (e) => {
             const b = e.target.closest('button');
             if (b?.dataset.detalhes) detalhes(b.dataset.detalhes);

@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Servico AnonCreds do Detran (T21), pelo HTTP:
+#   prova valida (com o titular e os hashes das CredDefs) -> assinatura de outra
+#   carteira -> pedido reaproveitado -> predicado falso -> credencial revogada
+# Uso: ./teste_servico.sh   (indy_besu no ar e o servico em SERVICO, padrao
+#      http://127.0.0.1:8080: make servico-credenciais)
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$SCRIPT_DIR/../../relayer/scripts/utils.sh"
+
+SERVICO="${SERVICO:-http://127.0.0.1:8080}"
+DADOS="${DETRAN_DADOS:-$SCRIPT_DIR/../dados}"
+SUFIXO="$(date +%H%M%S)"
+VENDEDOR="vendedor-$SUFIXO"
+COMPRADOR="comprador-$SUFIXO"
+PLACA="${PLACA:-T21$SUFIXO}"
+FALHAS=0
+
+confere() {
+	if [[ "$2" == "$3" ]]; then
+		successln "$1: $2"
+	else
+		errorln "$1: esperado '$3', obtido '$2'"
+		FALHAS=$((FALHAS + 1))
+	fi
+}
+
+# Uso: chama <metodo> <caminho> [json]
+chama() {
+	curl -s -X "$1" "$SERVICO$2" -H 'Content-Type: application/json' ${3:+-d "$3"}
+}
+
+# pedido novo do papel; imprime {id, pedido}
+pedido() {
+	chama POST /pedidos "$(jq -cn --arg p "$1" --arg placa "${2:-}" '{papel: $p, placa: $placa}')"
+}
+
+# Uso: provar <carteira> <pedido> -> {prova, assinatura, usadas}
+provar() {
+	chama POST /provar "$(jq -cn --arg c "$1" --argjson p "$2" '{carteira: $c, pedido: $p}')"
+}
+
+# Uso: verificar <id do pedido> <prova> <assinatura> -> veredito
+verificar() {
+	chama POST /verificar "$(jq -cn --arg id "$1" --argjson prova "$2" --arg a "$3" '{pedido: $id, prova: $prova, assinatura: $a}')"
+}
+
+# veredito resumido: "true" ou o motivo/erro
+resumo() {
+	jq -r 'if .valida == true then "true" elif .motivo then .motivo else .erro end'
+}
+
+confere "servico no ar" "$(chama GET /saude | jq -r .ok)" "true"
+DID_DETRAN="$(chama POST /artefatos | jq -r .did)"
+detail "Detran: $DID_DETRAN"
+
+infoln "Carteiras e emissao (placa $PLACA)"
+DID_VENDEDOR="$(chama POST /carteiras "{\"nome\":\"$VENDEDOR\"}" | jq -r .did)"
+DID_COMPRADOR="$(chama POST /carteiras "{\"nome\":\"$COMPRADOR\"}" | jq -r .did)"
+chama POST /emitir "$(jq -cn --arg c "$VENDEDOR" '{tipo: "CNH", carteira: $c, valores: {categoria: "B", validade: "20310101"}}')" | jq -c .
+CRLV="$(chama POST /emitir "$(jq -cn --arg c "$VENDEDOR" --arg p "$PLACA" '{tipo: "CRLV", carteira: $c, valores: {placa: $p, validade: "20271231"}}')")"
+jq -c . <<<"$CRLV"
+chama POST /emitir "$(jq -cn --arg c "$COMPRADOR" '{tipo: "CNH", carteira: $c, valores: {categoria: "AB", validade: "20300615"}}')" | jq -c .
+
+infoln "Prova valida do vendedor"
+P="$(pedido vendedor "$PLACA")"
+ID="$(jq -r .id <<<"$P")"
+R="$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")")"
+confere "credenciais usadas" "$(jq -r '[.usadas[].tipo] | sort | join(",")' <<<"$R")" "CNH,CRLV"
+V="$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")")"
+confere "veredito" "$(resumo <<<"$V")" "true"
+confere "titular (quem assinou o nonce)" "$(jq -r .titular <<<"$V")" "$DID_VENDEDOR"
+confere "placa revelada" "$(jq -r .revelados.crlv.placa <<<"$V")" "$PLACA"
+confere "CredDefs emitidas pelo Detran" "$(jq -r '[.credDefs[].emissor] | unique | join(",")' <<<"$V")" "$DID_DETRAN"
+confere "hash da CredDef = keccak do id" "$(jq -r '.credDefs[0].hash' <<<"$V")" "$(cast keccak "$(jq -r '.credDefs[0].id' <<<"$V")")"
+confere "hash do documento do titular" "$(jq -r .hashDocumento <<<"$V")" "$(chama GET "/dids/$DID_VENDEDOR" | jq -r .hashDocumento)"
+
+infoln "Recusas"
+confere "pedido reaproveitado" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")" | resumo)" \
+	"pedido $ID desconhecido ou ja usado"
+
+# o comprador assina o nonce do pedido do vendedor
+P="$(pedido vendedor "$PLACA")"
+ID="$(jq -r .id <<<"$P")"
+R="$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")")"
+CHAVE_COMPRADOR="$(jq -r .chave "$DADOS/carteiras/$COMPRADOR.json")"
+OUTRA="$(cast wallet sign --private-key "$CHAVE_COMPRADOR" "$(jq -r .pedido.nonce <<<"$P")")"
+confere "nonce assinado por outra carteira" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$OUTRA" | resumo)" \
+	"nonce assinado por $DID_COMPRADOR, mas a credencial e de $DID_VENDEDOR"
+
+# predicado falso: a carteira prova validade >= 20200101 em vez de >= hoje
+P="$(pedido comprador)"
+ID="$(jq -r .id <<<"$P")"
+FALSO="$(jq -c '.pedido | .requested_predicates.cnh_validade.p_value = 20200101' <<<"$P")"
+R="$(provar "$COMPRADOR" "$FALSO")"
+confere "predicado falso (validade de outra data)" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")" | resumo)" \
+	"Proof rejected: Proof predicates not correspond to requested predicates"
+
+# credencial revogada: prova feita antes, verificada depois da revogacao
+P="$(pedido vendedor "$PLACA")"
+ID="$(jq -r .id <<<"$P")"
+R="$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")")"
+chama POST /revogar "$(jq -cn --argjson i "$(jq .indice <<<"$CRLV")" '{tipo: "CRLV", indice: $i}')" | jq -c .
+confere "CRLV revogada" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")" | resumo | cut -d' ' -f1-4)" \
+	"estado de revogacao desatualizado"
+P="$(pedido vendedor "$PLACA")"
+confere "carteira sem CRLV ativa" "$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")" | jq -r .erro)" \
+	"nenhuma credencial valida e nao revogada da carteira atende ao item crlv do pedido"
+
+if ((FALHAS > 0)); then
+	errorln "$FALHAS verificacao(oes) falharam"
+	exit 1
+fi
+successln "Servico AnonCreds confere."

@@ -1,7 +1,7 @@
 // CLI do Detran na indy_besu.
 // Uso:
 //   detran artefatos                        publica DID, schemas CNH/CRLV, CredDefs e
-//                                           registros de revogacao  
+//                                           registros de revogacao
 //   detran resolver                         le cada artefato direto da indy_besu
 //   detran emitir <CNH|CRLV> <carteira> atributo=valor...
 //                                           CNH: categoria, validade (AAAAMMDD)

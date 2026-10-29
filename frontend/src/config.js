@@ -28,6 +28,12 @@ module.exports = {
     canal: 'detran-channel',
   },
 
+  // servico AnonCreds do Detran (credenciais/, make up-servico)
+  credenciais: {
+    url: process.env.SERVICO_CREDENCIAIS || 'http://127.0.0.1:8080',
+  },
+
+  // ConsultaPartesTeste: ponte do resultado da verificacao para o IBC 
   indy: {
     rpc: process.env.INDY_RPC || 'http://127.0.0.1:8645',
     // dona do ConsultaPartesTeste (conta 0 do mnemonico do relayer, chave de desenvolvimento)
@@ -41,6 +47,7 @@ module.exports = {
     pathConsulta: 'fabric_detran-indy_besu-consulta',
   },
 
-  // DID do Detran: emissor de todas as VCs (o mesmo do Configurar)
-  didDetran: process.env.DID_DETRAN || 'did:indybesu:detran',
+  // DID do Detran (emissor das credenciais e o do Configurar): por padrao, o
+  // dos artefatos publicados pelo servico de credenciais
+  didDetranFixo: process.env.DID_DETRAN || '',
 };

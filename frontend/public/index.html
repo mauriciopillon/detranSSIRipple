@@ -27,10 +27,11 @@
     </aside>
     <aside class="sidebar d-none" data-area="identidades">
         <div class="sidebar-titulo">Identidades</div>
-        <a class="sidebar-link ativo" data-painel="did-cadastrar"><i class="fa-solid fa-user-plus"></i> Cadastrar DID</a>
-        <a class="sidebar-link" data-painel="vc-cadastrar"><i class="fa-solid fa-certificate"></i> Cadastrar VC</a>
-        <a class="sidebar-link" data-painel="did-listar"><i class="fa-solid fa-users"></i> Listar DIDs</a>
-        <a class="sidebar-link" data-painel="vc-listar"><i class="fa-solid fa-list-check"></i> Listar VCs</a>
+        <a class="sidebar-link ativo" data-painel="artefatos"><i class="fa-solid fa-building-columns"></i> Artefatos do Detran</a>
+        <a class="sidebar-link" data-painel="carteira-criar"><i class="fa-solid fa-user-plus"></i> Criar carteira</a>
+        <a class="sidebar-link" data-painel="carteira-listar"><i class="fa-solid fa-wallet"></i> Carteiras</a>
+        <a class="sidebar-link" data-painel="vc-emitir"><i class="fa-solid fa-certificate"></i> Emitir credencial</a>
+        <a class="sidebar-link" data-painel="vc-listar"><i class="fa-solid fa-list-check"></i> Credenciais emitidas</a>
     </aside>
     <aside class="sidebar d-none" data-area="transferencias">
         <div class="sidebar-titulo">Transferências</div>
@@ -50,8 +51,10 @@
                         <div class="col-md-6"><label class="form-label">Modelo</label><input class="form-control" name="modelo" placeholder="Ex.: Onix" required></div>
                         <div class="col-md-6"><label class="form-label">Ano de fabricação</label><input class="form-control" name="anoFabricacao" type="number" min="1900" required></div>
                         <div class="col-md-6"><label class="form-label">Cor</label><input class="form-control" name="cor" required></div>
-                        <div class="col-md-6"><label class="form-label">DID do proprietário</label><input class="form-control" name="didProprietario" list="lista-dids" required></div>
-                        <div class="col-md-6"><label class="form-label">Id da VC da CRLV</label><input class="form-control" name="vcCRLVID" list="lista-vcs" required></div>
+                        <div class="col-md-6"><label class="form-label">DID do proprietário</label><input class="form-control" name="didProprietario" list="lista-dids" required>
+                            <div class="form-text">DID de uma carteira (Identidades → Carteiras).</div></div>
+                        <div class="col-md-6"><label class="form-label">CRLV vigente</label><input class="form-control" name="vcCRLVID" list="lista-vcs" placeholder="Ex.: CRLV-1" required>
+                            <div class="form-text">Id da CRLV emitida para o proprietário.</div></div>
                     </div>
                     <button class="btn btn-primary">Cadastrar</button>
                     <div class="resultado"></div>
@@ -73,56 +76,76 @@
         </section>
 
         <!-- ===================== Identidades ===================== -->
-        <section class="painel" id="did-cadastrar">
-            <div class="card"><div class="card-body">
-                <h5 class="card-title"><i class="fa-solid fa-user-plus"></i> Cadastrar DID</h5>
-                <form id="form-did" class="vstack gap-3">
-                    <div><label class="form-label">DID</label><input class="form-control" name="did" placeholder="Ex.: did:indybesu:ana" required></div>
-                    <div><label class="form-label">Documento do DID</label><textarea class="form-control" name="documento" rows="4" required></textarea>
-                        <div class="form-text">O hash do documento é o que fica no registro e o que o pedido de transferência confere.</div></div>
-                    <label class="form-check"><input class="form-check-input" type="checkbox" name="ativo" checked> <span class="form-check-label">Ativo</span></label>
-                    <button class="btn btn-primary">Gravar DID</button>
-                    <div class="resultado"></div>
-                </form>
-            </div></div>
-        </section>
-
-        <section class="painel" id="vc-cadastrar">
-            <div class="card"><div class="card-body">
-                <h5 class="card-title"><i class="fa-solid fa-certificate"></i> Cadastrar VC</h5>
-                <p class="text-secondary small">Emitida por <code id="did-detran"></code>. Use um id por credencial, por exemplo <code>cnh-ana</code> ou <code>crlv-ABC1D23</code>.</p>
-                <form id="form-vc" class="vstack gap-3">
-                    <div><label class="form-label">Id da VC</label><input class="form-control" name="id" required></div>
-                    <label class="form-check"><input class="form-check-input" type="checkbox" name="ativa" checked> <span class="form-check-label">Ativa (desmarque para revogar)</span></label>
-                    <button class="btn btn-primary">Gravar VC</button>
-                    <div class="resultado"></div>
-                </form>
-            </div></div>
-        </section>
-
-        <section class="painel" id="did-listar">
+        <section class="painel" id="artefatos">
             <div class="card"><div class="card-body">
                 <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="card-title mb-0"><i class="fa-solid fa-users"></i> DIDs</h5>
+                    <h5 class="card-title mb-0"><i class="fa-solid fa-building-columns"></i> Artefatos do Detran no Indy-Besu</h5>
+                    <button class="btn btn-sm btn-outline-secondary" data-acao="listar-artefatos"><i class="fa-solid fa-rotate"></i> Atualizar</button>
+                </div>
+                <p class="small text-secondary">DID do Detran, schemas CNH e CRLV, CredDefs e registros de revogação, lidos direto dos registros do Indy-Besu.</p>
+                <div id="artefatos-resumo" class="small mb-3"></div>
+                <form id="form-artefatos"><button class="btn btn-primary">Publicar artefatos</button>
+                    <div class="form-text">Só publica se a rede ainda não tiver os artefatos (a indy_besu recomeça a cada <code>make up-indy</code>).</div>
+                    <div class="resultado mt-2"></div>
+                </form>
+            </div></div>
+        </section>
+
+        <section class="painel" id="carteira-criar">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fa-solid fa-user-plus"></i> Criar carteira</h5>
+                <p class="small text-secondary">Carteira de teste: um DID <code>did:ethr</code> novo (com a chave) e o link secret que prende as credenciais ao titular. Fica no serviço de credenciais só na prova de conceito.</p>
+                <form id="form-carteira" class="vstack gap-3">
+                    <div><label class="form-label">Nome</label><input class="form-control" name="nome" placeholder="Ex.: ana" pattern="[A-Za-z0-9_-]+" required></div>
+                    <button class="btn btn-primary">Criar</button>
+                    <div class="resultado"></div>
+                </form>
+            </div></div>
+        </section>
+
+        <section class="painel" id="carteira-listar">
+            <div class="card"><div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="card-title mb-0"><i class="fa-solid fa-wallet"></i> Carteiras</h5>
                     <button class="btn btn-sm btn-outline-secondary" data-acao="listar-identidades"><i class="fa-solid fa-rotate"></i> Atualizar</button>
                 </div>
                 <div class="table-responsive"><table class="table table-sm align-middle">
-                    <thead><tr><th>DID</th><th>Ativo</th><th>Hash do documento</th></tr></thead>
-                    <tbody id="tabela-dids"></tbody>
+                    <thead><tr><th>Nome</th><th>DID</th><th>Credenciais</th></tr></thead>
+                    <tbody id="tabela-carteiras"></tbody>
                 </table></div>
+            </div></div>
+        </section>
+
+        <section class="painel" id="vc-emitir">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fa-solid fa-certificate"></i> Emitir credencial</h5>
+                <p class="text-secondary small">Emitida por <code id="did-detran"></code> para o DID da carteira (<code>did_titular</code>).</p>
+                <form id="form-vc" class="vstack gap-3">
+                    <div class="row g-3">
+                        <div class="col-md-6"><label class="form-label">Tipo</label>
+                            <select class="form-select" name="tipo" id="select-tipo"><option value="CNH">CNH</option><option value="CRLV">CRLV</option></select></div>
+                        <div class="col-md-6"><label class="form-label">Carteira</label><select class="form-select select-carteira" name="carteira" required></select></div>
+                        <div class="col-md-6" data-tipo="CNH"><label class="form-label">Categoria</label><input class="form-control" name="categoria" placeholder="Ex.: B"></div>
+                        <div class="col-md-6 d-none" data-tipo="CRLV"><label class="form-label">Placa</label><input class="form-control" name="placa" placeholder="Ex.: ABC1D23"></div>
+                        <div class="col-md-6"><label class="form-label">Validade</label><input class="form-control" name="validade" type="date" required></div>
+                    </div>
+                    <button class="btn btn-primary">Emitir</button>
+                    <div class="resultado"></div>
+                </form>
             </div></div>
         </section>
 
         <section class="painel" id="vc-listar">
             <div class="card"><div class="card-body">
                 <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="card-title mb-0"><i class="fa-solid fa-list-check"></i> VCs</h5>
+                    <h5 class="card-title mb-0"><i class="fa-solid fa-list-check"></i> Credenciais emitidas</h5>
                     <button class="btn btn-sm btn-outline-secondary" data-acao="listar-identidades"><i class="fa-solid fa-rotate"></i> Atualizar</button>
                 </div>
                 <div class="table-responsive"><table class="table table-sm align-middle">
-                    <thead><tr><th>Id</th><th>Ativa</th><th>Emissor</th></tr></thead>
+                    <thead><tr><th>Id</th><th>Carteira</th><th>Valores</th><th>Estado</th><th></th></tr></thead>
                     <tbody id="tabela-vcs"></tbody>
                 </table></div>
+                <div class="resultado"></div>
             </div></div>
         </section>
 
@@ -145,12 +168,14 @@
                 <h5 class="card-title"><i class="fa-solid fa-file-signature"></i> Solicitar transferência</h5>
                 <form id="form-pedido" class="vstack gap-3">
                     <div><label class="form-label">Veículo</label><select class="form-select" name="placa" id="select-placa" required></select>
-                        <div class="form-text">Só os veículos livres. O vendedor é o dono e a CRLV é a vigente.</div></div>
+                        <div class="form-text">Só os veículos livres. As provas são verificadas antes de qualquer transação no Fabric.</div></div>
                     <div class="row g-3">
-                        <div class="col-md-6"><label class="form-label">DID do comprador</label><input class="form-control" name="didComprador" list="lista-dids" required></div>
+                        <div class="col-md-6"><label class="form-label">Carteira do vendedor</label><select class="form-select select-carteira" name="carteiraVendedor" id="select-vendedor" required></select>
+                            <div class="form-text">Prova CNH e a CRLV da placa, ambas válidas e não revogadas.</div></div>
+                        <div class="col-md-6"><label class="form-label">Carteira do comprador</label><select class="form-select select-carteira" name="carteiraComprador" required></select>
+                            <div class="form-text">Prova uma CNH válida e não revogada.</div></div>
                         <div class="col-md-6"><label class="form-label">Valor (unidades mínimas)</label><input class="form-control" name="valorVeiculo" type="number" min="1" required></div>
-                        <div class="col-md-6"><label class="form-label">CNH do vendedor</label><input class="form-control" name="cnhVendedor" list="lista-vcs" required></div>
-                        <div class="col-md-6"><label class="form-label">CNH do comprador</label><input class="form-control" name="cnhComprador" list="lista-vcs" required></div>
+                        <div class="col-md-6"></div>
                         <div class="col-md-6"><label class="form-label">Conta XRPL do vendedor</label><input class="form-control" name="contaXRPLVendedor" value="rVendedor"></div>
                         <div class="col-md-6"><label class="form-label">Conta XRPL do comprador</label><input class="form-control" name="contaXRPLComprador" value="rComprador"></div>
                     </div>

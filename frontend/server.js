@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
 // Front minimo do Detran: monta o Express com a pagina (public/) e a API que
-// chama os chaincodes (svc-detran) e o ConsultaPartesTeste na Indy-Besu.
+// chama os chaincodes (svc-detran) e o servico AnonCreds do Detran (credenciais
+// no Indy-Besu).
 
 const path = require('path');
 const express = require('express');

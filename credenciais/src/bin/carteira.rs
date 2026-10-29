@@ -39,13 +39,21 @@ async fn main() {
             let pedido =
                 serde_json::from_slice(&bz).unwrap_or_else(|e| falha(format!("pedido: {e}")));
             let ledger = BesuLedger::new().await.unwrap_or_else(|e| falha(e));
-            let prova = carteira
+            let (prova, usadas) = carteira
                 .provar(&ledger, &pedido)
                 .await
                 .unwrap_or_else(|e| falha(e));
             std::fs::write(saida, serde_json::to_vec_pretty(&prova).unwrap())
                 .unwrap_or_else(|e| falha(format!("{saida}: {e}")));
-            println!("prova de {} gravada em {saida}", carteira.nome);
+            let usadas: Vec<String> = usadas
+                .iter()
+                .map(|u| format!("{} {}", u.tipo, u.indice))
+                .collect();
+            println!(
+                "prova de {} gravada em {saida} (usa {})",
+                carteira.nome,
+                usadas.join(", ")
+            );
         }
         _ => falha(
             "uso: carteira nova <nome> | mostrar <nome> | provar <nome> <pedido.json> <prova.json>",

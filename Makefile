@@ -4,7 +4,8 @@
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-consulta \
 	build-credenciais test-credenciais vp-teste verificador detran-artefatos detran-resolver did-novo did-resolver \
-	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao
+	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
+	up-servico down-servico logs-servico teste-servico
 
 FABRIC_DIR=fabric
 RELAYER_DIR=relayer
@@ -36,6 +37,8 @@ RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell
 # AnonCreds
 CREDENCIAIS_DIR=credenciais
 CARGO=$(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
+SERVICO_PID=$(CREDENCIAIS_DIR)/dados/servico.pid
+SERVICO_LOG=$(CREDENCIAIS_DIR)/dados/servico.log
 
 FRONT_PORT=50000
 FRONT_COMPOSE=PROJETO=$(CURDIR) FRONT_UID=$(shell id -u) FRONT_GID=$(shell id -g) FRONT_PORT=$(FRONT_PORT) \
@@ -178,7 +181,29 @@ detran-revogar: build-credenciais
 teste-emissao: build-credenciais
 	@$(CREDENCIAIS_DIR)/scripts/teste_emissao.sh
 
-# verificador AnonCreds em http://127.0.0.1:8080/verify
+# servico AnonCreds do Detran em http://127.0.0.1:8080
+up-servico: build-credenciais
+	@if [ -f $(SERVICO_PID) ] && kill -0 $$(cat $(SERVICO_PID)) 2>/dev/null; then \
+		echo "Servico de credenciais ja no ar (pid $$(cat $(SERVICO_PID)))"; \
+	else \
+		mkdir -p $(CREDENCIAIS_DIR)/dados; \
+		nohup $(CREDENCIAIS_DIR)/target/release/servico > $(SERVICO_LOG) 2>&1 & echo $$! > $(SERVICO_PID); \
+		sleep 2; \
+		curl -sf http://127.0.0.1:8080/saude > /dev/null || { echo "Servico nao subiu:"; tail -5 $(SERVICO_LOG); exit 1; }; \
+		echo "Servico de credenciais em http://127.0.0.1:8080 (log em $(SERVICO_LOG))"; \
+	fi
+
+down-servico:
+	@if [ -f $(SERVICO_PID) ]; then kill $$(cat $(SERVICO_PID)) 2>/dev/null || true; rm -f $(SERVICO_PID); fi
+
+logs-servico:
+	@tail -f $(SERVICO_LOG)
+
+# servico pelo HTTP: prova valida, assinatura de outra carteira, predicado falso, revogada
+teste-servico:
+	@$(CREDENCIAIS_DIR)/scripts/teste_servico.sh
+
+# verificador da poc em http://127.0.0.1:8080/verify 
 verificador: build-credenciais
 	@$(CREDENCIAIS_DIR)/target/release/verify_service
 

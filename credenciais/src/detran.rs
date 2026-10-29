@@ -72,6 +72,11 @@ pub struct ArtefatoCredencial {
 }
 
 // credencial emitida pelo Detran (o indice e a posicao no registro de revogacao)
+// id da credencial no processo (ate a T24): <tipo>-<indice>, ex. CRLV-3
+pub fn id_credencial(tipo: &str, indice: u32) -> String {
+    format!("{tipo}-{indice}")
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Emitida {
     pub indice: u32,
@@ -467,6 +472,19 @@ pub async fn revogar(
     art.emitidas[emitida].revogada = true;
     salvar(artefatos)?;
     Ok(())
+}
+
+// keccak256 do documento do DID resolvido na indy_besu (JSON sem espacos)
+pub async fn hash_documento(ledger: &BesuLedger, did: &str) -> Result<String, String> {
+    let resolvido = ledger.resolve_did(did).await?;
+    let documento = resolvido
+        .did_document
+        .ok_or_else(|| format!("DID {did} sem documento"))?;
+    let bz = serde_json::to_vec(&documento).map_err(|e| e.to_string())?;
+    Ok(format!(
+        "0x{}",
+        crate::assinatura::hex(&crate::assinatura::keccak(&bz))
+    ))
 }
 
 // data de hoje em AAAAMMDD (UTC), ou HOJE se definido
