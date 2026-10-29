@@ -13,7 +13,7 @@
     "client-id": "fabric-msp-0",
     "connection-id": "connection-0",
     "channel-id": "",
-    "port-id": "detran",
+    "port-id": "consulta-teste",
     "order": "unordered",
     "version": "detran-1"
   },

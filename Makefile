@@ -3,6 +3,7 @@
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-consulta \
+	indy-deploy-verifier channel-detran teste-verifier \
 	build-credenciais test-credenciais vp-teste verificador detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	up-servico down-servico logs-servico teste-servico
@@ -71,11 +72,17 @@ build-relayer:
 handshake-fabric-indy: build-relayer gen-fabric-config
 	@$(FABRIC_SCRIPTS)/handshake.sh
 
-# porta detran do cc_ibc + channel detran <-> ConsultaPartesTeste (path de consulta)
+# porta detran do cc_ibc + channel detran <-> ConsultaPartesTeste (porta consulta-teste, ate a T24)
 channel-consulta:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
 	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_indy_consulta_path.json \
 		MSG_PATH_NAME=fabric_detran-indy_besu-consulta $(FABRIC_SCRIPTS)/mensagens.sh
+
+# porta detran do cc_ibc + channel detran <-> DetranVerifier (porta detran)
+channel-detran:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
+	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_indy_verifier_path.json \
+		MSG_PATH_NAME=fabric_detran-indy_besu-detran $(FABRIC_SCRIPTS)/mensagens.sh
 
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
@@ -101,6 +108,11 @@ fluxo-feliz:
 teste-mensagens:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
 	@$(FABRIC_SCRIPTS)/teste_mensagens.sh
+
+# pacotes ANONCREDS pelo channel-detran (servico de credenciais no ar)
+teste-verifier:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
+	@$(FABRIC_SCRIPTS)/teste_verifier.sh
 
 # ========================== Indy-Besu =========================
 # gera o ContractsGenesis.json (contratos Indy do genesis) no submodulo
@@ -130,9 +142,13 @@ indy-deploy-ibc: yui-ibc-deps
 indy-deploy-fabric-msp:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_fabric_msp_client.sh
 
-# deploy do contrato de teste que responde o ConsultaPartes (ate a T23)
+# deploy do contrato de teste que responde o ConsultaPartes (ate a T24)
 indy-deploy-consulta:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_consulta_partes.sh
+
+# deploy do DetranVerifier na porta detran (DID do Detran em DID_DETRAN, opcional)
+indy-deploy-verifier:
+	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_detran_verifier.sh
 
 # ========================== Credenciais =========================
 build-credenciais:

@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Deploy do ConsultaPartesTeste (app IBC que responde o ConsultaPartes no lugar
-# dos registros Indy, ate a T23) na chain ja com o IBCHandler, e bind da porta
-# (padrao "detran").
+# Deploy do ConsultaPartesTeste na chain ja com o IBCHandler, e bind da porta
 #
 # Como usar (depois de deploy_ibc.sh):
 #   NETWORK_NAME=indy_besu \
@@ -19,7 +17,7 @@ NETWORK_NAME="${NETWORK_NAME:?NETWORK_NAME precisa ser definido}"
 RPC_URL="${RPC_URL:?RPC_URL precisa ser definido}"
 MNEMONIC_INDEX="${MNEMONIC_INDEX:?MNEMONIC_INDEX precisa ser definido}"
 DEPLOYMENTS_DIR="${DEPLOYMENTS_DIR:?DEPLOYMENTS_DIR precisa ser definido (pasta deployments da rede)}"
-PORTA="${PORTA:-detran}"
+PORTA="${PORTA:-consulta-teste}"
 
 # mesma conta dona do IBCHandler (deploy_ibc.sh): bindPort e onlyOwner
 MNEMONIC="${MNEMONIC:-candy maple cake sugar pudding cream honey rich smooth crumble sweet treat}"
