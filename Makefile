@@ -1,9 +1,9 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
-	channel-consulta channel-mock fluxo-feliz teste-mensagens \
+	channel-detran channel-mock fluxo-feliz teste-mensagens teste-verifier \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
-	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-consulta \
-	indy-deploy-verifier channel-detran teste-verifier \
+	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp \
+	indy-deploy-verifier \
 	build-credenciais test-credenciais vp-teste verificador detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	up-servico down-servico logs-servico teste-servico
@@ -72,12 +72,6 @@ build-relayer:
 handshake-fabric-indy: build-relayer gen-fabric-config
 	@$(FABRIC_SCRIPTS)/handshake.sh
 
-# porta detran do cc_ibc + channel detran <-> ConsultaPartesTeste (porta consulta-teste, ate a T24)
-channel-consulta:
-	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
-	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_indy_consulta_path.json \
-		MSG_PATH_NAME=fabric_detran-indy_besu-consulta $(FABRIC_SCRIPTS)/mensagens.sh
-
 # porta detran do cc_ibc + channel detran <-> DetranVerifier (porta detran)
 channel-detran:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
@@ -141,10 +135,6 @@ indy-deploy-ibc: yui-ibc-deps
 # deploy do fabricmspclient na indy_besu e registro do client 
 indy-deploy-fabric-msp:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_fabric_msp_client.sh
-
-# deploy do contrato de teste que responde o ConsultaPartes (ate a T24)
-indy-deploy-consulta:
-	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_consulta_partes.sh
 
 # deploy do DetranVerifier na porta detran (DID do Detran em DID_DETRAN, opcional)
 indy-deploy-verifier:

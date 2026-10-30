@@ -33,18 +33,10 @@ module.exports = {
     url: process.env.SERVICO_CREDENCIAIS || 'http://127.0.0.1:8080',
   },
 
-  // ConsultaPartesTeste: ponte do resultado da verificacao para o IBC 
-  indy: {
-    rpc: process.env.INDY_RPC || 'http://127.0.0.1:8645',
-    // dona do ConsultaPartesTeste (conta 0 do mnemonico do relayer, chave de desenvolvimento)
-    chave: process.env.INDY_PK || '0xc87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3',
-    deployments: path.join(PROJETO, 'indy-besu', 'deployments', 'indy_besu.json'),
-  },
-
   relayer: {
-    // config.json do home do relayer: de onde sai o channel de consulta
+    // config.json do home do relayer: de onde sai o channel com o DetranVerifier
     config: path.join(PROJETO, 'relayer', 'home', 'fabric_indy', 'config', 'config.json'),
-    pathConsulta: 'fabric_detran-indy_besu-consulta',
+    pathDetran: 'fabric_detran-indy_besu-detran',
   },
 
   // DID do Detran (emissor das credenciais e o do Configurar): por padrao, o

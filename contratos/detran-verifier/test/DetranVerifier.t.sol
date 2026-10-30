@@ -210,7 +210,7 @@ contract DetranVerifierTest is Test {
 
     function test_ForaDoFormatoNaoReverte() public {
         string memory esperado = _recusa("ConsultaPartes fora do formato");
-        // formato antigo do ConsultaPartesTeste
+        // formato antigo (ConsultaPartes da ponte, removida na T24)
         assertEq(_receber('{"pedidoID":"TRF-1","dids":["a"],"vcs":["b"]}'), esperado);
         assertEq(_receber('{"pedidoID":"TRF-1", "formato":"ANONCREDS","dids":[],"credDefs":[]}'), esperado);
         assertEq(_receber('{"pedidoID":"TR\\"F","formato":"ANONCREDS","dids":[],"credDefs":[]}'), esperado);

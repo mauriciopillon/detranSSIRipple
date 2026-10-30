@@ -116,7 +116,7 @@ const Identidades = (() => {
         const painel = document.getElementById('vc-listar');
         const resp = await apiPost('/api/identidades/revogar', { tipo, indice });
         resultadoDaApi(painel, resp, resp.ok
-            ? `<strong>${esc(resp.dados.id)}</strong> revogada.${resp.dados.aviso ? ` <em>${esc(resp.dados.aviso)}</em>` : ''}`
+            ? `<strong>${esc(resp.dados.id)}</strong> revogada.`
             : '');
         listar();
     }

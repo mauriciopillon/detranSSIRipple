@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hyperledger/fabric-chaincode-go/v2/shim"
@@ -38,11 +40,16 @@ const (
 	CC_VEICULO   = "cc_veiculo"
 	CHAVE_CONFIG = "CONFIG"
 	EVENTO       = "PedidoAtualizado"
+
+	// limite de itens por lista do DetranVerifier
+	MAX_CRED_DEFS = 16
 )
+
+var hashValido = regexp.MustCompile(`^0x[0-9a-f]{64}$`)
 
 // ============== Configuracao IBC ==============
 
-// Grava os parametros do processo (porta e canal IBC, DID, conta e taxa do Detran, prazos)
+// Grava os parametros do processo
 func (s *SmartContract) Configurar(
 	ctx contractapi.TransactionContextInterface,
 	cfg processo.Config,
@@ -79,17 +86,14 @@ func (s *SmartContract) ConsultarConfig(
 // ============== AuthN/Z ==============
 
 // Cria o pedido, reserva o veiculo e envia a consulta de identidade ao Indy, tudo na
-// mesma transacao. Quem chama e o servico do Detran, depois de verificar as VPs
-// fora da chain; hashDID* sao os hashes dos documentos dos DIDs que ele leu.
-// Se a reserva falhar, a transacao inteira e desfeita e o pedido nao nasce.
+// mesma transacao.
 func (s *SmartContract) SolicitarTransferencia(
 	ctx contractapi.TransactionContextInterface,
 	placa string,
 	didVendedor string,
 	didComprador string,
-	hashDIDVendedor string,
-	hashDIDComprador string,
-	credenciais []processo.RefVC,
+	formato string,
+	credDefs []processo.RefCredDef,
 	valorVeiculo string,
 	contaXRPLVendedor string,
 	contaXRPLComprador string,
@@ -105,8 +109,8 @@ func (s *SmartContract) SolicitarTransferencia(
 	if didVendedor == didComprador {
 		return "", fmt.Errorf("vendedor e comprador não podem ser o mesmo DID")
 	}
-	if hashDIDVendedor == "" || hashDIDComprador == "" {
-		return "", fmt.Errorf("hashes dos documentos dos DIDs não podem ser vazios")
+	if formato != processo.FORMATO_ANONCREDS {
+		return "", fmt.Errorf("FORMATO_INVALIDO: formato %q não suportado (só %s)", formato, processo.FORMATO_ANONCREDS)
 	}
 	if contaXRPLVendedor == "" || contaXRPLComprador == "" {
 		return "", fmt.Errorf("contas XRPL do vendedor e do comprador não podem ser vazias")
@@ -114,7 +118,7 @@ func (s *SmartContract) SolicitarTransferencia(
 	if err := processo.ValorPositivo(valorVeiculo); err != nil {
 		return "", fmt.Errorf("valorVeiculo: %v", err)
 	}
-	crlvApresentada, err := validarCredenciais(credenciais)
+	credDefs, err := validarCredDefs(credDefs)
 	if err != nil {
 		return "", err
 	}
@@ -124,7 +128,6 @@ func (s *SmartContract) SolicitarTransferencia(
 		return "", err
 	}
 
-	// id deterministico: o TxID e o mesmo em todos os endossantes
 	pedidoID := "TRF-" + ctx.GetStub().GetTxID()[:16]
 	if existe, err := ctx.GetStub().GetState(chavePedido(pedidoID)); err != nil {
 		return "", fmt.Errorf("erro ao ler o ledger: %v", err)
@@ -133,25 +136,23 @@ func (s *SmartContract) SolicitarTransferencia(
 	}
 
 	// ============== Reserva do veiculo (C2C) ==============
-	vcVigente, err := processo.Invocar(ctx, CC_VEICULO, "ReservarParaTransferencia", placa, pedidoID, didVendedor)
-	if err != nil {
+	if _, err := processo.Invocar(ctx, CC_VEICULO, "ReservarParaTransferencia", placa, pedidoID, didVendedor); err != nil {
 		return "", err
-	}
-	// a CRLV apresentada tem de ser a vigente: falha aqui, sem gastar um IBC
-	if string(vcVigente) != crlvApresentada {
-		return "", fmt.Errorf("CRLV_DIVERGENTE: a CRLV apresentada (%s) não é a vigente do veiculo (%s)", crlvApresentada, vcVigente)
 	}
 
 	// ============== Consulta de identidade ao Indy via IBC ==============
 	consulta := processo.ConsultaPartes{
 		PedidoID: pedidoID,
+		Formato:  formato,
 		DIDs:     []string{didVendedor, didComprador},
-		VCs:      idsCredenciais(credenciais),
+		CredDefs: idsCredDefs(credDefs),
 	}
+
 	dados, err := processo.Codificar(consulta)
 	if err != nil {
 		return "", err
 	}
+
 	seq, err := processo.EnviarPacote(ctx, cfg.PortaIBC, cfg.CanalIndy, dados, cfg.TimeoutPacoteSeg)
 	if err != nil {
 		return "", err
@@ -168,9 +169,8 @@ func (s *SmartContract) SolicitarTransferencia(
 			Estado:             processo.AGUARDANDO_IDENTIDADE,
 			DIDOrigem:          didVendedor,
 			DIDComprador:       didComprador,
-			HashDIDOrigem:      hashDIDVendedor,
-			HashDIDComprador:   hashDIDComprador,
-			Credenciais:        credenciais,
+			Formato:            formato,
+			CredDefs:           credDefs,
 			ValorVeiculo:       valorVeiculo,
 			ContaXRPLOrigem:    contaXRPLVendedor,
 			ContaXRPLComprador: contaXRPLComprador,
@@ -180,9 +180,11 @@ func (s *SmartContract) SolicitarTransferencia(
 		},
 		Placa: placa,
 	}
+
 	if err := registrarEnvio(ctx, cfg.CanalIndy, seq, pedidoID); err != nil {
 		return "", err
 	}
+
 	if err := salvarPedido(ctx, &pedido); err != nil {
 		return "", err
 	}
@@ -191,8 +193,7 @@ func (s *SmartContract) SolicitarTransferencia(
 
 // Um passo da maquina de estados, disparado pelo servico do Detran ao receber o
 // evento AckRecebido do cc_ibc: le o ack da consulta e, se aprovado, leva o pedido
-// para AGUARDANDO_PAGAMENTO. Ack ausente ou reprovado recusa a chamada sem mudar
-// o pedido (o tratamento dessas falhas entra com os fluxos de erro).
+// para AGUARDANDO_PAGAMENTO.
 func (s *SmartContract) AvancarPedido(
 	ctx contractapi.TransactionContextInterface,
 	pedidoID string,
@@ -228,7 +229,7 @@ func (s *SmartContract) ConsultarPedido(
 	return lerPedido(ctx, pedidoID)
 }
 
-// Lista todos os pedidos (chaves PEDIDO:*), para o front
+// Lista todos os pedidos
 func (s *SmartContract) ListarPedidos(
 	ctx contractapi.TransactionContextInterface,
 ) ([]*PedidoTransferencia, error) {
@@ -254,8 +255,7 @@ func (s *SmartContract) ListarPedidos(
 	return pedidos, nil
 }
 
-// Devolve o pedido que enviou o pacote (canal, sequencia); o servico usa ao receber
-// o evento AckRecebido do cc_ibc
+// Devolve o pedido que enviou o pacote
 func (s *SmartContract) PedidoPorSequencia(
 	ctx contractapi.TransactionContextInterface,
 	canal string,
@@ -292,7 +292,8 @@ func avancarIdentidade(
 	if err := processo.Decodificar(res.Ack, &resp); err != nil {
 		return err
 	}
-	if motivo := validarRespostaConsulta(cfg, pedido, resp); motivo != "" {
+
+	if motivo := validarRespostaConsulta(pedido, resp); motivo != "" {
 		return fmt.Errorf("IDENTIDADE_REPROVADA: %s", motivo)
 	}
 
@@ -300,6 +301,7 @@ func avancarIdentidade(
 	if err != nil {
 		return err
 	}
+
 	pedido.PrazoPagamento = processo.FormatarData(agora.Add(time.Duration(cfg.PrazoPagamentoSeg) * time.Second))
 	pedido.Estado = processo.AGUARDANDO_PAGAMENTO
 	return salvarPedido(ctx, pedido)
@@ -307,67 +309,46 @@ func avancarIdentidade(
 
 // ============== Validacoes ==============
 
-// exige exatamente as tres credenciais da transferencia e devolve o id da CRLV apresentada
-func validarCredenciais(
-	credenciais []processo.RefVC,
-) (string, error) {
-	esperadas := map[string]bool{processo.CNH_VENDEDOR: false, processo.CNH_COMPRADOR: false, processo.CRLV_VIGENTE: false}
-	if len(credenciais) != len(esperadas) {
-		return "", fmt.Errorf("CREDENCIAIS_INVALIDAS: esperadas %d credenciais (CNH_VENDEDOR, CNH_COMPRADOR, CRLV_VIGENTE), recebidas %d", len(esperadas), len(credenciais))
+func validarCredDefs(
+	credDefs []processo.RefCredDef,
+) ([]processo.RefCredDef, error) {
+	if len(credDefs) == 0 || len(credDefs) > MAX_CRED_DEFS {
+		return nil, fmt.Errorf("CREDDEFS_INVALIDAS: esperadas de 1 a %d CredDefs, recebidas %d", MAX_CRED_DEFS, len(credDefs))
 	}
-	for _, c := range credenciais {
-		visto, ok := esperadas[c.Papel]
-		if !ok || visto {
-			return "", fmt.Errorf("CREDENCIAIS_INVALIDAS: papel %q inesperado ou repetido", c.Papel)
+
+	vistas := map[string]bool{}
+	normalizadas := make([]processo.RefCredDef, 0, len(credDefs))
+
+	for _, c := range credDefs {
+		if c.ID == "" || vistas[c.ID] {
+			return nil, fmt.Errorf("CREDDEFS_INVALIDAS: id de CredDef vazio ou repetido: %q", c.ID)
 		}
-		if c.ID == "" {
-			return "", fmt.Errorf("CREDENCIAIS_INVALIDAS: credencial %s sem id", c.Papel)
+		vistas[c.ID] = true
+		hash := strings.ToLower(c.Hash)
+		if !hashValido.MatchString(hash) {
+			return nil, fmt.Errorf("CREDDEFS_INVALIDAS: hash da CredDef %s não é um keccak256 em hex: %q", c.ID, c.Hash)
 		}
-		esperadas[c.Papel] = true
+		normalizadas = append(normalizadas, processo.RefCredDef{ID: c.ID, Hash: hash})
 	}
-	return credencial(credenciais, processo.CRLV_VIGENTE), nil
+	return normalizadas, nil
 }
 
 // confere a resposta do Indy; devolve o motivo da reprovacao ou "" se aprovada
 func validarRespostaConsulta(
-	cfg *processo.Config,
 	pedido *PedidoTransferencia,
 	resp processo.RespostaConsulta,
 ) string {
-	if resp.Erro != "" {
-		return "ack de erro: " + resp.Erro
+	if !resp.Ok {
+		return "recusado pelo Indy: " + resp.Motivo
 	}
 
-	dids := map[string]processo.StatusDID{}
-	for _, d := range resp.DIDs {
-		dids[d.DID] = d
-	}
-	esperados := []struct{ did, hash string }{
-		{pedido.DIDOrigem, pedido.HashDIDOrigem},
-		{pedido.DIDComprador, pedido.HashDIDComprador},
-	}
-	for _, e := range esperados {
-		st, ok := dids[e.did]
-		if !ok || !st.Ativo {
-			return "DID inativo: " + e.did
-		}
-		// o servico verificou as VPs com a chave certa? (D15)
-		if st.HashDoc != e.hash {
-			return "hash do documento divergente: " + e.did
-		}
+	if len(resp.Hashes) != len(pedido.CredDefs) {
+		return fmt.Sprintf("ack com %d hashes, esperados %d", len(resp.Hashes), len(pedido.CredDefs))
 	}
 
-	vcs := map[string]processo.StatusVC{}
-	for _, v := range resp.VCs {
-		vcs[v.ID] = v
-	}
-	for _, c := range pedido.Credenciais {
-		st, ok := vcs[c.ID]
-		if !ok || !st.Ativa {
-			return "VC revogada ou desconhecida: " + c.ID
-		}
-		if st.Emissor != cfg.DIDDetran {
-			return "VC " + c.ID + " emitida por " + st.Emissor
+	for i, c := range pedido.CredDefs {
+		if !strings.EqualFold(resp.Hashes[i], c.Hash) {
+			return fmt.Sprintf("hash da CredDef %s divergente: servico %s, Indy %s", c.ID, c.Hash, resp.Hashes[i])
 		}
 	}
 	return ""
@@ -375,23 +356,11 @@ func validarRespostaConsulta(
 
 // ============== Funcoes Auxiliares ==============
 
-func credencial(
-	credenciais []processo.RefVC,
-	papel string,
-) string {
-	for _, c := range credenciais {
-		if c.Papel == papel {
-			return c.ID
-		}
-	}
-	return ""
-}
-
-func idsCredenciais(
-	credenciais []processo.RefVC,
+func idsCredDefs(
+	credDefs []processo.RefCredDef,
 ) []string {
-	ids := make([]string, 0, len(credenciais))
-	for _, c := range credenciais {
+	ids := make([]string, 0, len(credDefs))
+	for _, c := range credDefs {
 		ids = append(ids, c.ID)
 	}
 	return ids

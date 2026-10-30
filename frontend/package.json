@@ -9,7 +9,6 @@
   "dependencies": {
     "@grpc/grpc-js": "1.12.5",
     "@hyperledger/fabric-gateway": "1.7.1",
-    "ethers": "6.13.5",
     "express": "4.21.2"
   }
 }

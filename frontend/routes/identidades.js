@@ -6,7 +6,6 @@
 
 const express = require('express');
 const credenciais = require('../src/credenciais');
-const indy = require('../src/indy');
 
 const router = express.Router();
 
@@ -36,16 +35,10 @@ router.post('/emitir', rota((req) => {
   return credenciais.post('/emitir', { tipo, carteira, valores });
 }));
 
-// revoga no Indy e, ate a T23, marca a VC inativa no ConsultaPartesTeste
-router.post('/revogar', rota(async (req) => {
+// revoga no registro de revogacao do Indy
+router.post('/revogar', rota((req) => {
   const { tipo, indice } = req.body;
-  const revogada = await credenciais.post('/revogar', { tipo, indice: Number(indice) });
-  try {
-    await indy.gravarVC(revogada.id, false, await credenciais.didDetran());
-  } catch (err) {
-    revogada.aviso = `revogada no Indy, mas o ConsultaPartesTeste nao foi atualizado: ${err.message}`;
-  }
-  return revogada;
+  return credenciais.post('/revogar', { tipo, indice: Number(indice) });
 }));
 
 module.exports = router;

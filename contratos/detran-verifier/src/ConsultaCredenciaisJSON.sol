@@ -7,7 +7,7 @@ CredDef gravada no CredentialDefinitionRegistry.
 
 	{"pedidoID":"...","formato":"ANONCREDS","dids":["...",...],"credDefs":["...",...]}
 
-O parser e estrito como o do ConsultaPartesTeste: so essa ordem de campos, sem
+O parser e estrito: so essa ordem de campos, sem
 espacos, listas vazias como null ou []. Strings com escape (\) sao recusadas,
 para a resposta poder repetir os valores sem reescapar. Nunca reverte.
 */

@@ -5,36 +5,25 @@ import (
 	"fmt"
 )
 
-// Mensagens IBC entre o Fabric e o Indy-Besu na etapa AuthN/Z. A codificacao (JSON)
-// fica toda neste arquivo: trocar para ABI (proposta 15.5 do worklog) mexe so aqui.
-// As mensagens de pagamento e de execucao entram quando essas etapas forem feitas.
-
 // ============== AuthN/Z ==============
 
-// Fabric -> Indy: pergunta o status dos DIDs e das VCs do pedido
+// formatos de prova aceitos no pedido;
+const FORMATO_ANONCREDS = "ANONCREDS"
+
+// Fabric -> Indy: pede ao DetranVerifier que confira os DIDs das partes e as CredDefs
+// das provas ja verificadas pelo servico do Detran fora da chain
 type ConsultaPartes struct {
 	PedidoID string   `json:"pedidoID"`
+	Formato  string   `json:"formato"`
 	DIDs     []string `json:"dids"`
-	VCs      []string `json:"vcs"`
+	CredDefs []string `json:"credDefs"` // ids das CredDefs na indy_besu
 }
 
-// ack do Indy para o ConsultaPartes
+// ack do DetranVerifier para o ConsultaPartes
 type RespostaConsulta struct {
-	DIDs []StatusDID `json:"dids"`
-	VCs  []StatusVC  `json:"vcs"`
-	Erro string      `json:"erro"` // ack de erro do app do Indy (F3)
-}
-
-type StatusDID struct {
-	DID     string `json:"did"`
-	Ativo   bool   `json:"ativo"`
-	HashDoc string `json:"hashDoc"` // keccak256 do documento como gravado no Indy
-}
-
-type StatusVC struct {
-	ID      string `json:"id"`
-	Ativa   bool   `json:"ativa"`   // false se revogada ou desconhecida
-	Emissor string `json:"emissor"` // DID de quem emitiu
+	Ok     bool     `json:"ok"`
+	Motivo string   `json:"motivo"`
+	Hashes []string `json:"hashes"` // keccak256 dos ids das CredDefs, na ordem pedida; vazio na recusa
 }
 
 // ============== Codificacao ==============

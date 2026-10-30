@@ -45,7 +45,7 @@ require_established_path() {
 	src="$(jq -r --arg p "$RELAY_PATH" '.[$p].src["channel-id"] // empty' <<<"$paths")"
 	dst="$(jq -r --arg p "$RELAY_PATH" '.[$p].dst["channel-id"] // empty' <<<"$paths")"
 	if [[ -z "$src" || -z "$dst" ]]; then
-		errorln "Path $RELAY_PATH sem channel nos dois lados: rode make channel-consulta antes"
+		errorln "Path $RELAY_PATH sem channel nos dois lados: rode make channel-detran antes"
 		exit 1
 	fi
 	detail "Path $RELAY_PATH estabelecido (src $src, dst $dst)"
