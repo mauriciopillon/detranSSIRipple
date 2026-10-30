@@ -607,11 +607,11 @@ func (c *Chain) QueryUnfinalizedRelayAcknowledgements(ctx core.QueryContext, cou
 	return packets.Filter(seqs), nil
 }
 
-// proveAndQuery chama ProveCommitment no cc_ibc e devolve o valor atual da
-// chave, a prova (o endosso dessa transação) e a sequência atual como altura
-// da prova.
+// proveAndQuery endossa ProveCommitment no cc_ibc, sem gravar (gw.endorse), e
+// devolve o valor atual da chave, a prova (o endosso dessa transação) e a
+// sequência atual como altura da prova.
 func (c *Chain) proveAndQuery(icsPath string) ([]byte, []byte, clienttypes.Height, error) {
-	result, err := c.gw.submit("ProveCommitment", icsPath)
+	result, err := c.gw.endorse("ProveCommitment", icsPath)
 	if err != nil {
 		return nil, nil, clienttypes.Height{}, err
 	}

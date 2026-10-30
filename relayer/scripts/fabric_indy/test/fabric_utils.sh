@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Funcoes dos testes do par Fabric<->Indy-Besu
 
-FABRIC_DIR="$(cd "$SCRIPT_DIR/../../../fabric" && pwd)"
+FABRIC_DIR="$(cd "$TEST_DIR/../../../../fabric" && pwd)"
 INVOCAR="$FABRIC_DIR/identidades/invocar.sh"
 USUARIO="${USUARIO:-svc-detran}"
 

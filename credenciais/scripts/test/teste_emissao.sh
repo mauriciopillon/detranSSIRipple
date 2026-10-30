@@ -8,9 +8,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/../../relayer/scripts/utils.sh"
+source "$SCRIPT_DIR/../../../relayer/scripts/utils.sh"
 
-BIN="${BIN:-$SCRIPT_DIR/../target/release}"
+BIN="${BIN:-$SCRIPT_DIR/../../target/release}"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 SUFIXO="$(date +%H%M%S)"

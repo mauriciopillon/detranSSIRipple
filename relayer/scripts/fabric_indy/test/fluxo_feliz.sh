@@ -9,14 +9,14 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/env.sh"
+TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$TEST_DIR/../env.sh"
 
 PORTA="${PORTA:-detran}"
 DETRAN_PATH_NAME="${DETRAN_PATH_NAME:-fabric_detran-indy_besu-detran}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 LOG="${LOG:-$RLY_HOME/fluxo_feliz.log}"
-CARTEIRAS_DIR="$SCRIPT_DIR/../../../credenciais/dados/carteiras"
+CARTEIRAS_DIR="$TEST_DIR/../../../../credenciais/dados/carteiras"
 
 # dados do teste
 SUFIXO="$(date +%H%M%S)"
@@ -24,7 +24,7 @@ PLACA="${PLACA:-T24${SUFIXO}}"
 VENDEDOR="ff-vendedor-$SUFIXO"
 COMPRADOR="ff-comprador-$SUFIXO"
 
-source "$SCRIPT_DIR/fabric_utils.sh"
+source "$TEST_DIR/fabric_utils.sh"
 
 CANAL="${CANAL:-$(canal_do_path "$DETRAN_PATH_NAME")}"
 if [[ -z "$CANAL" ]]; then

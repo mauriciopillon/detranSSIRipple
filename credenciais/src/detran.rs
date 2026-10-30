@@ -72,7 +72,7 @@ pub struct ArtefatoCredencial {
 }
 
 // credencial emitida pelo Detran (o indice e a posicao no registro de revogacao)
-// id da credencial no processo (ate a T24): <tipo>-<indice>, ex. CRLV-3
+// id da credencial no servico: <tipo>-<indice>, ex. CRLV-3
 pub fn id_credencial(tipo: &str, indice: u32) -> String {
     format!("{tipo}-{indice}")
 }

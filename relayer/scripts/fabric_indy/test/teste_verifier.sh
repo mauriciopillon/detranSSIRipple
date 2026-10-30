@@ -9,21 +9,21 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/env.sh"
+TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$TEST_DIR/../env.sh"
 
 PORTA="${PORTA:-detran}"
 MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-detran}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
-DEPLOY_FILE="${DEPLOY_FILE:-$SCRIPT_DIR/../../../indy-besu/deployments/indy_besu.json}"
+DEPLOY_FILE="${DEPLOY_FILE:-$TEST_DIR/../../../../indy-besu/deployments/indy_besu.json}"
 LOG="${LOG:-$RLY_HOME/teste_verifier.log}"
 SUFIXO="$(date +%H%M%S)"
 VENDEDOR="ver-vendedor-$SUFIXO"
 COMPRADOR="ver-comprador-$SUFIXO"
 PLACA="T23$SUFIXO"
 
-source "$SCRIPT_DIR/fabric_utils.sh"
+source "$TEST_DIR/fabric_utils.sh"
 
 CANAL="${CANAL:-$(canal_do_path "$MSG_PATH_NAME")}"
 if [[ -z "$CANAL" ]]; then
@@ -139,10 +139,10 @@ infoln "Caso 3: DID invalido"
 ACK="$(consulta_ibc "$(pacote "[\"$DID_VENDEDOR\",\"did:ethr:0xzz\"]" "[\"$CD_CNH\"]")")"
 confere "ack" "$ACK" '{"ok":false,"motivo":"DID invalido: did:ethr:0xzz","hashes":[]}'
 
-infoln "Caso 4: formato antigo (ConsultaPartes da T22)"
+infoln "Caso 4: formato antigo (ConsultaPartes da ponte)"
 ACK="$(consulta_ibc "{\"pedidoID\":\"TRF-T23\",\"dids\":$DIDS,\"vcs\":[\"CNH-1\"]}")"
 confere "ack" "$ACK" '{"ok":false,"motivo":"ConsultaPartes fora do formato","hashes":[]}'
 
-rm -f "$SCRIPT_DIR/../../../credenciais/dados/carteiras/$VENDEDOR.json" \
-	"$SCRIPT_DIR/../../../credenciais/dados/carteiras/$COMPRADOR.json"
+rm -f "$TEST_DIR/../../../../credenciais/dados/carteiras/$VENDEDOR.json" \
+	"$TEST_DIR/../../../../credenciais/dados/carteiras/$COMPRADOR.json"
 fim_do_teste "Todos os casos conferem."

@@ -265,9 +265,9 @@ require (
 	sigs.k8s.io/yaml v1.4.0 // indirect
 )
 
-// cc_ibc precisa do light client fabric-msp (T27-T29 do YUI; no IC_Detran em src_codes/cosmos-yui-app)
+// cc_ibc precisa do light client fabric-msp (no IC_Detran em src_codes/cosmos-yui-app)
 // pra registrar ClientState/ConsensusState/Header no InterfaceRegistry
-// local (achado real T33: ConnectionOpenTry/Ack carregam o ClientState
+// local (achado real: ConnectionOpenTry/Ack carregam o ClientState
 // da contraparte num Any pra self-client validation - sem o registro,
 // o codec não sabe desempacotar /ibc.lightclients.fabricmsp.v1.ClientState
 // e a transação aborta com "no concrete type registered"). Os replaces

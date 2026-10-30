@@ -1,15 +1,20 @@
 /*
 Conexão do relayer com o Fabric, pelo serviço Gateway do peer
-(fabric-gateway), e não pelo fabric-sdk-go.
 
-Há dois jeitos de chamar o cc_ibc:
+Há três jeitos de chamar o cc_ibc:
   - evaluate: só consulta; roda num peer e não grava nada;
+  - endorse: Propose -> Endorse, sem Submit; devolve o endosso e não grava
+    nada (provas de estado: ProveCommitment);
   - submit: transação completa (Propose -> Endorse -> Submit -> Commit).
 
-O submit faz os passos um a um, em vez de usar o atalho SubmitTransaction,
-porque precisa guardar o endosso: o ProposalResponsePayload e as assinaturas
-dos peers viram a CommitmentProof que o light client fabric-msp da outra
-chain verifica.
+O endorse e o submit fazem os passos um a um, em vez de usar o atalho
+SubmitTransaction, porque precisam guardar o endosso: o
+ProposalResponsePayload e as assinaturas dos peers viram a CommitmentProof que
+o light client fabric-msp da outra chain verifica. O fabric-msp confere só o
+endosso (política, chaincode e escrita K = V), nunca o commit; por isso as
+provas de estado não precisam ir para o ledger. Gravá-las regravava as chaves
+lidas (ex.: o ClientState, lido a cada ciclo do relayer) e derrubava as
+transações dos chaincodes com MVCC_READ_CONFLICT.
 */
 package fabric
 
@@ -125,23 +130,20 @@ type endorsedResult struct {
 	NsIndex  uint32   // índice do namespace do cc_ibc dentro do TxReadWriteSet
 }
 
+// endorse endossa a transação sem enviá-la ao orderer: nada é gravado.
+// Devolve o retorno do chaincode e os dados do endosso.
+func (g *gatewayConn) endorse(name string, args ...string) (*endorsedResult, error) {
+	_, result, err := g.endorseTransaction(name, args...)
+	return result, err
+}
+
 // submit envia uma transação completa e espera o commit. Antes do Submit
 // guarda o endosso (extractCommitmentProof), para montar a prova depois.
 // Devolve o id da transação, o retorno do chaincode e os dados do endosso.
 func (g *gatewayConn) submit(name string, args ...string) (*endorsedResult, error) {
-	proposal, err := g.contract.NewProposal(name, client.WithArguments(args...))
+	transaction, result, err := g.endorseTransaction(name, args...)
 	if err != nil {
 		return nil, err
-	}
-
-	transaction, err := proposal.Endorse()
-	if err != nil {
-		return nil, fmt.Errorf("fabric: endorse failed: %w", err)
-	}
-
-	proof, err := extractCommitmentProof(transaction, g.contract.ChaincodeName())
-	if err != nil {
-		return nil, fmt.Errorf("fabric: failed to extract endorsement from transaction: %w", err)
 	}
 
 	commit, err := transaction.Submit()
@@ -156,8 +158,28 @@ func (g *gatewayConn) submit(name string, args ...string) (*endorsedResult, erro
 	if !status.Successful {
 		return nil, fmt.Errorf("fabric: transaction %s failed to commit, code %v", transaction.TransactionID(), status.Code)
 	}
+	return result, nil
+}
 
-	return &endorsedResult{
+// endorseTransaction faz Propose -> Endorse e tira o endosso da transação
+// (extractCommitmentProof).
+func (g *gatewayConn) endorseTransaction(name string, args ...string) (*client.Transaction, *endorsedResult, error) {
+	proposal, err := g.contract.NewProposal(name, client.WithArguments(args...))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	transaction, err := proposal.Endorse()
+	if err != nil {
+		return nil, nil, fmt.Errorf("fabric: endorse failed: %w", err)
+	}
+
+	proof, err := extractCommitmentProof(transaction, g.contract.ChaincodeName())
+	if err != nil {
+		return nil, nil, fmt.Errorf("fabric: failed to extract endorsement from transaction: %w", err)
+	}
+
+	return transaction, &endorsedResult{
 		TxID:     transaction.TransactionID(),
 		Result:   transaction.Result(),
 		Proposal: proof.proposalResponsePayload,

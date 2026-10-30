@@ -8,15 +8,15 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/env.sh"
+TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
+source "$TEST_DIR/../env.sh"
 
 PORTA="${PORTA:-detran}"
 MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-mock}"
 TIMEOUT_CURTO="${TIMEOUT_CURTO:-20}" # segundos do caso 3
 LOG="${LOG:-$RLY_HOME/teste_mensagens.log}"
 
-source "$SCRIPT_DIR/fabric_utils.sh"
+source "$TEST_DIR/fabric_utils.sh"
 
 CANAL="${CANAL:-$(canal_do_path "$MSG_PATH_NAME")}"
 if [[ -z "$CANAL" ]]; then

@@ -6,8 +6,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$SCRIPT_DIR/env.sh"
 
-MSG_PATH_FILE="${MSG_PATH_FILE:-$SCRIPT_DIR/../../configs/path/fabric_detran_indy_mock_path.json}"
-MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-mock}"
+MSG_PATH_FILE="${MSG_PATH_FILE:-$SCRIPT_DIR/../../configs/path/fabric_detran_indy_verifier_path.json}"
+MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-detran}"
 
 # pode rodar de novo: nao registra o path duas vezes nem reabre um channel aberto
 PATH_ATUAL="$("${RLY[@]}" paths list --json 2>/dev/null | jq -c --arg p "$MSG_PATH_NAME" '.[$p] // empty')"

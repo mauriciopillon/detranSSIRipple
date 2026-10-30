@@ -152,7 +152,7 @@ func (m *MSPInfoConfig) XXX_DiscardUnknown() {
 
 var xxx_messageInfo_MSPInfoConfig proto.InternalMessageInfo
 
-// ChaincodeInfoConfig identifica o cc_ibc (T30) e sua política de
+// ChaincodeInfoConfig identifica o cc_ibc e sua política de
 // endosso/IBC vigentes.
 type ChaincodeInfoConfig struct {
 	Path                  string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`

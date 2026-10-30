@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Servico AnonCreds do Detran (T21), pelo HTTP:
+# Servico AnonCreds do Detran, pelo HTTP:
 #   prova valida (com o titular e os hashes das CredDefs) -> assinatura de outra
 #   carteira -> pedido reaproveitado -> predicado falso -> credencial revogada
 # Uso: ./teste_servico.sh   (indy_besu no ar e o servico em SERVICO, padrao
@@ -8,10 +8,10 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$SCRIPT_DIR/../../relayer/scripts/utils.sh"
+source "$SCRIPT_DIR/../../../relayer/scripts/utils.sh"
 
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
-DADOS="${DETRAN_DADOS:-$SCRIPT_DIR/../dados}"
+DADOS="${DETRAN_DADOS:-$SCRIPT_DIR/../../dados}"
 SUFIXO="$(date +%H%M%S)"
 VENDEDOR="vendedor-$SUFIXO"
 COMPRADOR="comprador-$SUFIXO"

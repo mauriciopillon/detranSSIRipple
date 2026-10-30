@@ -1,49 +1,54 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
-	channel-detran channel-mock fluxo-feliz teste-mensagens teste-verifier \
+	channel-detran channel-mock fluxo-feliz fluxo-front teste-mensagens teste-verifier \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp \
 	indy-deploy-verifier \
-	build-credenciais test-credenciais vp-teste verificador detran-artefatos detran-resolver did-novo did-resolver \
+	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	up-servico down-servico logs-servico teste-servico
 
+# ---------------------------- Fabric ----------------------------
 FABRIC_DIR=fabric
-RELAYER_DIR=relayer
-YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
-
-DETRAN_ORG_DIR=$(CURDIR)/$(FABRIC_DIR)/network/DetranNetwork/organizations/peerOrganizations/Detran.detran.com
-
 YAML_FILE=project_config/detran_BFT.yaml
 FABRIC_ARTIFACTS=$(CURDIR)/$(FABRIC_DIR)/artifacts
+DETRAN_ORG_DIR=$(CURDIR)/$(FABRIC_DIR)/network/DetranNetwork/organizations/peerOrganizations/Detran.detran.com
+INVOCAR=FABRIC_LOGGING_SPEC=ERROR $(FABRIC_DIR)/identidades/invocar.sh svc-detran 
+REMETENTES=cc_transferencia
 
+# --------------------------- Indy-Besu ---------------------------
 INDY_DIR=indy-besu
 INDY_COMPOSE=INDY_UID=$(shell id -u) INDY_GID=$(shell id -g) docker compose -f $(INDY_DIR)/docker/docker-compose.yml
 INDY_GENESIS=src_codes/indy-besu/smart_contracts/ContractsGenesis.json
 INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=http://127.0.0.1:8645 MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(INDY_DIR)/deployments
-
 # contratos e scripts de deploy da indy_besu
 CONTRATOS_DIR=contratos
+YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
 
+# ---------------------------- Relayer ----------------------------
+RELAYER_DIR=relayer
 FABRIC_SCRIPTS=$(RELAYER_DIR)/scripts/fabric_indy
-INVOCAR=FABRIC_LOGGING_SPEC=ERROR $(FABRIC_DIR)/identidades/invocar.sh svc-detran
-# chaincodes que podem enviar pela porta detran do cc_ibc
-REMETENTES=cc_transferencia
-
 # relayer em container: home e artefatos montados no mesmo caminho do host
 RELAYER_IMAGE=detran-relayer:local
 RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell id -g) \
 	docker compose -f $(RELAYER_DIR)/docker/docker-compose.yml
 
-# AnonCreds
+# ------------------------ Credenciais (AnonCreds) ------------------------
 CREDENCIAIS_DIR=credenciais
 CARGO=$(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
 SERVICO_PID=$(CREDENCIAIS_DIR)/dados/servico.pid
 SERVICO_LOG=$(CREDENCIAIS_DIR)/dados/servico.log
 
+# ----------------------------- Front -----------------------------
 FRONT_PORT=50000
 FRONT_COMPOSE=PROJETO=$(CURDIR) FRONT_UID=$(shell id -u) FRONT_GID=$(shell id -g) FRONT_PORT=$(FRONT_PORT) \
 	docker compose -f frontend/docker-compose.yml
+
+# ----------------------------- Testes -----------------------------
+# scripts de teste com as redes no ar
+FABRIC_TESTS=$(FABRIC_SCRIPTS)/test
+CREDENCIAIS_TESTS=$(CREDENCIAIS_DIR)/scripts/test
+
 
 # ========================== Fabric =========================
 up-fabric:
@@ -63,6 +68,7 @@ gen-fabric-config:
 		-out "$(FABRIC_ARTIFACTS)" \
 		-msp-id DetranMSP \
 		-endorsement-policy "OR('DetranMSP.member')"
+
 
 # ========================== Relayer =========================
 build-relayer:
@@ -91,22 +97,6 @@ down-relayer:
 logs-relayer:
 	@$(RELAYER_COMPOSE) logs --follow
 
-# ========================== Testes ==========================
-channel-mock:
-	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
-	@$(FABRIC_SCRIPTS)/mensagens.sh
-
-fluxo-feliz:
-	@$(FABRIC_SCRIPTS)/fluxo_feliz.sh
-
-teste-mensagens:
-	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
-	@$(FABRIC_SCRIPTS)/teste_mensagens.sh
-
-# pacotes ANONCREDS pelo channel-detran (servico de credenciais no ar)
-teste-verifier:
-	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
-	@$(FABRIC_SCRIPTS)/teste_verifier.sh
 
 # ========================== Indy-Besu =========================
 # gera o ContractsGenesis.json (contratos Indy do genesis) no submodulo
@@ -140,16 +130,10 @@ indy-deploy-fabric-msp:
 indy-deploy-verifier:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_detran_verifier.sh
 
+
 # ========================== Credenciais =========================
 build-credenciais:
 	@cd $(CREDENCIAIS_DIR) && $(CARGO) build --release
-
-test-credenciais:
-	@cd $(CREDENCIAIS_DIR) && $(CARGO) test
-
-# emite credenciais de teste
-vp-teste: build-credenciais
-	@cd $(CREDENCIAIS_DIR) && ./target/release/register_test_data vp-request.json
 
 # DID, schemas CNH/CRLV, CredDefs e registros de revogacao do Detran na indy_besu
 detran-artefatos: build-credenciais
@@ -183,10 +167,6 @@ detran-emitidas: build-credenciais
 detran-revogar: build-credenciais
 	@$(CREDENCIAIS_DIR)/target/release/detran revogar $(TIPO) $(INDICE)
 
-# emissao, provas e revogacao contra a indy_besu
-teste-emissao: build-credenciais
-	@$(CREDENCIAIS_DIR)/scripts/teste_emissao.sh
-
 # servico AnonCreds do Detran em http://127.0.0.1:8080
 up-servico: build-credenciais
 	@if [ -f $(SERVICO_PID) ] && kill -0 $$(cat $(SERVICO_PID)) 2>/dev/null; then \
@@ -205,13 +185,6 @@ down-servico:
 logs-servico:
 	@tail -f $(SERVICO_LOG)
 
-# servico pelo HTTP: prova valida, assinatura de outra carteira, predicado falso, revogada
-teste-servico:
-	@$(CREDENCIAIS_DIR)/scripts/teste_servico.sh
-
-# verificador da poc em http://127.0.0.1:8080/verify 
-verificador: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/verify_service
 
 # ========================== Front =========================
 up-front:
@@ -220,6 +193,41 @@ up-front:
 
 down-front:
 	@$(FRONT_COMPOSE) down
+
+
+# ========================== Testes ==========================
+# porta detran do cc_ibc + channel detran <-> IBCMockApp do YUI (porta mock), para o teste-mensagens
+channel-mock:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
+	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/test/fabric_detran_indy_mock_path.json \
+		MSG_PATH_NAME=fabric_detran-indy_besu-mock $(FABRIC_SCRIPTS)/mensagens.sh
+
+fluxo-feliz:
+	@$(FABRIC_TESTS)/fluxo_feliz.sh
+
+# fluxo feliz pelo front e auditoria de privacidade (up-servico, up-front e up-relayer)
+fluxo-front:
+	@$(FABRIC_TESTS)/fluxo_front.sh
+
+teste-mensagens:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
+	@$(FABRIC_TESTS)/teste_mensagens.sh
+
+# pacotes ANONCREDS pelo channel-detran (servico de credenciais no ar)
+teste-verifier:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
+	@$(FABRIC_TESTS)/teste_verifier.sh
+
+# servico pelo HTTP: prova valida, assinatura de outra carteira, predicado falso, revogada
+teste-servico:
+	@$(CREDENCIAIS_TESTS)/teste_servico.sh
+
+# emissao, provas e revogacao contra a indy_besu
+teste-emissao: build-credenciais
+	@$(CREDENCIAIS_TESTS)/teste_emissao.sh
+
+test-credenciais:
+	@cd $(CREDENCIAIS_DIR) && $(CARGO) test
 
 clean:
 	@echo "Limpando arquivos"
