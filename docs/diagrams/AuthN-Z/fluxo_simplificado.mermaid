@@ -1,0 +1,53 @@
+sequenceDiagram
+    autonumber
+
+    actor ven as Vendedor <br/> (carteira)
+    actor comp as Comprador <br/> (carteira)
+    participant svc as Serviço do Detran <br/> (off-chain)
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant cc_transf as cc_transferencia
+        participant cc_veic as cc_veiculo
+        participant cc_ibc
+    end
+
+    participant rly as Relayer
+
+    box rgba(22, 221, 198, 1) Indy-Besu
+        participant dv as DetranVerifier
+        participant reg as Registros Indy <br/> (DIDs, CredDefs, revogação)
+    end
+
+    Note over ven,reg: PREMISSAS<br/>1. DIDs das partes no Indy-Besu e CNH/CRLV emitidas pelo Detran (AnonCreds)<br/>2. As provas são verificadas fora da chain: Fabric e Indy só recebem DIDs e CredDefs
+
+    rect rgb(219, 229, 241)
+    Note over ven,reg: AuthN/Z - fluxo feliz
+
+        comp->>svc: solicita transferência <br/> (placa, valor, contas XRPL)
+        svc-->>ven: pedido de prova <br/> (CNH e CRLV da placa)
+        svc-->>comp: pedido de prova (CNH)
+        ven->>svc: prova AnonCreds + nonce assinado com a chave do DID
+        comp->>svc: prova AnonCreds + nonce assinado com a chave do DID
+        svc->>reg: lê schemas, CredDefs e revogação
+        svc->>svc: verifica as provas e calcula <br/> o hash de cada CredDef
+
+        
+        svc->>cc_transf: SolicitarTransferencia <br/> (placa, DIDs, formato ANONCREDS, <br/> CredDefs com hash, valor, contas)
+        cc_transf->>cc_veic: reserva o veículo (EM_TRANSFERENCIA)
+        cc_transf->>cc_ibc: SendPacket ConsultaPartes <br/> (id_pedido, DIDs, ids das CredDefs)
+        cc_transf-->>svc: AGUARDANDO_IDENTIDADE
+        
+
+        rly->>dv: entrega o ConsultaPartes pelo path Fabric ⇄ Indy
+        dv->>reg: DIDs ativos? <br/> CredDefs emitidas pelo DID do Detran?
+        dv-->>rly: ack {ok, motivo, hashes das CredDefs}
+        rly->>cc_ibc: entrega o ack pelo path
+
+        svc->>cc_transf: AvancarPedido (id_pedido)
+        cc_transf->>cc_ibc: lê o ack
+        cc_transf->>cc_transf: ok e hashes iguais aos informados pelo serviço
+        cc_transf-->>svc: AGUARDANDO_PAGAMENTO (com prazo)
+        
+        svc-->>comp: identidade aprovada
+        Note over svc,cc_ibc: continua no diagrama de Pagamento <br/> (RequestEscrow quando o XRPL existir)
+    end

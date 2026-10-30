@@ -1,0 +1,70 @@
+sequenceDiagram
+    autonumber
+
+    actor ven as Vendedor <br/> (carteira)
+    actor comp as Comprador <br/> (carteira)
+    participant svc as Serviço do Detran <br/> (off-chain)
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant cc_transf as cc_transferencia
+        participant cc_veic as cc_veiculo
+        participant cc_ibc
+    end
+
+    box rgb(255, 236, 179) Relayer
+        participant pfi as path_fabric_indy
+    end
+
+    box rgba(22, 221, 198, 1) Indy Besu
+        participant besu_ibc as IBCHandler <br/> (+ client fabric-msp)
+        participant df as DetranVerifier <br/> (app IBC)
+        participant ryb as Registros Indy <br/> (DIDs, schemas, CredDefs, revogação)
+    end
+
+    Note over ven,ryb: PREMISSAS<br/>1. DIDs registrados no Indy-Besu e credenciais (CNH e CRLV) emitidas pelo Detran em AnonCreds<br/>2. As provas são verificadas no serviço, fora da chain: Fabric e Indy recebem só DIDs e CredDefs (sem dados pessoais)<br/>3. O campo formato (ANONCREDS) isola a verificação: o cc_veiculo e a reserva não dependem dele<br/>4. O Fabric não abre as provas: recebe os DIDs explícitos e confia só no ack do Indy
+
+    rect rgb(219, 229, 241)
+    Note over ven,ryb: AuthN/Z - fluxo feliz
+
+        comp->>svc: solicita transferência <br/> (placa, valor, contas XRPL)
+        svc-->>ven: pedido de prova <br/> (CNH válida, CRLV da placa não revogada, revelar DID e placa)
+        svc-->>comp: pedido de prova <br/> (CNH válida, revelar DID)
+        ven->>svc: prova AnonCreds <br/> + nonce do pedido assinado com a chave do DID
+        comp->>svc: prova AnonCreds <br/> + nonce do pedido assinado com a chave do DID
+        svc->>ryb: lê schemas, CredDefs e revogação <br/> (leitura direta, sem IBC)
+        ryb-->>svc: dados públicos
+        svc->>svc: verifica as provas e as assinaturas do nonce, <br/> titular = proprietário, CRLV provada = vigente, <br/> calcula o hash de cada CredDef
+
+        svc->>cc_transf: SolicitarTransferencia <br/> (placa, DIDs do vendedor e do comprador, formato ANONCREDS, <br/> CredDefs com id e hash, valor, contas XRPL)
+        cc_transf->>cc_veic: C2C ReservarParaTransferencia <br/> (placa, id_pedido, DID do vendedor)
+        cc_veic-->>cc_transf: ok <br/> (veículo EM_TRANSFERENCIA)
+        cc_transf->>cc_ibc: C2C SendPacket <br/> (ConsultaPartes: id_pedido, formato, DIDs, ids das CredDefs)
+        cc_ibc-->>cc_transf: sequência do pacote
+        cc_transf->>cc_transf: grava o pedido <br/> (DIDs, formato, CredDefs, valor, contas)
+        cc_transf-->>svc: pedido AGUARDANDO_IDENTIDADE
+    
+        svc-->>comp: pedido criado, aguardando identidade
+
+        pfi->>cc_ibc: lê o pacote enviado <br/> e a prova (endosso)
+        pfi->>besu_ibc: UpdateClient <br/>+<br/> RecvPacket
+        besu_ibc->>besu_ibc: client fabric-msp verifica o endosso
+        besu_ibc->>df: onRecvPacket(ConsultaPartes)
+        df->>ryb: resolveMetadata dos DIDs <br/> e resolveCredentialDefinition
+        ryb-->>df: status dos DIDs e CredDefs
+        df->>df: DIDs válidos, ativos e com dono, <br/> CredDefs emitidas pelo DID do Detran, <br/> calcula o hash de cada CredDef
+        df-->>besu_ibc: ack {ok, motivo, hashes das CredDefs}
+        besu_ibc->>besu_ibc: grava o ack
+
+        pfi->>besu_ibc: lê o ack e a prova
+        pfi->>cc_ibc: UpdateClient <br/>+<br/> Acknowledgement
+        cc_ibc->>cc_ibc: guarda o ack e emite o evento AckRecebido
+
+        svc->>cc_transf: AvancarPedido (id_pedido) <br/> (hoje pelo botão Avançar do front)
+        cc_transf->>cc_ibc: C2C QueryAck (sequência)
+        cc_ibc-->>cc_transf: ack {ok, motivo, hashes}
+        cc_transf->>cc_transf: confere ok e hashes iguais <br/> aos informados pelo serviço, na mesma ordem
+        cc_transf-->>svc: pedido AGUARDANDO_PAGAMENTO <br/> (prazo de pagamento definido)
+        
+        svc-->>comp: identidade aprovada
+        Note over svc,cc_ibc: continua no diagrama de Pagamento <br/> (RequestEscrow quando o XRPL existir)
+    end
