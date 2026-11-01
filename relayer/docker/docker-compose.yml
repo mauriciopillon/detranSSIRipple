@@ -17,7 +17,7 @@ services:
     stop_grace_period: 30s
     environment:
       RLY_HOME: ${PROJETO:?PROJETO nao definido}/relayer/home/fabric_indy
-      RELAY_PATH: ${RELAY_PATH:-fabric_detran-indy_besu-detran}
+      RELAY_PATH: ${RELAY_PATH:-fabric_detran-indy_besu-mock}
       RELAY_INTERVAL: ${RELAY_INTERVAL:-5s}
       RELAY_LOG: ${RELAY_LOG:-summary}
       RELAY_HEARTBEAT: ${RELAY_HEARTBEAT:-12}

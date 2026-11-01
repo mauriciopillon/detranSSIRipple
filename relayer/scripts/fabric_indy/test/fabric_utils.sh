@@ -79,22 +79,6 @@ relayer_em_container() {
 	[[ "$(docker inspect -f '{{.State.Running}}' relayer_fabric_indy 2>/dev/null)" == "true" ]]
 }
 
-# espera o pacote sair de PENDENTE (o relayer em container entrega e traz o
-# ack) e imprime o resultado do QueryAck
-# Uso: esperar_ack <porta> <canal> <sequencia> [segundos]
-esperar_ack() {
-	local porta="$1" canal="$2" seq="$3" prazo="${4:-120}" res
-	local fim=$((SECONDS + prazo))
-	while true; do
-		res="$(cc_query cc_ibc "{\"function\":\"QueryAck\",\"Args\":[\"$porta\",\"$canal\",\"$seq\"]}")"
-		if [[ "$(jq -r .estado <<<"$res")" != "PENDENTE" ]] || ((SECONDS >= fim)); then
-			echo "$res"
-			return
-		fi
-		sleep 2
-	done
-}
-
 # encerra o teste com o resumo das falhas
 fim_do_teste() {
 	if ((FALHAS > 0)); then

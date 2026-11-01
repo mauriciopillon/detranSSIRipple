@@ -1,8 +1,7 @@
 // Transferencias: solicitacao e pedidos (a configuracao do processo e feita na
 // subida, make configurar-processo).
 const Transferencias = (() => {
-    const CORES = { AGUARDANDO_IDENTIDADE: 'warning', AGUARDANDO_PAGAMENTO: 'success' };
-    const CORES_ACK = { PENDENTE: 'secondary', ACK: 'success', TIMEOUT: 'danger' };
+    const CORES = { AGUARDANDO_PAGAMENTO: 'success' };
 
     function preencherPlacas(veiculos) {
         const select = document.getElementById('select-placa');
@@ -35,7 +34,7 @@ const Transferencias = (() => {
         const form = e.target;
         const resp = await comBotao(form, () => apiPost('/api/transferencias/pedidos', lerFormulario(form)));
         if (resp.ok) {
-            resultado(form, true, `Pedido <strong class="mono">${esc(resp.dados.pedidoID)}</strong> criado, aguardando a identidade. Acompanhe em <em>Listar pedidos</em>.`
+            resultado(form, true, `Pedido <strong class="mono">${esc(resp.dados.pedidoID)}</strong> criado, aguardando o pagamento. Acompanhe em <em>Listar pedidos</em>.`
                 + resumoVerificacao(resp.dados.verificacao));
         } else {
             resultado(form, false, `${resp.dados.etapa ? 'Recusado pelo front, nada foi enviado ao Fabric: ' : ''}${esc(resp.dados.erro)}`
@@ -50,44 +49,28 @@ const Transferencias = (() => {
     async function listar() {
         const tbody = document.getElementById('tabela-pedidos');
         const { ok, dados } = await apiGet('/api/transferencias/pedidos');
-        if (!ok) return linhaVazia(tbody, 6, 'Falha ao ler os pedidos (rede no ar?)');
-        if (dados.length === 0) return linhaVazia(tbody, 6, 'Nenhum pedido.');
+        if (!ok) return linhaVazia(tbody, 5, 'Falha ao ler os pedidos (rede no ar?)');
+        if (dados.length === 0) return linhaVazia(tbody, 5, 'Nenhum pedido.');
         tbody.innerHTML = dados.map((p) => `
             <tr>
                 <td class="mono">${esc(p.id)}</td>
                 <td>${esc(p.placa)}</td>
                 <td class="mono small">${esc(p.didOrigem)} → ${esc(p.didComprador)}</td>
                 <td>${badge(p.estado, CORES[p.estado] || 'secondary')}</td>
-                <td>${esc(p.seqConsulta)}</td>
                 <td class="text-end text-nowrap">
                     <button class="btn btn-sm btn-outline-secondary" data-detalhes="${esc(p.id)}">Detalhes</button>
-                    <button class="btn btn-sm btn-primary" data-avancar="${esc(p.id)}"
-                        ${p.estado === 'AGUARDANDO_IDENTIDADE' ? '' : 'disabled'}>Avançar</button>
                 </td>
             </tr>`).join('');
     }
 
-    // pedido + estado do ack, com a RespostaConsulta decodificada
     async function detalhes(id) {
         const painel = document.getElementById('pedido-listar');
         const { ok, dados } = await apiGet(`/api/transferencias/pedidos/${encodeURIComponent(id)}`);
         if (!ok) return resultado(painel, false, esc(dados.erro));
         painel.querySelector('.resultado').innerHTML = '';
-        const estado = dados.ack?.estado || '?';
         document.getElementById('detalhe-id').textContent = id;
-        document.getElementById('detalhe-ack').innerHTML = badge(estado, CORES_ACK[estado] || 'secondary')
-            + (estado === 'PENDENTE' ? ' <span class="small text-secondary">aguardando o relayer (<code>make up-relayer</code>)</span>' : '');
         document.getElementById('detalhe-json').textContent = JSON.stringify(dados, null, 2);
         document.getElementById('detalhe-pedido').classList.remove('d-none');
-    }
-
-    async function avancar(id) {
-        const painel = document.getElementById('pedido-listar');
-        const resp = await apiPost(`/api/transferencias/pedidos/${encodeURIComponent(id)}/avancar`);
-        resultadoDaApi(painel, resp, resp.ok
-            ? `Pedido <span class="mono">${esc(id)}</span> agora está <strong>${esc(resp.dados.estado)}</strong>.`
-            : '');
-        if (resp.ok) listar();
     }
 
     function iniciar() {
@@ -96,7 +79,6 @@ const Transferencias = (() => {
         document.getElementById('tabela-pedidos').addEventListener('click', (e) => {
             const b = e.target.closest('button');
             if (b?.dataset.detalhes) detalhes(b.dataset.detalhes);
-            if (b?.dataset.avancar) avancar(b.dataset.avancar);
         });
     }
 

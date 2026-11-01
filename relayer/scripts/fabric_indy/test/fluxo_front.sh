@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
-# Fluxo feliz da AuthN/Z pelo front (API do servidor do front), com o relayer em
-# container, e auditoria de privacidade das duas chains:
+# Fluxo feliz da AuthN/Z pelo front (API do servidor do front) e auditoria de
+# privacidade das duas chains:
 #   config da subida -> carteiras e emissao -> CriarVeiculo -> Solicitar
-#   (provas verificadas pelo servico antes do Fabric) -> ack do DetranVerifier ->
-#   Avancar -> AGUARDANDO_PAGAMENTO; segunda solicitacao da placa recusada.
+#   (provas verificadas pelo servico) -> pedido ja em AGUARDANDO_PAGAMENTO;
+#   segunda solicitacao da placa recusada.
 # Auditoria: os valores das credenciais (validades unicas deste teste) e os ids
 # das CNHs nao podem aparecer em nenhum bloco do Fabric nem em nenhuma
 # transacao ou evento da indy_besu gerados durante o teste. O DID do vendedor
-# (publico por desenho) tem de aparecer nas duas: prova que a busca funciona.
-# Uso: ./fluxo_front.sh   (make configurar-processo, up-servico, up-front e up-relayer)
+# (publico por desenho) tem de aparecer no Fabric, o que prova que a busca
+# funciona, e nao aparece na indy_besu: a transferencia nao deixa rastro nela.
+# Uso: ./fluxo_front.sh   (make configurar-processo, up-servico e up-front)
 
 set -euo pipefail
 
 TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
-source "$TEST_DIR/../env.sh"
+source "$TEST_DIR/../../utils.sh"
 
 FRONT="${FRONT:-http://127.0.0.1:50000}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
-LOG="${LOG:-$RLY_HOME/fluxo_front.log}"
+LOG="${LOG:-${TMPDIR:-/tmp}/fluxo_front.log}"
 CARTEIRAS_DIR="$TEST_DIR/../../../../credenciais/dados/carteiras"
 
 # dados do teste: as validades sao o "dado pessoal" procurado nas chains
@@ -85,7 +86,7 @@ dump_indy() {
 	tr 'A-F' 'a-f' <"$3" >"$3.tmp" && mv "$3.tmp" "$3"
 }
 
-# Uso: audita <descricao> <texto> <deve aparecer: sim|nao>
+# Uso: audita <descricao> <texto> <no Fabric: sim|nao> <na indy_besu: sim|nao>
 audita() {
 	local hex fab indy
 	hex="$(printf '%s' "$2" | xxd -p | tr -d '\n')"
@@ -94,22 +95,18 @@ audita() {
 	indy=nao
 	grep -qF -- "$hex" "$AUDITORIA/indy.txt" && indy=sim
 	confere "$1 no Fabric" "$fab" "$3"
-	confere "$1 na indy_besu" "$indy" "$3"
+	confere "$1 na indy_besu" "$indy" "$4"
 }
 
 : >"$LOG"
 infoln "Fluxo feliz pelo front ($FRONT, placa $PLACA, log em $LOG)"
-if ! relayer_em_container; then
-	errorln "Relayer em container fora do ar: rode make up-relayer"
-	exit 1
-fi
 FABRIC_INICIO="$(altura_fabric)"
 INDY_INICIO="$(cast block-number --rpc-url "$INDY_RPC")"
 
 infoln "Config e artefatos feitos na subida (fora do front)"
 CONFIG="$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}')"
 ARTEFATOS="$(curl -s "$SERVICO/artefatos")"
-confere "processo configurado" "$(jq -r .portaIBC <<<"$CONFIG")" "detran"
+confere "processo configurado" "$(jq -r 'has("didDetran")' <<<"$CONFIG" 2>/dev/null)" "true"
 confere "Detran da config = dos artefatos" "$(jq -r .didDetran <<<"$CONFIG")" "$(jq -r .did <<<"$ARTEFATOS")"
 confere "artefatos publicados" "$(jq -r '.credenciais | length' <<<"$ARTEFATOS")" "2"
 for rota in "GET /transferencias/config" "POST /transferencias/config" "POST /identidades/artefatos" "GET /identidades/artefatos"; do
@@ -133,7 +130,7 @@ api POST /veiculos "$(jq -cn --arg p "$PLACA" --arg d "$DID_VENDEDOR" --arg c "$
 	'{placa: $p, modelo: "Gol", anoFabricacao: "2020", cor: "Prata", didProprietario: $d, vcCRLVID: $c}')" >>"$LOG"
 confere "situacao" "$(api GET "/veiculos/$PLACA" | jq -r .situacao)" "Regular"
 
-infoln "Solicitar transferencia (provas verificadas antes do Fabric)"
+infoln "Solicitar transferencia (provas verificadas pelo servico)"
 PEDIDO_REQ="$(jq -cn --arg p "$PLACA" --arg v "$VENDEDOR" --arg c "$COMPRADOR" \
 	'{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: "50000000000", contaXRPLVendedor: "rVendedor", contaXRPLComprador: "rComprador"}')"
 RESP="$(api POST /transferencias/pedidos "$PEDIDO_REQ")"
@@ -147,24 +144,11 @@ infoln "Segunda solicitacao da mesma placa"
 RESP="$(api POST /transferencias/pedidos "$PEDIDO_REQ")"
 confere "recusa" "$(status) $(jq -r .erro <<<"$RESP" | grep -o VEICULO_RESERVADO)" "400 VEICULO_RESERVADO"
 
-infoln "Ack do DetranVerifier entregue pelo relayer em container (ate 120s)"
-for ((i = 0; i < 60; i++)); do
-	DETALHE="$(api GET "/transferencias/pedidos/$PEDIDO")"
-	[[ "$(jq -r .ack.estado <<<"$DETALHE")" != "PENDENTE" ]] && break
-	sleep 2
-done
-confere "ack" "$(jq -r .ack.estado <<<"$DETALHE")" "ACK"
-detail "RespostaConsulta: $(jq -c .ack.resposta <<<"$DETALHE")"
-confere "ok do DetranVerifier" "$(jq -r .ack.resposta.ok <<<"$DETALHE")" "true"
-confere "hashes = os gravados" "$(jq -c .ack.resposta.hashes <<<"$DETALHE")" "$(jq -c '[.pedido.credDefs[].hash]' <<<"$DETALHE")"
-
-infoln "Avancar"
-confere "estado" "$(api POST "/transferencias/pedidos/$PEDIDO/avancar" | jq -r .estado)" "AGUARDANDO_PAGAMENTO"
-confere "situacao" "$(api GET "/veiculos/$PLACA" | jq -r .situacao)" "Em Transferência"
 PEDIDO_JSON="$(api GET "/transferencias/pedidos/$PEDIDO" | jq -c .pedido)"
 detail "pedido no Fabric: $PEDIDO_JSON"
+confere "estado" "$(jq -r .estado <<<"$PEDIDO_JSON")" "AGUARDANDO_PAGAMENTO"
 confere "campos do pedido" "$(jq -r 'keys_unsorted | join(",")' <<<"$PEDIDO_JSON")" \
-	"id,estado,didOrigem,didComprador,formato,credDefs,valorVeiculo,contaXRPLOrigem,contaXRPLComprador,prazoPagamento,seqConsulta,criadoEm,atualizadoEm,placa"
+	"id,estado,didOrigem,didComprador,formato,credDefs,valorVeiculo,contaXRPLOrigem,contaXRPLComprador,prazoPagamento,criadoEm,atualizadoEm,placa"
 
 infoln "Auditoria de privacidade (blocos gerados durante o teste)"
 FABRIC_FIM="$(altura_fabric)"
@@ -173,12 +157,12 @@ mkdir -p "$AUDITORIA/fabric"
 blocos_fabric "$FABRIC_INICIO" "$FABRIC_FIM" "$AUDITORIA/fabric"
 dump_indy "$INDY_INICIO" "$INDY_FIM" "$AUDITORIA/indy.txt"
 detail "Fabric: blocos $FABRIC_INICIO a $((FABRIC_FIM - 1)) ($(find "$AUDITORIA/fabric" -name '*.pb' | wc -l) lidos); indy_besu: blocos $INDY_INICIO a $INDY_FIM ($(wc -l <"$AUDITORIA/indy.txt") itens)"
-audita "DID do vendedor (controle)" "$DID_VENDEDOR" sim
+audita "DID do vendedor (controle)" "$DID_VENDEDOR" sim nao
 for v in "$VAL_CNH_VENDEDOR" "$VAL_CNH_COMPRADOR" "$VAL_CRLV"; do
-	audita "validade ${v//-/}" "${v//-/}" nao
+	audita "validade ${v//-/}" "${v//-/}" nao nao
 done
-audita "id $CNH_V" "$CNH_V" nao
-audita "id $CNH_C" "$CNH_C" nao
+audita "id $CNH_V" "$CNH_V" nao nao
+audita "id $CNH_C" "$CNH_C" nao nao
 
 rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json"
 fim_do_teste "Fluxo feliz pelo front confere, sem dados pessoais nas chains."

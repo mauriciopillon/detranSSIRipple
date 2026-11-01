@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Servico AnonCreds do Detran, pelo HTTP:
-#   prova valida (com o titular e os hashes das CredDefs) -> assinatura de outra
-#   carteira -> pedido reaproveitado -> predicado falso -> credencial revogada
+#   prova valida (com o titular e os hashes das CredDefs) -> mesma prova de novo
+#   (mesma resposta) e outra prova para o mesmo pedido (recusa) -> assinatura de
+#   outra carteira -> predicado falso -> credencial revogada
 # Uso: ./teste_servico.sh   (indy_besu no ar e o servico em SERVICO, padrao
-#      http://127.0.0.1:8080: make servico-credenciais)
+#      http://127.0.0.1:8080: make up-servico)
 
 set -euo pipefail
 
@@ -77,15 +78,19 @@ confere "CredDefs emitidas pelo Detran" "$(jq -r '[.credDefs[].emissor] | unique
 confere "hash da CredDef = keccak do id" "$(jq -r '.credDefs[0].hash' <<<"$V")" "$(cast keccak "$(jq -r '.credDefs[0].id' <<<"$V")")"
 confere "hash do documento do titular" "$(jq -r .hashDocumento <<<"$V")" "$(chama GET "/dids/$DID_VENDEDOR" | jq -r .hashDocumento)"
 
-infoln "Recusas"
-confere "pedido reaproveitado" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")" | resumo)" \
-	"pedido $ID desconhecido ou ja usado"
+infoln "Verificacao idempotente"
+confere "mesma prova de novo: mesma resposta" \
+	"$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")" | jq -Sc .)" "$(jq -Sc . <<<"$V")"
+CHAVE_COMPRADOR="$(jq -r .chave "$DADOS/carteiras/$COMPRADOR.json")"
+OUTRA="$(cast wallet sign --private-key "$CHAVE_COMPRADOR" "$(jq -r .pedido.nonce <<<"$P")")"
+confere "outra prova para o mesmo pedido" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$OUTRA" | resumo)" \
+	"pedido $ID ja verificado com outra prova"
 
+infoln "Recusas"
 # o comprador assina o nonce do pedido do vendedor
 P="$(pedido vendedor "$PLACA")"
 ID="$(jq -r .id <<<"$P")"
 R="$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")")"
-CHAVE_COMPRADOR="$(jq -r .chave "$DADOS/carteiras/$COMPRADOR.json")"
 OUTRA="$(cast wallet sign --private-key "$CHAVE_COMPRADOR" "$(jq -r .pedido.nonce <<<"$P")")"
 confere "nonce assinado por outra carteira" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$OUTRA" | resumo)" \
 	"nonce assinado por $DID_COMPRADOR, mas a credencial e de $DID_VENDEDOR"
@@ -98,16 +103,26 @@ R="$(provar "$COMPRADOR" "$FALSO")"
 confere "predicado falso (validade de outra data)" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")" | resumo)" \
 	"Proof rejected: Proof predicates not correspond to requested predicates"
 
-# credencial revogada: prova feita antes, verificada depois da revogacao
+# credencial revogada: prova feita antes, verificada depois da revogacao; uma
+# prova ja verificada antes da revogacao repete o veredito guardado
 P="$(pedido vendedor "$PLACA")"
 ID="$(jq -r .id <<<"$P")"
 R="$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")")"
+P_ANTES="$(pedido vendedor "$PLACA")"
+R_ANTES="$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P_ANTES")")"
+verifica_antes() {
+	verificar "$(jq -r .id <<<"$P_ANTES")" "$(jq -c .prova <<<"$R_ANTES")" "$(jq -r .assinatura <<<"$R_ANTES")" | resumo
+}
+confere "verificada antes da revogacao" "$(verifica_antes)" "true"
 chama POST /revogar "$(jq -cn --argjson i "$(jq .indice <<<"$CRLV")" '{tipo: "CRLV", indice: $i}')" | jq -c .
 confere "CRLV revogada" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")" | resumo | cut -d' ' -f1-4)" \
 	"estado de revogacao desatualizado"
+confere "mesma prova depois da revogacao: veredito guardado" "$(verifica_antes)" "true"
 P="$(pedido vendedor "$PLACA")"
 confere "carteira sem CRLV ativa" "$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")" | jq -r .erro)" \
 	"nenhuma credencial valida e nao revogada da carteira atende ao item crlv do pedido"
+
+rm -f "$DADOS/carteiras/$VENDEDOR.json" "$DADOS/carteiras/$COMPRADOR.json"
 
 if ((FALHAS > 0)); then
 	errorln "$FALHAS verificacao(oes) falharam"

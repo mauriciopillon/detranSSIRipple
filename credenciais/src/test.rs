@@ -379,3 +379,54 @@ fn assinatura_do_nonce_com_a_chave_do_did() {
         "did:ethr:0xfe3b557e8fb62b89f4916b721be55ceb828dbd73"
     );
 }
+
+// verificacao idempotente: a mesma prova devolve a mesma resposta, outra prova
+// para o mesmo pedido e recusada, e uma falha sem veredito devolve o pedido
+#[test]
+fn verificacao_idempotente() {
+    use crate::pedidos::{resumo, Pedidos, Verificacao, VALIDADE_PEDIDO_SEG, VALIDADE_VEREDITO_SEG};
+
+    let mut pedidos = Pedidos::default();
+    let pedido = json!({"nonce": "1"});
+    let prova = json!({"proof": {"b": 2, "a": 1}});
+    let r = resumo(&prova, "0xassinatura");
+    // as chaves fora de ordem dao o mesmo resumo; outra assinatura, outro
+    assert_eq!(r, resumo(&json!({"proof": {"a": 1, "b": 2}}), "0xassinatura"));
+    assert_ne!(r, resumo(&prova, "0xoutra"));
+
+    pedidos.emitir("1", pedido.clone(), 100);
+    let resposta = json!({"valida": true, "titular": "did:ethr:0xa1"});
+    match pedidos.verificar("1", &r, 110).unwrap() {
+        Verificacao::Nova { pedido: p, .. } => assert_eq!(p, pedido),
+        Verificacao::Repetida(_) => panic!("primeira verificacao nao e repetida"),
+    }
+    pedidos.registrar("1", &r, resposta.clone(), 120);
+
+    // mesma prova: mesma resposta, quantas vezes for
+    for _ in 0..2 {
+        match pedidos.verificar("1", &r, 130).unwrap() {
+            Verificacao::Repetida(guardada) => assert_eq!(guardada, resposta),
+            Verificacao::Nova { .. } => panic!("deveria devolver o veredito guardado"),
+        }
+    }
+    // outra prova para o mesmo pedido
+    let outra = resumo(&json!({"proof": {"a": 9}}), "0xassinatura");
+    assert!(pedidos.verificar("1", &outra, 130).unwrap_err().contains("outra prova"));
+    // o veredito vence
+    assert!(pedidos
+        .verificar("1", &r, 120 + VALIDADE_VEREDITO_SEG)
+        .unwrap_err()
+        .contains("desconhecido"));
+
+    // falha sem veredito: o pedido volta e pode ser verificado de novo
+    pedidos.emitir("2", json!({"nonce": "2"}), 200);
+    let Verificacao::Nova { pedido: p, criado } = pedidos.verificar("2", &r, 210).unwrap() else {
+        panic!("esperava a primeira verificacao")
+    };
+    pedidos.devolver("2", p, criado);
+    assert!(matches!(pedidos.verificar("2", &r, 220).unwrap(), Verificacao::Nova { .. }));
+
+    // pedido nao verificado expira
+    pedidos.emitir("3", json!({"nonce": "3"}), 300);
+    assert!(pedidos.verificar("3", &r, 300 + VALIDADE_PEDIDO_SEG).is_err());
+}

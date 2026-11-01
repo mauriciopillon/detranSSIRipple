@@ -1,9 +1,8 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
-	channel-detran configurar-processo channel-mock fluxo-feliz fluxo-front teste-mensagens teste-verifier \
+	configurar-processo channel-mock fluxo-feliz fluxo-front teste-mensagens \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp \
-	indy-deploy-verifier \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	up-servico down-servico logs-servico teste-servico
@@ -38,6 +37,7 @@ CREDENCIAIS_DIR=credenciais
 CARGO=$(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
 SERVICO_PID=$(CREDENCIAIS_DIR)/dados/servico.pid
 SERVICO_LOG=$(CREDENCIAIS_DIR)/dados/servico.log
+SERVICO_ADDR=0.0.0.0:8080
 
 # ----------------------------- Front -----------------------------
 FRONT_PORT=50000
@@ -69,6 +69,10 @@ gen-fabric-config:
 		-msp-id DetranMSP \
 		-endorsement-policy "OR('DetranMSP.member')"
 
+# artefatos do Detran na indy_besu e Configurar do cc_transferencia 
+configurar-processo: detran-artefatos
+	@$(FABRIC_DIR)/identidades/configurar_processo.sh
+
 
 # ========================== Relayer =========================
 build-relayer:
@@ -77,17 +81,6 @@ build-relayer:
 
 handshake-fabric-indy: build-relayer gen-fabric-config
 	@$(FABRIC_SCRIPTS)/handshake.sh
-
-# porta detran do cc_ibc + channel detran <-> DetranVerifier (porta detran)
-channel-detran:
-	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
-	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_indy_verifier_path.json \
-		MSG_PATH_NAME=fabric_detran-indy_besu-detran $(FABRIC_SCRIPTS)/mensagens.sh
-
-# artefatos do Detran na indy_besu e Configurar do cc_transferencia (channel do
-# path detran, DID do Detran); depois do channel-detran e antes do front
-configurar-processo: detran-artefatos
-	@$(FABRIC_SCRIPTS)/configurar_processo.sh
 
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
@@ -131,11 +124,6 @@ indy-deploy-ibc: yui-ibc-deps
 indy-deploy-fabric-msp:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_fabric_msp_client.sh
 
-# deploy do DetranVerifier na porta detran (DID do Detran em DID_DETRAN, opcional)
-indy-deploy-verifier:
-	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_detran_verifier.sh
-
-
 # ========================== Credenciais =========================
 build-credenciais:
 	@cd $(CREDENCIAIS_DIR) && $(CARGO) build --release
@@ -172,13 +160,14 @@ detran-emitidas: build-credenciais
 detran-revogar: build-credenciais
 	@$(CREDENCIAIS_DIR)/target/release/detran revogar $(TIPO) $(INDICE)
 
-# servico AnonCreds do Detran em http://127.0.0.1:8080
+# servico AnonCreds do Detran em http://127.0.0.1:8080; escuta em todas as interfaces
+# para os containers dos chaincodes alcancarem pelo gateway da rede do Fabric
 up-servico: build-credenciais
 	@if [ -f $(SERVICO_PID) ] && kill -0 $$(cat $(SERVICO_PID)) 2>/dev/null; then \
 		echo "Servico de credenciais ja no ar (pid $$(cat $(SERVICO_PID)))"; \
 	else \
 		mkdir -p $(CREDENCIAIS_DIR)/dados; \
-		nohup $(CREDENCIAIS_DIR)/target/release/servico > $(SERVICO_LOG) 2>&1 & echo $$! > $(SERVICO_PID); \
+		SERVICO_ADDR=$(SERVICO_ADDR) nohup $(CREDENCIAIS_DIR)/target/release/servico > $(SERVICO_LOG) 2>&1 & echo $$! > $(SERVICO_PID); \
 		sleep 2; \
 		curl -sf http://127.0.0.1:8080/saude > /dev/null || { echo "Servico nao subiu:"; tail -5 $(SERVICO_LOG); exit 1; }; \
 		echo "Servico de credenciais em http://127.0.0.1:8080 (log em $(SERVICO_LOG))"; \
@@ -210,18 +199,13 @@ channel-mock:
 fluxo-feliz:
 	@$(FABRIC_TESTS)/fluxo_feliz.sh
 
-# fluxo feliz pelo front e auditoria de privacidade (up-servico, up-front e up-relayer)
+# fluxo feliz pelo front e auditoria de privacidade (configurar-processo, up-servico e up-front)
 fluxo-front:
 	@$(FABRIC_TESTS)/fluxo_front.sh
 
 teste-mensagens:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
 	@$(FABRIC_TESTS)/teste_mensagens.sh
-
-# pacotes ANONCREDS pelo channel-detran (servico de credenciais no ar)
-teste-verifier:
-	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
-	@$(FABRIC_TESTS)/teste_verifier.sh
 
 # servico pelo HTTP: prova valida, assinatura de outra carteira, predicado falso, revogada
 teste-servico:

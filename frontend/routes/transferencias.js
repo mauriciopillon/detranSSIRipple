@@ -1,12 +1,11 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
-// Transferencias (cc_transferencia e cc_ibc): solicitacao, acompanhamento do
-// ack da consulta ao Indy e avanco do pedido. A configuracao do processo e
-// feita na subida (make configurar-processo).
+// Transferencias (cc_transferencia): solicitacao e leitura dos pedidos. A
+// configuracao do processo e feita na subida (make configurar-processo).
 // A solicitacao so chega ao Fabric se as provas AnonCreds do vendedor e do
 // comprador forem aceitas pelo servico de credenciais; o Fabric recebe so os
-// DIDs e as CredDefs usadas (ids e hashes), que o DetranVerifier confere na
-// indy_besu. O relay do pacote e do ack e feito pelo relayer (make up-relayer).
+// DIDs e as CredDefs usadas (ids e hashes) e o pedido ja nasce aguardando o
+// pagamento.
 
 const express = require('express');
 const { submit, consulta } = require('../src/fabric');
@@ -22,21 +21,9 @@ router.get('/pedidos', async (req, res) => {
   }
 });
 
-// pedido + estado do ack da consulta ao Indy (com a RespostaConsulta decodificada)
 router.get('/pedidos/:id', async (req, res) => {
   try {
-    const pedido = await consulta('cc_transferencia', 'ConsultarPedido', req.params.id);
-    const cfg = await consulta('cc_transferencia', 'ConsultarConfig');
-    const ack = await consulta('cc_ibc', 'QueryAck', cfg.portaIBC, cfg.canalIndy, pedido.seqConsulta);
-    if (ack.ack) {
-      const bruto = Buffer.from(ack.ack, 'base64').toString('utf8');
-      try {
-        ack.resposta = JSON.parse(bruto);
-      } catch {
-        ack.resposta = bruto;
-      }
-    }
-    res.json({ pedido, ack });
+    res.json({ pedido: await consulta('cc_transferencia', 'ConsultarPedido', req.params.id) });
   } catch (err) {
     res.status(404).json({ erro: err.message });
   }
@@ -83,15 +70,6 @@ router.post('/pedidos', async (req, res) => {
       contaXRPLVendedor || 'rVendedor', contaXRPLComprador || 'rComprador',
     );
     res.json({ ok: true, pedidoID: id, verificacao });
-  } catch (err) {
-    res.status(400).json({ erro: err.message });
-  }
-});
-
-router.post('/pedidos/:id/avancar', async (req, res) => {
-  try {
-    const estado = await submit('cc_transferencia', 'AvancarPedido', req.params.id);
-    res.json({ ok: true, estado });
   } catch (err) {
     res.status(400).json({ erro: err.message });
   }

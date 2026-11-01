@@ -6,7 +6,6 @@ import (
 	"log"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -19,14 +18,12 @@ import (
 // transferencia: vendedor -> comprador. So o fluxo feliz da AuthN/Z; os fluxos de
 // erro (FALHOU, cancelamento, liberacao da reserva) entram depois.
 //
-//	SolicitarTransferencia -> AGUARDANDO_IDENTIDADE
-//	AvancarPedido (ack da consulta ok) -> AGUARDANDO_PAGAMENTO
+//	SolicitarTransferencia -> AGUARDANDO_PAGAMENTO
 //
 // Chaves no world state:
 //
-//	CONFIG                    -> processo.Config
-//	PEDIDO:<id>               -> PedidoTransferencia
-//	ENVIO:<canal>:<sequencia> -> id do pedido que enviou o pacote
+//	CONFIG      -> processo.Config
+//	PEDIDO:<id> -> PedidoTransferencia
 type SmartContract struct {
 	contractapi.Contract
 }
@@ -41,13 +38,13 @@ const (
 	CHAVE_CONFIG = "CONFIG"
 	EVENTO       = "PedidoAtualizado"
 
-	// limite de itens por lista do DetranVerifier
+	// limite de CredDefs por pedido
 	MAX_CRED_DEFS = 16
 )
 
 var hashValido = regexp.MustCompile(`^0x[0-9a-f]{64}$`)
 
-// ============== Configuracao IBC ==============
+// ============== Configuracao ==============
 
 // Grava os parametros do processo
 func (s *SmartContract) Configurar(
@@ -57,17 +54,14 @@ func (s *SmartContract) Configurar(
 	if err := processo.ExigirDetran(ctx); err != nil {
 		return err
 	}
-	if cfg.PortaIBC == "" || cfg.CanalIndy == "" {
-		return fmt.Errorf("portaIBC e canalIndy não podem ser vazios")
-	}
 	if cfg.DIDDetran == "" || cfg.ContaXRPLDetran == "" {
 		return fmt.Errorf("didDetran e contaXRPLDetran não podem ser vazios")
 	}
 	if err := processo.ValorPositivo(cfg.TaxaDetran); err != nil {
 		return fmt.Errorf("taxaDetran: %v", err)
 	}
-	if cfg.TimeoutPacoteSeg == 0 || cfg.PrazoPagamentoSeg <= 0 {
-		return fmt.Errorf("timeoutPacoteSeg e prazoPagamentoSeg devem ser maiores que zero")
+	if cfg.PrazoPagamentoSeg <= 0 {
+		return fmt.Errorf("prazoPagamentoSeg deve ser maior que zero")
 	}
 
 	cfgJSON, err := json.Marshal(cfg)
@@ -85,8 +79,8 @@ func (s *SmartContract) ConsultarConfig(
 
 // ============== AuthN/Z ==============
 
-// Cria o pedido, reserva o veiculo e envia a consulta de identidade ao Indy, tudo na
-// mesma transacao.
+// Cria o pedido e reserva o veiculo na mesma transacao; o pedido ja nasce em
+// AGUARDANDO_PAGAMENTO, com o prazo de pagamento.
 func (s *SmartContract) SolicitarTransferencia(
 	ctx contractapi.TransactionContextInterface,
 	placa string,
@@ -140,33 +134,16 @@ func (s *SmartContract) SolicitarTransferencia(
 		return "", err
 	}
 
-	// ============== Consulta de identidade ao Indy via IBC ==============
-	consulta := processo.ConsultaPartes{
-		PedidoID: pedidoID,
-		Formato:  formato,
-		DIDs:     []string{didVendedor, didComprador},
-		CredDefs: idsCredDefs(credDefs),
-	}
-
-	dados, err := processo.Codificar(consulta)
-	if err != nil {
-		return "", err
-	}
-
-	seq, err := processo.EnviarPacote(ctx, cfg.PortaIBC, cfg.CanalIndy, dados, cfg.TimeoutPacoteSeg)
-	if err != nil {
-		return "", err
-	}
-
 	// ============== Grava o pedido ==============
-	agora, err := processo.DataTransacao(ctx)
+	agora, err := processo.TempoTransacao(ctx)
 	if err != nil {
 		return "", err
 	}
+	criadoEm := processo.FormatarData(agora)
 	pedido := PedidoTransferencia{
 		PedidoBase: processo.PedidoBase{
 			ID:                 pedidoID,
-			Estado:             processo.AGUARDANDO_IDENTIDADE,
+			Estado:             processo.AGUARDANDO_PAGAMENTO,
 			DIDOrigem:          didVendedor,
 			DIDComprador:       didComprador,
 			Formato:            formato,
@@ -174,49 +151,17 @@ func (s *SmartContract) SolicitarTransferencia(
 			ValorVeiculo:       valorVeiculo,
 			ContaXRPLOrigem:    contaXRPLVendedor,
 			ContaXRPLComprador: contaXRPLComprador,
-			SeqConsulta:        seq,
-			CriadoEm:           agora,
-			AtualizadoEm:       agora,
+			PrazoPagamento:     processo.FormatarData(agora.Add(time.Duration(cfg.PrazoPagamentoSeg) * time.Second)),
+			CriadoEm:           criadoEm,
+			AtualizadoEm:       criadoEm,
 		},
 		Placa: placa,
-	}
-
-	if err := registrarEnvio(ctx, cfg.CanalIndy, seq, pedidoID); err != nil {
-		return "", err
 	}
 
 	if err := salvarPedido(ctx, &pedido); err != nil {
 		return "", err
 	}
 	return pedidoID, nil
-}
-
-// Um passo da maquina de estados, disparado pelo servico do Detran ao receber o
-// evento AckRecebido do cc_ibc: le o ack da consulta e, se aprovado, leva o pedido
-// para AGUARDANDO_PAGAMENTO.
-func (s *SmartContract) AvancarPedido(
-	ctx contractapi.TransactionContextInterface,
-	pedidoID string,
-) (string, error) {
-	if err := processo.ExigirDetran(ctx); err != nil {
-		return "", err
-	}
-	pedido, err := lerPedido(ctx, pedidoID)
-	if err != nil {
-		return "", err
-	}
-	cfg, err := lerConfig(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	if pedido.Estado != processo.AGUARDANDO_IDENTIDADE {
-		return "", fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, nada a fazer na AuthN/Z", pedidoID, pedido.Estado)
-	}
-	if err := avancarIdentidade(ctx, cfg, pedido); err != nil {
-		return "", err
-	}
-	return string(pedido.Estado), nil
 }
 
 // ============== Leituras ==============
@@ -255,58 +200,6 @@ func (s *SmartContract) ListarPedidos(
 	return pedidos, nil
 }
 
-// Devolve o pedido que enviou o pacote
-func (s *SmartContract) PedidoPorSequencia(
-	ctx contractapi.TransactionContextInterface,
-	canal string,
-	sequencia uint64,
-) (string, error) {
-	id, err := ctx.GetStub().GetState(chaveEnvio(canal, sequencia))
-	if err != nil {
-		return "", fmt.Errorf("erro ao ler o ledger: %v", err)
-	}
-	if id == nil {
-		return "", fmt.Errorf("nenhum pedido enviou o pacote %d no canal %s", sequencia, canal)
-	}
-	return string(id), nil
-}
-
-// ============== Passos da maquina de estados ==============
-
-// Avanca o estado do pedido apos a identidade ser verificada.
-func avancarIdentidade(
-	ctx contractapi.TransactionContextInterface,
-	cfg *processo.Config,
-	pedido *PedidoTransferencia,
-) error {
-	res, err := processo.ConsultarAck(ctx, cfg.PortaIBC, cfg.CanalIndy, pedido.SeqConsulta)
-	if err != nil {
-		return err
-	}
-
-	if res.Estado != processo.ACK_RECEBIDO {
-		return fmt.Errorf("ACK_INDISPONIVEL: o ack do pacote %d está %s", pedido.SeqConsulta, res.Estado)
-	}
-
-	var resp processo.RespostaConsulta
-	if err := processo.Decodificar(res.Ack, &resp); err != nil {
-		return err
-	}
-
-	if motivo := validarRespostaConsulta(pedido, resp); motivo != "" {
-		return fmt.Errorf("IDENTIDADE_REPROVADA: %s", motivo)
-	}
-
-	agora, err := processo.TempoTransacao(ctx)
-	if err != nil {
-		return err
-	}
-
-	pedido.PrazoPagamento = processo.FormatarData(agora.Add(time.Duration(cfg.PrazoPagamentoSeg) * time.Second))
-	pedido.Estado = processo.AGUARDANDO_PAGAMENTO
-	return salvarPedido(ctx, pedido)
-}
-
 // ============== Validacoes ==============
 
 func validarCredDefs(
@@ -333,63 +226,12 @@ func validarCredDefs(
 	return normalizadas, nil
 }
 
-// confere a resposta do Indy; devolve o motivo da reprovacao ou "" se aprovada
-func validarRespostaConsulta(
-	pedido *PedidoTransferencia,
-	resp processo.RespostaConsulta,
-) string {
-	if !resp.Ok {
-		return "recusado pelo Indy: " + resp.Motivo
-	}
-
-	if len(resp.Hashes) != len(pedido.CredDefs) {
-		return fmt.Sprintf("ack com %d hashes, esperados %d", len(resp.Hashes), len(pedido.CredDefs))
-	}
-
-	for i, c := range pedido.CredDefs {
-		if !strings.EqualFold(resp.Hashes[i], c.Hash) {
-			return fmt.Sprintf("hash da CredDef %s divergente: servico %s, Indy %s", c.ID, c.Hash, resp.Hashes[i])
-		}
-	}
-	return ""
-}
-
 // ============== Funcoes Auxiliares ==============
-
-func idsCredDefs(
-	credDefs []processo.RefCredDef,
-) []string {
-	ids := make([]string, 0, len(credDefs))
-	for _, c := range credDefs {
-		ids = append(ids, c.ID)
-	}
-	return ids
-}
 
 func chavePedido(
 	id string,
 ) string {
 	return "PEDIDO:" + id
-}
-
-func chaveEnvio(
-	canal string,
-	seq uint64,
-) string {
-	return "ENVIO:" + canal + ":" + strconv.FormatUint(seq, 10)
-}
-
-// registra que o pedido enviou o pacote para poder consultar o pedido ao receber o evento do cc_ibc
-func registrarEnvio(
-	ctx contractapi.TransactionContextInterface,
-	canal string,
-	seq uint64,
-	pedidoID string,
-) error {
-	if err := ctx.GetStub().PutState(chaveEnvio(canal, seq), []byte(pedidoID)); err != nil {
-		return fmt.Errorf("erro ao registrar o envio do pacote: %v", err)
-	}
-	return nil
 }
 
 func lerConfig(

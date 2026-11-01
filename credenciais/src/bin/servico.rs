@@ -1,5 +1,6 @@
 // Servico AnonCreds do Detran em HTTP (JSON)
-// Endereco em :8080
+// Endereco em SERVICO_ADDR (padrao 127.0.0.1:8080; make up-servico usa
+// 0.0.0.0:8080 para os containers dos chaincodes alcancarem o servico)
 //
 //   GET  /saude
 //   GET  /artefatos                   artefatos do Detran lidos da indy_besu
@@ -11,7 +12,8 @@
 //   POST /revogar    {tipo, indice}
 //   POST /pedidos    {papel: vendedor|comprador, placa?}   -> {id, pedido}
 //   POST /provar     {carteira, pedido}  carteira de teste: prova + assinatura do nonce
-//   POST /verificar  {pedido: id, prova, assinatura}        pedido de uso unico
+//   POST /verificar  {pedido: id, prova, assinatura}        pedido de uso unico;
+//                    a mesma prova verificada de novo devolve a mesma resposta
 //   GET  /dids/<did>                  documento do DID e o hash dele
 //
 // As carteiras de teste ficam no servico so na poc: numa carteira real, a
@@ -21,19 +23,16 @@ use detran_credenciais::{
     carteira::{agora, Carteira},
     detran::{self, id_credencial, ArtefatosDetran},
     ledger::BesuLedger,
+    pedidos::{self, Pedidos, Verificacao},
     verifier::Verifier,
 };
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
-
-// validade de um pedido de prova ainda nao verificado
-const VALIDADE_PEDIDO_SEG: u64 = 600;
 
 struct Servico {
     ledger: BesuLedger,
-    // pedidos emitidos e ainda nao verificados: nonce -> (pedido, criado em)
-    pedidos: HashMap<String, (Value, u64)>,
+    pedidos: Pedidos,
 }
 
 type Resposta = Result<(u16, Value), String>;
@@ -54,6 +53,21 @@ impl Servico {
             return Err("artefatos salvos nao estao nesta rede (POST /artefatos)".to_string());
         }
         Ok(artefatos)
+    }
+
+    // verificacao do Detran: veredito, mais o hash do documento do titular
+    async fn veredito(&self, pedido: &Value, prova: Value, assinatura: &str) -> Result<Value, String> {
+        let artefatos = self.artefatos().await?;
+        let request = serde_json::from_value(pedido.clone()).map_err(|e| e.to_string())?;
+        let prova = serde_json::from_value(prova).map_err(|e| format!("prova: {e}"))?;
+        let veredito =
+            Verifier::verificar_detran(&self.ledger, &request, &prova, assinatura, &artefatos.did)
+                .await?;
+        let mut resposta = json!(veredito);
+        if let Some(titular) = &veredito.titular {
+            resposta["hashDocumento"] = json!(detran::hash_documento(&self.ledger, titular).await?);
+        }
+        Ok(resposta)
     }
 
     async fn tratar(&mut self, metodo: &Method, caminho: &str, corpo: &Value) -> Resposta {
@@ -147,10 +161,7 @@ impl Servico {
                     }
                 };
                 let id = pedido["nonce"].as_str().unwrap_or_default().to_string();
-                let agora = agora();
-                self.pedidos
-                    .retain(|_, (_, criado)| agora - *criado < VALIDADE_PEDIDO_SEG);
-                self.pedidos.insert(id.clone(), (pedido.clone(), agora));
+                self.pedidos.emitir(&id, pedido.clone(), agora());
                 Ok((201, json!({"id": id, "pedido": pedido})))
             }
             (Method::Post, "/provar") => {
@@ -165,32 +176,23 @@ impl Servico {
             }
             (Method::Post, "/verificar") => {
                 let id = campo(corpo, "pedido")?;
-                // o pedido so vale uma vez, aceito ou nao
-                let (pedido, criado) = self
-                    .pedidos
-                    .remove(id)
-                    .ok_or_else(|| format!("pedido {id} desconhecido ou ja usado"))?;
-                if agora() - criado >= VALIDADE_PEDIDO_SEG {
-                    return Err(format!("pedido {id} expirado"));
+                let assinatura = campo(corpo, "assinatura")?;
+                let prova_json = corpo.get("prova").cloned().unwrap_or_default();
+                let resumo = pedidos::resumo(&prova_json, assinatura);
+                let (pedido, criado) = match self.pedidos.verificar(id, &resumo, agora())? {
+                    Verificacao::Repetida(resposta) => return Ok((200, resposta)),
+                    Verificacao::Nova { pedido, criado } => (pedido, criado),
+                };
+                match self.veredito(&pedido, prova_json, assinatura).await {
+                    Ok(resposta) => {
+                        self.pedidos.registrar(id, &resumo, resposta.clone(), agora());
+                        Ok((200, resposta))
+                    }
+                    Err(e) => {
+                        self.pedidos.devolver(id, pedido, criado);
+                        Err(e)
+                    }
                 }
-                let artefatos = self.artefatos().await?;
-                let request = serde_json::from_value(pedido).map_err(|e| e.to_string())?;
-                let prova = serde_json::from_value(corpo.get("prova").cloned().unwrap_or_default())
-                    .map_err(|e| format!("prova: {e}"))?;
-                let veredito = Verifier::verificar_detran(
-                    &self.ledger,
-                    &request,
-                    &prova,
-                    campo(corpo, "assinatura")?,
-                    &artefatos.did,
-                )
-                .await?;
-                let mut resposta = json!(veredito);
-                if let Some(titular) = &veredito.titular {
-                    resposta["hashDocumento"] =
-                        json!(detran::hash_documento(&self.ledger, titular).await?);
-                }
-                Ok((200, resposta))
             }
             (Method::Get, caminho) if caminho.starts_with("/dids/") => {
                 let did = &caminho["/dids/".len()..];
@@ -229,7 +231,7 @@ fn main() {
         let server = Server::http(&addr).expect("nao foi possivel iniciar o HTTP");
         let mut servico = Servico {
             ledger,
-            pedidos: HashMap::new(),
+            pedidos: Pedidos::default(),
         };
         println!("Servico AnonCreds do Detran em http://{addr}");
 
