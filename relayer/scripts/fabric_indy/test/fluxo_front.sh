@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Fluxo feliz da AuthN/Z pelo front (API do servidor do front), com o relayer em
 # container, e auditoria de privacidade das duas chains:
-#   Configurar -> artefatos, carteiras e emissao -> CriarVeiculo -> Solicitar
+#   config da subida -> carteiras e emissao -> CriarVeiculo -> Solicitar
 #   (provas verificadas pelo servico antes do Fabric) -> ack do DetranVerifier ->
 #   Avancar -> AGUARDANDO_PAGAMENTO; segunda solicitacao da placa recusada.
 # Auditoria: os valores das credenciais (validades unicas deste teste) e os ids
 # das CNHs nao podem aparecer em nenhum bloco do Fabric nem em nenhuma
 # transacao ou evento da indy_besu gerados durante o teste. O DID do vendedor
 # (publico por desenho) tem de aparecer nas duas: prova que a busca funciona.
-# Uso: ./fluxo_front.sh   (make up-servico, make up-front e make up-relayer)
+# Uso: ./fluxo_front.sh   (make configurar-processo, up-servico, up-front e up-relayer)
 
 set -euo pipefail
 
@@ -16,6 +16,7 @@ TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$TEST_DIR/../env.sh"
 
 FRONT="${FRONT:-http://127.0.0.1:50000}"
+SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
 LOG="${LOG:-$RLY_HOME/fluxo_front.log}"
 CARTEIRAS_DIR="$TEST_DIR/../../../../credenciais/dados/carteiras"
@@ -105,12 +106,18 @@ fi
 FABRIC_INICIO="$(altura_fabric)"
 INDY_INICIO="$(cast block-number --rpc-url "$INDY_RPC")"
 
-infoln "Configurar (canal sugerido pelo front)"
-CANAL="$(api GET /transferencias/config | jq -r .canalSugerido)"
-confere "configurar" "$(api POST /transferencias/config '{}' | jq -r .config.canalIndy)" "$CANAL"
+infoln "Config e artefatos feitos na subida (fora do front)"
+CONFIG="$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}')"
+ARTEFATOS="$(curl -s "$SERVICO/artefatos")"
+confere "processo configurado" "$(jq -r .portaIBC <<<"$CONFIG")" "detran"
+confere "Detran da config = dos artefatos" "$(jq -r .didDetran <<<"$CONFIG")" "$(jq -r .did <<<"$ARTEFATOS")"
+confere "artefatos publicados" "$(jq -r '.credenciais | length' <<<"$ARTEFATOS")" "2"
+for rota in "GET /transferencias/config" "POST /transferencias/config" "POST /identidades/artefatos" "GET /identidades/artefatos"; do
+	api ${rota% *} "${rota#* }" '{}' >/dev/null
+	confere "$rota sem rota no front" "$(status)" "404"
+done
 
-infoln "Artefatos, carteiras e emissao pela aba Identidades"
-confere "artefatos" "$(api POST /identidades/artefatos | jq -r '.credenciais | length')" "2"
+infoln "Carteiras e emissao pela aba Identidades"
 DID_VENDEDOR="$(api POST /identidades/carteiras "{\"nome\":\"$VENDEDOR\"}" | jq -r .did)"
 DID_COMPRADOR="$(api POST /identidades/carteiras "{\"nome\":\"$COMPRADOR\"}" | jq -r .did)"
 emitir() {

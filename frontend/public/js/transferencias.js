@@ -1,4 +1,5 @@
-// Transferencias: configuracao do processo, solicitacao e pedidos.
+// Transferencias: solicitacao e pedidos (a configuracao do processo e feita na
+// subida, make configurar-processo).
 const Transferencias = (() => {
     const CORES = { AGUARDANDO_IDENTIDADE: 'warning', AGUARDANDO_PAGAMENTO: 'success' };
     const CORES_ACK = { PENDENTE: 'secondary', ACK: 'success', TIMEOUT: 'danger' };
@@ -27,25 +28,6 @@ const Transferencias = (() => {
                 ? `<br>✔ ${esc(parte)}: <span class="mono">${esc(veredito.titular)}</span> provou ${usou}`
                 : `<br>✘ ${esc(parte)}: ${esc(veredito.motivo)}`;
         }).join('');
-    }
-
-    async function carregarConfig() {
-        const { ok, dados } = await apiGet('/api/transferencias/config');
-        if (!ok) return;
-        if (dados.didDetran) document.getElementById('did-detran').textContent = dados.didDetran;
-        const campo = document.querySelector('#form-config [name=canalIndy]');
-        if (!campo.value) campo.value = dados.atual?.canalIndy || dados.canalSugerido;
-        document.getElementById('config-atual').innerHTML = dados.atual
-            ? `Atual: porta <code>${esc(dados.atual.portaIBC)}</code>, channel <code>${esc(dados.atual.canalIndy)}</code>.`
-            : '<span class="text-danger">Processo ainda não configurado.</span>';
-    }
-
-    async function configurar(e) {
-        e.preventDefault();
-        const form = e.target;
-        const resp = await comBotao(form, () => apiPost('/api/transferencias/config', lerFormulario(form)));
-        resultadoDaApi(form, resp, resp.ok ? `Processo configurado no channel <code>${esc(resp.dados.config.canalIndy)}</code>.` : '');
-        if (resp.ok) carregarConfig();
     }
 
     async function solicitar(e) {
@@ -109,7 +91,6 @@ const Transferencias = (() => {
     }
 
     function iniciar() {
-        document.getElementById('form-config').addEventListener('submit', configurar);
         document.getElementById('form-pedido').addEventListener('submit', solicitar);
         document.getElementById('select-placa').addEventListener('change', sugerirVendedor);
         document.getElementById('tabela-pedidos').addEventListener('click', (e) => {
@@ -119,5 +100,5 @@ const Transferencias = (() => {
         });
     }
 
-    return { iniciar, listar, carregarConfig, preencherPlacas };
+    return { iniciar, listar, preencherPlacas };
 })();

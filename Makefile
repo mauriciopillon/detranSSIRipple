@@ -1,5 +1,5 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
-	channel-detran channel-mock fluxo-feliz fluxo-front teste-mensagens teste-verifier \
+	channel-detran configurar-processo channel-mock fluxo-feliz fluxo-front teste-mensagens teste-verifier \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp \
@@ -83,6 +83,11 @@ channel-detran:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES)"]}'
 	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_indy_verifier_path.json \
 		MSG_PATH_NAME=fabric_detran-indy_besu-detran $(FABRIC_SCRIPTS)/mensagens.sh
+
+# artefatos do Detran na indy_besu e Configurar do cc_transferencia (channel do
+# path detran, DID do Detran); depois do channel-detran e antes do front
+configurar-processo: detran-artefatos
+	@$(FABRIC_SCRIPTS)/configurar_processo.sh
 
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .

@@ -18,4 +18,3 @@ services:
       PORT: ${FRONT_PORT:-50000}
     volumes:
       - ${PROJETO}/fabric/network:${PROJETO}/fabric/network:ro
-      - ${PROJETO}/relayer/home:${PROJETO}/relayer/home:ro

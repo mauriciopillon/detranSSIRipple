@@ -1,74 +1,18 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
-// Transferencias (cc_transferencia e cc_ibc): configuracao do processo,
-// solicitacao, acompanhamento do ack da consulta ao Indy e avanco do pedido.
+// Transferencias (cc_transferencia e cc_ibc): solicitacao, acompanhamento do
+// ack da consulta ao Indy e avanco do pedido. A configuracao do processo e
+// feita na subida (make configurar-processo).
 // A solicitacao so chega ao Fabric se as provas AnonCreds do vendedor e do
 // comprador forem aceitas pelo servico de credenciais; o Fabric recebe so os
 // DIDs e as CredDefs usadas (ids e hashes), que o DetranVerifier confere na
 // indy_besu. O relay do pacote e do ack e feito pelo relayer (make up-relayer).
 
-const fs = require('fs');
 const express = require('express');
 const { submit, consulta } = require('../src/fabric');
 const credenciais = require('../src/credenciais');
-const { relayer } = require('../src/config');
 
 const router = express.Router();
-const PORTA = 'detran';
-
-// channel do path com o DetranVerifier, lido do home do relayer (feito pelo
-// make channel-detran)
-function canalDaConsulta() {
-  try {
-    const cfg = JSON.parse(fs.readFileSync(relayer.config, 'utf8'));
-    return cfg.paths?.[relayer.pathDetran]?.src?.['channel-id'] || '';
-  } catch {
-    return '';
-  }
-}
-
-router.get('/config', async (req, res) => {
-  let atual = null;
-  let didDetran = '';
-  try {
-    atual = await consulta('cc_transferencia', 'ConsultarConfig');
-  } catch {
-    // sem config ainda
-  }
-  try {
-    didDetran = await credenciais.didDetran();
-  } catch {
-    // servico de credenciais fora do ar ou sem artefatos
-  }
-  res.json({ atual, canalSugerido: canalDaConsulta(), didDetran });
-});
-
-router.post('/config', async (req, res) => {
-  let didDetran;
-  try {
-    didDetran = await credenciais.didDetran();
-  } catch (err) {
-    return res.status(400).json({ erro: `DID do Detran indisponivel: ${err.message}` });
-  }
-  const cfg = {
-    portaIBC: PORTA,
-    canalIndy: req.body.canalIndy || canalDaConsulta(),
-    didDetran,
-    contaXRPLDetran: req.body.contaXRPLDetran || 'rDetranTaxa',
-    taxaDetran: String(req.body.taxaDetran || '1000000'),
-    timeoutPacoteSeg: Number(req.body.timeoutPacoteSeg || 600),
-    prazoPagamentoSeg: Number(req.body.prazoPagamentoSeg || 86400),
-  };
-  if (!cfg.canalIndy) {
-    return res.status(400).json({ erro: 'channel com o DetranVerifier nao encontrado: rode make channel-detran' });
-  }
-  try {
-    await submit('cc_transferencia', 'Configurar', JSON.stringify(cfg));
-    res.json({ ok: true, config: cfg });
-  } catch (err) {
-    res.status(400).json({ erro: err.message });
-  }
-});
 
 router.get('/pedidos', async (req, res) => {
   try {

@@ -1,16 +1,19 @@
-// Identidades no Indy-Besu (servico de credenciais): artefatos do Detran,
-// carteiras de teste, emissao e revogacao de CNH e CRLV.
+// Identidades no Indy-Besu (servico de credenciais): carteiras de teste,
+// emissao e revogacao de CNH e CRLV.
 const Identidades = (() => {
     function preencherDatalist(id, valores) {
         document.getElementById(id).innerHTML = valores.map((v) => `<option value="${esc(v)}">`).join('');
     }
 
-    // selects de carteira (emissao e solicitacao), mantendo a escolha atual
+    // selects de carteira, mantendo a escolha atual: .select-carteira tem o
+    // nome da carteira como valor (emissao e solicitacao) e .select-did, o DID
+    // (proprietario no cadastro do veiculo)
     function preencherCarteiras(carteiras) {
-        document.querySelectorAll('.select-carteira').forEach((select) => {
+        document.querySelectorAll('.select-carteira, .select-did').forEach((select) => {
             const atual = select.value;
+            const valor = select.classList.contains('select-did') ? 'did' : 'nome';
             select.innerHTML = '<option value="">Escolha a carteira</option>' + carteiras.map((c) =>
-                `<option value="${esc(c.nome)}" data-did="${esc(c.did)}">${esc(c.nome)} · ${esc(c.did)}</option>`).join('');
+                `<option value="${esc(c[valor])}" data-did="${esc(c.did)}">${esc(c.nome)} · ${esc(c.did)}</option>`).join('');
             select.value = atual;
         });
     }
@@ -18,36 +21,6 @@ const Identidades = (() => {
     function valores(v) {
         return Object.entries(v).filter(([k]) => k !== 'did_titular')
             .map(([k, val]) => `${esc(k)}: <strong>${esc(val)}</strong>`).join(' · ');
-    }
-
-    async function artefatos() {
-        const caixa = document.getElementById('artefatos-resumo');
-        const { ok, dados } = await apiGet('/api/identidades/artefatos');
-        if (!ok) {
-            caixa.innerHTML = `<span class="text-danger">${esc(dados.erro)}</span>`;
-            return;
-        }
-        document.getElementById('did-detran').textContent = dados.did;
-        caixa.innerHTML = `
-            <p class="mb-2">DID <code>${esc(dados.did)}</code> · papel ${badge(dados.papel, 'primary')}</p>
-            <table class="table table-sm align-middle mb-0">
-                <thead><tr><th>Credencial</th><th>Atributos</th><th>CredDef</th><th>Revogadas</th></tr></thead>
-                <tbody>${dados.credenciais.map((c) => `
-                    <tr>
-                        <td class="fw-semibold">${esc(c.nome)}</td>
-                        <td>${esc(c.schema.atributos.join(', '))}</td>
-                        <td class="mono small text-break">${esc(c.credDef.id)}</td>
-                        <td>${esc(c.registroRevogacao.revogadas)} de ${esc(c.registroRevogacao.maxCredNum)}</td>
-                    </tr>`).join('')}</tbody>
-            </table>`;
-    }
-
-    async function publicar(e) {
-        e.preventDefault();
-        const form = e.target;
-        const resp = await comBotao(form, () => apiPost('/api/identidades/artefatos'));
-        resultadoDaApi(form, resp, resp.ok ? `Artefatos de <code>${esc(resp.dados.did)}</code> publicados.` : '');
-        if (resp.ok) artefatos();
     }
 
     async function listar() {
@@ -66,10 +39,7 @@ const Identidades = (() => {
                     <td class="small">${c.credenciais.map((v) => `<span class="mono">${esc(v.id)}</span> ${valores(v.valores)}`).join('<br>') || '—'}</td>
                 </tr>`).join('');
         }
-        if (carteiras.ok) {
-            preencherCarteiras(carteiras.dados);
-            preencherDatalist('lista-dids', carteiras.dados.map((c) => c.did));
-        }
+        if (carteiras.ok) preencherCarteiras(carteiras.dados);
 
         if (!emitidas.ok) linhaVazia(tVcs, 5, `Falha ao ler as credenciais: ${emitidas.dados.erro}`);
         else if (emitidas.dados.length === 0) linhaVazia(tVcs, 5, 'Nenhuma credencial emitida.');
@@ -132,7 +102,6 @@ const Identidades = (() => {
     }
 
     function iniciar() {
-        document.getElementById('form-artefatos').addEventListener('submit', publicar);
         document.getElementById('form-carteira').addEventListener('submit', criarCarteira);
         document.getElementById('form-vc').addEventListener('submit', emitir);
         document.getElementById('select-tipo').addEventListener('change', trocarTipo);
@@ -143,5 +112,5 @@ const Identidades = (() => {
         trocarTipo();
     }
 
-    return { iniciar, listar, artefatos };
+    return { iniciar, listar };
 })();

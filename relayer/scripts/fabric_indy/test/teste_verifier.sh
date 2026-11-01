@@ -5,7 +5,7 @@
 #   2. CredDef desconhecida -> recusa
 #   3. DID invalido -> recusa
 #   4. ConsultaPartes no formato antigo -> fora do formato
-# Uso: ./teste_verifier.sh   (servico de credenciais no ar: make up-servico)
+# Uso: ./teste_verifier.sh   (make configurar-processo e make up-servico)
 
 set -euo pipefail
 
@@ -96,7 +96,7 @@ fi
 infoln "Teste do DetranVerifier $VERIFIER ($PORTA/$CANAL, log em $LOG)"
 
 confere "servico no ar" "$(chama GET /saude | jq -r .ok)" "true"
-ARTEFATOS="$(chama POST /artefatos)"
+ARTEFATOS="$(chama GET /artefatos)"
 DID_DETRAN="$(jq -r .did <<<"$ARTEFATOS")"
 confere "DID do Detran no contrato" "$(cast call "$VERIFIER" 'didDetran()(string)' --rpc-url "$INDY_RPC")" "\"$DID_DETRAN\""
 CD_CNH="$(jq -r '.credenciais[] | select(.nome == "CNH") | .credDef.id' <<<"$ARTEFATOS")"

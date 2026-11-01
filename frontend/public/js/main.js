@@ -7,13 +7,11 @@ document.addEventListener('DOMContentLoaded', () => {
     // listas recarregadas ao abrir o painel delas
     const aoAbrir = {
         'veiculo-listar': Veiculos.listar,
-        artefatos: Identidades.artefatos,
         'carteira-listar': Identidades.listar,
         'vc-emitir': Identidades.listar,
         'vc-listar': Identidades.listar,
         'pedido-listar': Transferencias.listar,
         'pedido-solicitar': () => { Veiculos.listar(); Identidades.listar(); },
-        config: Transferencias.carregarConfig,
     };
 
     function abrirPainel(id) {
@@ -37,14 +35,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const acoes = {
         'listar-veiculos': Veiculos.listar,
         'listar-identidades': Identidades.listar,
-        'listar-artefatos': Identidades.artefatos,
         'listar-pedidos': Transferencias.listar,
     };
     document.querySelectorAll('[data-acao]').forEach((b) => b.addEventListener('click', () => acoes[b.dataset.acao]()));
 
-    // carga inicial: carteiras e CRLVs (selects e datalists), placas livres e
-    // DID do Detran
+    // carga inicial: carteiras e CRLVs (selects e datalist) e placas livres
     Identidades.listar();
     Veiculos.listar();
-    Transferencias.carregarConfig();
 });

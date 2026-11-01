@@ -32,14 +32,4 @@ module.exports = {
   credenciais: {
     url: process.env.SERVICO_CREDENCIAIS || 'http://127.0.0.1:8080',
   },
-
-  relayer: {
-    // config.json do home do relayer: de onde sai o channel com o DetranVerifier
-    config: path.join(PROJETO, 'relayer', 'home', 'fabric_indy', 'config', 'config.json'),
-    pathDetran: 'fabric_detran-indy_besu-detran',
-  },
-
-  // DID do Detran (emissor das credenciais e o do Configurar): por padrao, o
-  // dos artefatos publicados pelo servico de credenciais
-  didDetranFixo: process.env.DID_DETRAN || '',
 };

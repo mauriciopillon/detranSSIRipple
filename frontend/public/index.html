@@ -27,16 +27,14 @@
     </aside>
     <aside class="sidebar d-none" data-area="identidades">
         <div class="sidebar-titulo">Identidades</div>
-        <a class="sidebar-link ativo" data-painel="artefatos"><i class="fa-solid fa-building-columns"></i> Artefatos do Detran</a>
-        <a class="sidebar-link" data-painel="carteira-criar"><i class="fa-solid fa-user-plus"></i> Criar carteira</a>
+        <a class="sidebar-link ativo" data-painel="carteira-criar"><i class="fa-solid fa-user-plus"></i> Criar carteira</a>
         <a class="sidebar-link" data-painel="carteira-listar"><i class="fa-solid fa-wallet"></i> Carteiras</a>
         <a class="sidebar-link" data-painel="vc-emitir"><i class="fa-solid fa-certificate"></i> Emitir credencial</a>
         <a class="sidebar-link" data-painel="vc-listar"><i class="fa-solid fa-list-check"></i> Credenciais emitidas</a>
     </aside>
     <aside class="sidebar d-none" data-area="transferencias">
         <div class="sidebar-titulo">Transferências</div>
-        <a class="sidebar-link ativo" data-painel="config"><i class="fa-solid fa-gear"></i> Configurar processo</a>
-        <a class="sidebar-link" data-painel="pedido-solicitar"><i class="fa-solid fa-file-signature"></i> Solicitar transferência</a>
+        <a class="sidebar-link ativo" data-painel="pedido-solicitar"><i class="fa-solid fa-file-signature"></i> Solicitar transferência</a>
         <a class="sidebar-link" data-painel="pedido-listar"><i class="fa-solid fa-list"></i> Listar pedidos</a>
     </aside>
 
@@ -49,9 +47,9 @@
                     <div class="row g-3">
                         <div class="col-md-6"><label class="form-label">Placa</label><input class="form-control" name="placa" placeholder="Ex.: ABC1D23" required></div>
                         <div class="col-md-6"><label class="form-label">Modelo</label><input class="form-control" name="modelo" placeholder="Ex.: Onix" required></div>
-                        <div class="col-md-6"><label class="form-label">Ano de fabricação</label><input class="form-control" name="anoFabricacao" type="number" min="1900" required></div>
+                        <div class="col-md-6"><label class="form-label">Ano de fabricação</label><input class="form-control" name="anoFabricacao" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" placeholder="Ex.: 2020" title="Ano com 4 dígitos" required></div>
                         <div class="col-md-6"><label class="form-label">Cor</label><input class="form-control" name="cor" required></div>
-                        <div class="col-md-6"><label class="form-label">DID do proprietário</label><input class="form-control" name="didProprietario" list="lista-dids" required>
+                        <div class="col-md-6"><label class="form-label">DID do proprietário</label><select class="form-select select-did" name="didProprietario" required></select>
                             <div class="form-text">DID de uma carteira (Identidades → Carteiras).</div></div>
                         <div class="col-md-6"><label class="form-label">CRLV vigente</label><input class="form-control" name="vcCRLVID" list="lista-vcs" placeholder="Ex.: CRLV-1" required>
                             <div class="form-text">Id da CRLV emitida para o proprietário.</div></div>
@@ -76,25 +74,9 @@
         </section>
 
         <!-- ===================== Identidades ===================== -->
-        <section class="painel" id="artefatos">
-            <div class="card"><div class="card-body">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="card-title mb-0"><i class="fa-solid fa-building-columns"></i> Artefatos do Detran no Indy-Besu</h5>
-                    <button class="btn btn-sm btn-outline-secondary" data-acao="listar-artefatos"><i class="fa-solid fa-rotate"></i> Atualizar</button>
-                </div>
-                <p class="small text-secondary">DID do Detran, schemas CNH e CRLV, CredDefs e registros de revogação, lidos direto dos registros do Indy-Besu.</p>
-                <div id="artefatos-resumo" class="small mb-3"></div>
-                <form id="form-artefatos"><button class="btn btn-primary">Publicar artefatos</button>
-                    <div class="form-text">Só publica se a rede ainda não tiver os artefatos (a indy_besu recomeça a cada <code>make up-indy</code>).</div>
-                    <div class="resultado mt-2"></div>
-                </form>
-            </div></div>
-        </section>
-
         <section class="painel" id="carteira-criar">
             <div class="card"><div class="card-body">
                 <h5 class="card-title"><i class="fa-solid fa-user-plus"></i> Criar carteira</h5>
-                <p class="small text-secondary">Carteira de teste: um DID <code>did:ethr</code> novo (com a chave) e o link secret que prende as credenciais ao titular. Fica no serviço de credenciais só na prova de conceito.</p>
                 <form id="form-carteira" class="vstack gap-3">
                     <div><label class="form-label">Nome</label><input class="form-control" name="nome" placeholder="Ex.: ana" pattern="[A-Za-z0-9_-]+" required></div>
                     <button class="btn btn-primary">Criar</button>
@@ -119,7 +101,6 @@
         <section class="painel" id="vc-emitir">
             <div class="card"><div class="card-body">
                 <h5 class="card-title"><i class="fa-solid fa-certificate"></i> Emitir credencial</h5>
-                <p class="text-secondary small">Emitida por <code id="did-detran"></code> para o DID da carteira (<code>did_titular</code>).</p>
                 <form id="form-vc" class="vstack gap-3">
                     <div class="row g-3">
                         <div class="col-md-6"><label class="form-label">Tipo</label>
@@ -150,19 +131,6 @@
         </section>
 
         <!-- ===================== Transferencias ===================== -->
-        <section class="painel" id="config">
-            <div class="card"><div class="card-body">
-                <h5 class="card-title"><i class="fa-solid fa-gear"></i> Configurar processo</h5>
-                <p class="small" id="config-atual"></p>
-                <form id="form-config" class="vstack gap-3">
-                    <div><label class="form-label">Channel da consulta</label><input class="form-control" name="canalIndy">
-                        <div class="form-text">Sugestão lida do relayer (<code>make channel-detran</code>).</div></div>
-                    <button class="btn btn-primary">Configurar</button>
-                    <div class="resultado"></div>
-                </form>
-            </div></div>
-        </section>
-
         <section class="painel" id="pedido-solicitar">
             <div class="card"><div class="card-body">
                 <h5 class="card-title"><i class="fa-solid fa-file-signature"></i> Solicitar transferência</h5>
@@ -206,7 +174,6 @@
     </main>
 </div>
 
-<datalist id="lista-dids"></datalist>
 <datalist id="lista-vcs"></datalist>
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>

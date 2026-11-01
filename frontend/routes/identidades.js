@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
-// Identidades no Indy-Besu pelo servico AnonCreds do Detran: artefatos do
-// Detran, carteiras de teste (DID did:ethr + link secret), emissao e revogacao
-// de CNH e CRLV.
+// Identidades no Indy-Besu pelo servico AnonCreds do Detran: carteiras de
+// teste (DID did:ethr + link secret), emissao e revogacao de CNH e CRLV. Os
+// artefatos do Detran sao publicados na subida (make configurar-processo).
 
 const express = require('express');
 const credenciais = require('../src/credenciais');
@@ -20,8 +20,6 @@ function rota(fn) {
   };
 }
 
-router.get('/artefatos', rota(() => credenciais.get('/artefatos')));
-router.post('/artefatos', rota(() => credenciais.post('/artefatos')));
 router.get('/carteiras', rota(() => credenciais.get('/carteiras')));
 router.post('/carteiras', rota((req) => credenciais.post('/carteiras', { nome: req.body.nome })));
 router.get('/emitidas', rota(() => credenciais.get('/emitidas')));

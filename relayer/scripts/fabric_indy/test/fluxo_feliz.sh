@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Fluxo feliz da AuthN/Z com AnonCreds contra a Indy-Besu:
-#   Configurar -> carteiras e emissao pelo servico -> CriarVeiculo -> provas
+#   config da subida -> carteiras e emissao pelo servico -> CriarVeiculo -> provas
 #   verificadas pelo servico -> SolicitarTransferencia (ConsultaPartes ANONCREDS
 #   por IBC ao DetranVerifier) -> relayer (pacote e ack) -> AvancarPedido
 # Depois, duas recusas no AvancarPedido (pedidos em veiculos extras, que ficam
 # reservados): hash de CredDef diferente do registrado e CredDef desconhecida.
-# Uso: ./fluxo_feliz.sh   (servico de credenciais no ar: make up-servico)
+# Uso: ./fluxo_feliz.sh   (make configurar-processo e make up-servico)
 
 set -euo pipefail
 
@@ -87,14 +87,12 @@ pedido() {
 infoln "Fluxo feliz da AuthN/Z ($PORTA/$CANAL, placa $PLACA, relayer em container: $CONTAINER, log em $LOG)"
 
 confere "servico no ar" "$(chama GET /saude | jq -r .ok)" "true"
-DID_DETRAN="$(chama POST /artefatos | jq -r .did)"
+DID_DETRAN="$(chama GET /artefatos | jq -r .did)"
 
-infoln "Configurar (cc_transferencia)"
-CONFIG="$(jq -cn --arg porta "$PORTA" --arg canal "$CANAL" --arg did "$DID_DETRAN" '{
-	portaIBC: $porta, canalIndy: $canal, didDetran: $did, contaXRPLDetran: "rDetranTaxa",
-	taxaDetran: "1000000", timeoutPacoteSeg: 600, prazoPagamentoSeg: 86400}')"
-cc_invoke cc_transferencia "$(jq -cn --arg c "$CONFIG" '{function: "Configurar", Args: [$c]}')"
-confere "canalIndy" "$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}' | jq -r .canalIndy)" "$CANAL"
+infoln "Config feita na subida (make configurar-processo)"
+CONFIG="$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}')"
+confere "canalIndy" "$(jq -r .canalIndy <<<"$CONFIG")" "$CANAL"
+confere "didDetran" "$(jq -r .didDetran <<<"$CONFIG")" "$DID_DETRAN"
 
 infoln "Carteiras e emissao pelo servico"
 DID_VENDEDOR="$(chama POST /carteiras "{\"nome\":\"$VENDEDOR\"}" | jq -r .did)"

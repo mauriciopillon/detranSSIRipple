@@ -4,7 +4,7 @@
 // artefatos, carteiras de teste, emissao, revogacao, pedidos de prova, provas
 // e verificacao.
 
-const { credenciais, didDetranFixo } = require('./config');
+const { credenciais } = require('./config');
 
 async function chamar(metodo, caminho, corpo) {
   let res;
@@ -32,11 +32,6 @@ async function chamar(metodo, caminho, corpo) {
 const get = (caminho) => chamar('GET', caminho);
 const post = (caminho, corpo) => chamar('POST', caminho, corpo || {});
 
-// DID do Detran: o dos artefatos publicados (DID_DETRAN fixa outro)
-async function didDetran() {
-  return didDetranFixo || (await get('/artefatos')).did;
-}
-
 // pedido de prova do papel -> prova da carteira -> verificacao do Detran.
 // Devolve { veredito, usadas }; a carteira que nao consegue provar vira um
 // veredito recusado com o motivo dela
@@ -52,4 +47,4 @@ async function verificarParte(papel, carteira, placa) {
   return { veredito, usadas: prova.usadas };
 }
 
-module.exports = { get, post, didDetran, verificarParte };
+module.exports = { get, post, verificarParte };
