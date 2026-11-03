@@ -133,18 +133,8 @@ make up-indy up-fabric configurar-processo up-servico up-front
 make down-front down-fabric down-indy down-servico
 ```
 
-## Base IBC (opcional)
-
-Só é necessária para o teste de mensagens IBC entre Fabric e Indy-Besu:
-
-```bash
-make indy-deploy-ibc indy-deploy-fabric-msp handshake-fabric-indy channel-mock
-make teste-mensagens
-```
-
 [⬆ Voltar ao topo](#topo)
 
----
 
 # 🧪 Exemplos de Uso
 
