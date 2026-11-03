@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Fluxo feliz da AuthN/Z pelo front (API do servidor do front) e auditoria de
 # privacidade das duas chains:
-#   config da subida -> carteiras e emissao -> CriarVeiculo -> Solicitar
-#   (provas verificadas pelo servico) -> pedido ja em AGUARDANDO_PAGAMENTO;
-#   segunda solicitacao da placa recusada.
+#   config da subida -> carteiras e emissao -> CriarVeiculo -> Solicitar (o
+#   front coleta as provas, o cc_transferencia as verifica pelo servico) ->
+#   pedido ja em AGUARDANDO_PAGAMENTO; segunda solicitacao da placa recusada.
 # Auditoria: os valores das credenciais (validades unicas deste teste) e os ids
-# das CNHs nao podem aparecer em nenhum bloco do Fabric nem em nenhuma
+# das CNHs nao podem aparecer em nenhum bloco do Fabric (que agora guarda as
+# provas nos argumentos da transacao) nem em nenhuma
 # transacao ou evento da indy_besu gerados durante o teste. O DID do vendedor
 # (publico por desenho) tem de aparecer no Fabric, o que prova que a busca
 # funciona, e nao aparece na indy_besu: a transferencia nao deixa rastro nela.
@@ -106,7 +107,7 @@ INDY_INICIO="$(cast block-number --rpc-url "$INDY_RPC")"
 infoln "Config e artefatos feitos na subida (fora do front)"
 CONFIG="$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}')"
 ARTEFATOS="$(curl -s "$SERVICO/artefatos")"
-confere "processo configurado" "$(jq -r 'has("didDetran")' <<<"$CONFIG" 2>/dev/null)" "true"
+confere "processo configurado" "$(jq -r 'has("didDetran") and has("urlServico")' <<<"$CONFIG" 2>/dev/null)" "true"
 confere "Detran da config = dos artefatos" "$(jq -r .didDetran <<<"$CONFIG")" "$(jq -r .did <<<"$ARTEFATOS")"
 confere "artefatos publicados" "$(jq -r '.credenciais | length' <<<"$ARTEFATOS")" "2"
 for rota in "GET /transferencias/config" "POST /transferencias/config" "POST /identidades/artefatos" "GET /identidades/artefatos"; do
@@ -130,7 +131,7 @@ api POST /veiculos "$(jq -cn --arg p "$PLACA" --arg d "$DID_VENDEDOR" --arg c "$
 	'{placa: $p, modelo: "Gol", anoFabricacao: "2020", cor: "Prata", didProprietario: $d, vcCRLVID: $c}')" >>"$LOG"
 confere "situacao" "$(api GET "/veiculos/$PLACA" | jq -r .situacao)" "Regular"
 
-infoln "Solicitar transferencia (provas verificadas pelo servico)"
+infoln "Solicitar transferencia (provas verificadas pelo cc_transferencia)"
 PEDIDO_REQ="$(jq -cn --arg p "$PLACA" --arg v "$VENDEDOR" --arg c "$COMPRADOR" \
 	'{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: "50000000000", contaXRPLVendedor: "rVendedor", contaXRPLComprador: "rComprador"}')"
 RESP="$(api POST /transferencias/pedidos "$PEDIDO_REQ")"
@@ -147,6 +148,7 @@ confere "recusa" "$(status) $(jq -r .erro <<<"$RESP" | grep -o VEICULO_RESERVADO
 PEDIDO_JSON="$(api GET "/transferencias/pedidos/$PEDIDO" | jq -c .pedido)"
 detail "pedido no Fabric: $PEDIDO_JSON"
 confere "estado" "$(jq -r .estado <<<"$PEDIDO_JSON")" "AGUARDANDO_PAGAMENTO"
+confere "partes (titulares das provas)" "$(jq -r '"\(.didOrigem) \(.didComprador)"' <<<"$PEDIDO_JSON")" "$DID_VENDEDOR $DID_COMPRADOR"
 confere "campos do pedido" "$(jq -r 'keys_unsorted | join(",")' <<<"$PEDIDO_JSON")" \
 	"id,estado,didOrigem,didComprador,formato,credDefs,valorVeiculo,contaXRPLOrigem,contaXRPLComprador,prazoPagamento,criadoEm,atualizadoEm,placa"
 

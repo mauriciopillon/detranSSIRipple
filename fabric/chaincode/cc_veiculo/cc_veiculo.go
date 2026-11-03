@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 
 	"github.com/hyperledger/fabric-chaincode-go/v2/shim"
 	"github.com/hyperledger/fabric-contract-api-go/v2/contractapi"
@@ -12,12 +13,7 @@ import (
 	"processo"
 )
 
-// Registro do veiculo e reserva para transferencia (so o fluxo feliz da AuthN/Z).
-// Liberacao da reserva, bloqueio e troca de dono entram com os fluxos de erro e
-// com as etapas seguintes.
-// Nao sabe de IBC nem de pagamento. Escritas exigem o Detran
-// leituras sao livres para quem esta no channel.
-// Chave no world state: VEICULO:<placa> -> Veiculo
+// Registro do veiculo e reserva para transferencia
 type SmartContract struct {
 	contractapi.Contract
 }
@@ -176,11 +172,11 @@ func (s *SmartContract) ReservarParaTransferencia(
 		return "", err
 	}
 
-	if veiculo.DIDProprietario != didVendedor {
+	if !strings.EqualFold(veiculo.DIDProprietario, didVendedor) {
 		return "", fmt.Errorf("PROPRIETARIO_DIVERGENTE: %s não é o dono atual do veiculo %s", didVendedor, placa)
 	}
 
-	// confere se o veiculo esta livre para transferencia e tranca (evita vender duas vezes)
+	// confere se o veiculo esta livre para transferencia e tranca
 	if veiculo.Situacao != REGULAR {
 		return "", fmt.Errorf("VEICULO_RESERVADO: veiculo %s já está reservado pelo pedido %s", placa, veiculo.PedidoAbertoID)
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -15,8 +16,7 @@ import (
 	"processo"
 )
 
-// transferencia: vendedor -> comprador. So o fluxo feliz da AuthN/Z; os fluxos de
-// erro (FALHOU, cancelamento, liberacao da reserva) entram depois.
+// transferencia: vendedor -> comprador.
 //
 //	SolicitarTransferencia -> AGUARDANDO_PAGAMENTO
 //
@@ -63,6 +63,9 @@ func (s *SmartContract) Configurar(
 	if cfg.PrazoPagamentoSeg <= 0 {
 		return fmt.Errorf("prazoPagamentoSeg deve ser maior que zero")
 	}
+	if u, err := url.Parse(cfg.URLServico); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("urlServico deve ser uma URL http(s): %q", cfg.URLServico)
+	}
 
 	cfgJSON, err := json.Marshal(cfg)
 	if err != nil {
@@ -79,15 +82,13 @@ func (s *SmartContract) ConsultarConfig(
 
 // ============== AuthN/Z ==============
 
-// Cria o pedido e reserva o veiculo na mesma transacao; o pedido ja nasce em
-// AGUARDANDO_PAGAMENTO, com o prazo de pagamento.
+// O pedido ja nasce em AGUARDANDO_PAGAMENTO, com o prazo.
 func (s *SmartContract) SolicitarTransferencia(
 	ctx contractapi.TransactionContextInterface,
 	placa string,
-	didVendedor string,
-	didComprador string,
 	formato string,
-	credDefs []processo.RefCredDef,
+	provaVendedor string,
+	provaComprador string,
 	valorVeiculo string,
 	contaXRPLVendedor string,
 	contaXRPLComprador string,
@@ -97,11 +98,8 @@ func (s *SmartContract) SolicitarTransferencia(
 	}
 
 	// ============== Validacoes iniciais ==============
-	if placa == "" || didVendedor == "" || didComprador == "" {
-		return "", fmt.Errorf("placa, didVendedor e didComprador não podem ser vazios")
-	}
-	if didVendedor == didComprador {
-		return "", fmt.Errorf("vendedor e comprador não podem ser o mesmo DID")
+	if placa == "" {
+		return "", fmt.Errorf("placa não pode ser vazia")
 	}
 	if formato != processo.FORMATO_ANONCREDS {
 		return "", fmt.Errorf("FORMATO_INVALIDO: formato %q não suportado (só %s)", formato, processo.FORMATO_ANONCREDS)
@@ -112,12 +110,29 @@ func (s *SmartContract) SolicitarTransferencia(
 	if err := processo.ValorPositivo(valorVeiculo); err != nil {
 		return "", fmt.Errorf("valorVeiculo: %v", err)
 	}
-	credDefs, err := validarCredDefs(credDefs)
+
+	cfg, err := lerConfig(ctx)
 	if err != nil {
 		return "", err
 	}
 
-	cfg, err := lerConfig(ctx)
+	// ============== Provas  ==============
+	vendedor, err := verificarParte(cfg, "vendedor", provaVendedor)
+	if err != nil {
+		return "", err
+	}
+	if p := revelado(vendedor, "placa"); p != placa {
+		return "", fmt.Errorf("PLACA_DIVERGENTE: a CRLV provada é da placa %q, não de %s", p, placa)
+	}
+	comprador, err := verificarParte(cfg, "comprador", provaComprador)
+	if err != nil {
+		return "", err
+	}
+	didVendedor, didComprador := vendedor.Titular, comprador.Titular
+	if strings.EqualFold(didVendedor, didComprador) {
+		return "", fmt.Errorf("vendedor e comprador não podem ser o mesmo DID")
+	}
+	credDefs, err := validarCredDefs(unirCredDefs(vendedor, comprador))
 	if err != nil {
 		return "", err
 	}
@@ -178,7 +193,6 @@ func (s *SmartContract) ConsultarPedido(
 func (s *SmartContract) ListarPedidos(
 	ctx contractapi.TransactionContextInterface,
 ) ([]*PedidoTransferencia, error) {
-	// ';' e o caractere seguinte a ':', entao o intervalo pega so PEDIDO:*
 	iter, err := ctx.GetStub().GetStateByRange("PEDIDO:", "PEDIDO;")
 	if err != nil {
 		return nil, fmt.Errorf("erro ao ler o ledger: %v", err)
@@ -201,6 +215,23 @@ func (s *SmartContract) ListarPedidos(
 }
 
 // ============== Validacoes ==============
+
+// CredDefs das duas provas, sem repetir (a CNH aparece nas duas)
+func unirCredDefs(
+	vereditos ...*Veredito,
+) []processo.RefCredDef {
+	vistas := map[string]bool{}
+	credDefs := []processo.RefCredDef{}
+	for _, v := range vereditos {
+		for _, c := range v.CredDefs {
+			if !vistas[c.ID] {
+				vistas[c.ID] = true
+				credDefs = append(credDefs, processo.RefCredDef{ID: c.ID, Hash: c.Hash})
+			}
+		}
+	}
+	return credDefs
+}
 
 func validarCredDefs(
 	credDefs []processo.RefCredDef,

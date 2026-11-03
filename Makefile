@@ -69,7 +69,8 @@ gen-fabric-config:
 		-msp-id DetranMSP \
 		-endorsement-policy "OR('DetranMSP.member')"
 
-# artefatos do Detran na indy_besu e Configurar do cc_transferencia 
+# artefatos do Detran na indy_besu e Configurar do cc_transferencia (com a URL do
+# servico pelo gateway da rede do Fabric: depois do up-fabric)
 configurar-processo: detran-artefatos
 	@$(FABRIC_DIR)/identidades/configurar_processo.sh
 

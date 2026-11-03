@@ -1,11 +1,10 @@
-// Package processo: tipos e funcoes comuns aos chaincodes do Detran. Nao e
-// chaincode: e compilado dentro de cada um (cc_veiculo, cc_transferencia).
+// Package processo: tipos e funcoes comuns aos chaincodes do Detran.
 package processo
 
 type Estado string
 
 const (
-	AGUARDANDO_PAGAMENTO Estado = "AGUARDANDO_PAGAMENTO" // fim da AuthN/Z: pronto para pagar
+	AGUARDANDO_PAGAMENTO Estado = "AGUARDANDO_PAGAMENTO"
 )
 
 // formatos de prova aceitos no pedido
@@ -31,7 +30,7 @@ type PedidoBase struct {
 
 	// condicoes da venda
 	// termina devolvendo esses dados ao comprador na solicitacao de pagamento
-	ValorVeiculo       string `json:"valorVeiculo"`       // inteiro em unidades minimas (sem float)
+	ValorVeiculo       string `json:"valorVeiculo"`       // inteiro em unidades minimas
 	ContaXRPLOrigem    string `json:"contaXRPLOrigem"`    // recebe o valor do veiculo
 	ContaXRPLComprador string `json:"contaXRPLComprador"` // conta que vai pagar
 	PrazoPagamento     string `json:"prazoPagamento"`     // definido ao entrar em AGUARDANDO_PAGAMENTO
@@ -46,4 +45,5 @@ type Config struct {
 	ContaXRPLDetran   string `json:"contaXRPLDetran"`   // recebe a taxa (informada na solicitacao de pagamento)
 	TaxaDetran        string `json:"taxaDetran"`        // inteiro em unidades minimas
 	PrazoPagamentoSeg int64  `json:"prazoPagamentoSeg"` // prazo para o comprador pagar
+	URLServico        string `json:"urlServico"`        // servico de credenciais que verifica as provas
 }

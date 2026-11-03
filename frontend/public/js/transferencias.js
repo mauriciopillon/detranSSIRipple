@@ -18,15 +18,11 @@ const Transferencias = (() => {
         if (opcao) vendedor.value = opcao.value;
     }
 
-    // resumo das duas verificacoes (aceitas ou a recusada)
-    function resumoVerificacao(verificacao) {
-        if (!verificacao) return '';
-        return Object.entries(verificacao).map(([parte, { veredito, usadas }]) => {
-            const usou = (usadas || []).map((u) => esc(u.id)).join(', ');
-            return veredito.valida
-                ? `<br>✔ ${esc(parte)}: <span class="mono">${esc(veredito.titular)}</span> provou ${usou}`
-                : `<br>✘ ${esc(parte)}: ${esc(veredito.motivo)}`;
-        }).join('');
+    // credenciais que cada carteira usou na prova enviada ao Fabric
+    function resumoProvas(usadas) {
+        if (!usadas) return '';
+        return Object.entries(usadas).map(([parte, lista]) =>
+            `<br>${esc(parte)} provou ${(lista || []).map((u) => esc(u.id)).join(', ')}`).join('');
     }
 
     async function solicitar(e) {
@@ -34,11 +30,11 @@ const Transferencias = (() => {
         const form = e.target;
         const resp = await comBotao(form, () => apiPost('/api/transferencias/pedidos', lerFormulario(form)));
         if (resp.ok) {
-            resultado(form, true, `Pedido <strong class="mono">${esc(resp.dados.pedidoID)}</strong> criado, aguardando o pagamento. Acompanhe em <em>Listar pedidos</em>.`
-                + resumoVerificacao(resp.dados.verificacao));
+            resultado(form, true, `Pedido <strong class="mono">${esc(resp.dados.pedidoID)}</strong> criado: provas aceitas pelo cc_transferencia, aguardando o pagamento. Acompanhe em <em>Listar pedidos</em>.`
+                + resumoProvas(resp.dados.usadas));
         } else {
-            resultado(form, false, `${resp.dados.etapa ? 'Recusado pelo front, nada foi enviado ao Fabric: ' : ''}${esc(resp.dados.erro)}`
-                + resumoVerificacao(resp.dados.verificacao));
+            const origem = resp.dados.etapa ? 'Nada foi enviado ao Fabric: ' : resp.dados.usadas ? 'Recusado pelo cc_transferencia: ' : '';
+            resultado(form, false, `${origem}${esc(resp.dados.erro)}` + resumoProvas(resp.dados.usadas));
         }
         if (resp.ok) {
             listar();

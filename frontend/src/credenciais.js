@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
 // Cliente do servico AnonCreds do Detran (credenciais/, make up-servico):
-// artefatos, carteiras de teste, emissao, revogacao, pedidos de prova, provas
-// e verificacao.
+// artefatos, carteiras de teste, emissao, revogacao, pedidos de prova e
+// provas (a verificacao e feita pelo cc_transferencia).
 
 const { credenciais } = require('./config');
 
@@ -32,19 +32,18 @@ async function chamar(metodo, caminho, corpo) {
 const get = (caminho) => chamar('GET', caminho);
 const post = (caminho, corpo) => chamar('POST', caminho, corpo || {});
 
-// pedido de prova do papel -> prova da carteira -> verificacao do Detran.
-// Devolve { veredito, usadas }; a carteira que nao consegue provar vira um
-// veredito recusado com o motivo dela
-async function verificarParte(papel, carteira, placa) {
+// pedido de prova do papel -> prova da carteira de teste. Devolve
+// { prova: { pedido, prova, assinatura }, usadas }: a prova vai como esta para
+// o cc_transferencia, que a verifica pelo servico; a carteira que nao consegue
+// provar devolve { erro }
+async function provarParte(papel, carteira, placa) {
   const { id, pedido } = await post('/pedidos', { papel, placa });
-  let prova;
   try {
-    prova = await post('/provar', { carteira, pedido });
+    const r = await post('/provar', { carteira, pedido });
+    return { prova: { pedido: id, prova: r.prova, assinatura: r.assinatura }, usadas: r.usadas };
   } catch (err) {
-    return { veredito: { valida: false, motivo: `a carteira ${carteira} nao conseguiu provar: ${err.message}` }, usadas: [] };
+    return { erro: `a carteira ${carteira} nao conseguiu provar: ${err.message}` };
   }
-  const veredito = await post('/verificar', { pedido: id, prova: prova.prova, assinatura: prova.assinatura });
-  return { veredito, usadas: prova.usadas };
 }
 
-module.exports = { get, post, verificarParte };
+module.exports = { get, post, provarParte };
