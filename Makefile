@@ -1,8 +1,8 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
-	configurar-processo channel-mock fluxo-feliz fluxo-front teste-mensagens \
+	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
-	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp \
+	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	up-servico down-servico logs-servico teste-servico
@@ -70,7 +70,8 @@ gen-fabric-config:
 		-endorsement-policy "OR('DetranMSP.member')"
 
 # artefatos do Detran na indy_besu e Configurar do cc_transferencia (com a URL do
-# servico pelo gateway da rede do Fabric: depois do up-fabric)
+# servico pelo gateway da rede do Fabric: depois do up-fabric; o channel da
+# emissao entra se o channel-emissao ja rodou)
 configurar-processo: detran-artefatos
 	@$(FABRIC_DIR)/identidades/configurar_processo.sh
 
@@ -82,6 +83,12 @@ build-relayer:
 
 handshake-fabric-indy: build-relayer gen-fabric-config
 	@$(FABRIC_SCRIPTS)/handshake.sh
+
+# porta emissao do cc_ibc + channel emissao <-> DetranEmissor 
+channel-emissao:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES)"]}'
+	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_indy_emissao_path.json \
+		MSG_PATH_NAME=fabric_detran-indy_besu-emissao $(FABRIC_SCRIPTS)/mensagens.sh
 
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
@@ -124,6 +131,10 @@ indy-deploy-ibc: yui-ibc-deps
 # deploy do fabricmspclient na indy_besu e registro do client 
 indy-deploy-fabric-msp:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_fabric_msp_client.sh
+
+# deploy do DetranEmissor na porta emissao   
+indy-deploy-emissor:
+	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_detran_emissor.sh
 
 # ========================== Credenciais =========================
 build-credenciais:
@@ -207,6 +218,12 @@ fluxo-front:
 teste-mensagens:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["detran","$(REMETENTES),cc_ibc"]}'
 	@$(FABRIC_TESTS)/teste_mensagens.sh
+
+# pacotes SolicitaEmissaoCRLV pelo channel-emissao
+teste-canal-emissao:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES),cc_ibc"]}'
+	@$(FABRIC_TESTS)/teste_canal_emissao.sh; status=$$?; \
+		$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES)"]}'; exit $$status
 
 # servico pelo HTTP: prova valida, assinatura de outra carteira, predicado falso, revogada
 teste-servico:

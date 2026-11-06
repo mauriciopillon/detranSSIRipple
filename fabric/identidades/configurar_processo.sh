@@ -3,7 +3,8 @@
 # Detran (dos artefatos publicados), conta e taxa do Detran, prazo de pagamento
 # URL do servico de credenciais que verifica as provas e a emissao da nova CRLV
 # por IBC (CredDef da CRLV, porta, canal e timeout). Feito na subida do ambiente,
-# antes do front; rodar de novo com CANAL_EMISSAO depois do handshake da emissao.
+# antes do front; o channel da emissao vem do path do relayer (make channel-emissao)
+# ou de CANAL_EMISSAO, e fica vazio se o channel ainda nao existe.
 # Uso (depois de make up-fabric e make detran-artefatos):
 #   ./configurar_processo.sh
 # Os valores podem ser trocados por variaveis de ambiente (ver abaixo).
@@ -26,6 +27,13 @@ REDE_FABRIC="${REDE_FABRIC:-DetranNetwork_net}"
 PORTA_SERVICO="${PORTA_SERVICO:-8080}"
 # emissao da nova CRLV: o canal so existe depois do handshake (fica vazio ate la)
 PORTA_EMISSAO="${PORTA_EMISSAO:-emissao}"
+EMISSAO_PATH_NAME="${EMISSAO_PATH_NAME:-fabric_detran-indy_besu-emissao}"
+RLY_BINARY="${RLY_BINARY:-$PROJETO/relayer/build/yrly}"
+RLY_HOME="${RLY_HOME:-$PROJETO/relayer/home/fabric_indy}"
+if [[ -z "${CANAL_EMISSAO:-}" && -x "$RLY_BINARY" ]]; then
+	CANAL_EMISSAO="$("$RLY_BINARY" --home "$RLY_HOME" paths list --json 2>/dev/null |
+		jq -r --arg p "$EMISSAO_PATH_NAME" '.[$p].src["channel-id"] // empty' || true)"
+fi
 CANAL_EMISSAO="${CANAL_EMISSAO:-}"
 TIMEOUT_PACOTE_SEG="${TIMEOUT_PACOTE_SEG:-600}"
 
@@ -56,7 +64,7 @@ CONFIG="$(jq -cn --arg did "$DID_DETRAN" --arg conta "$CONTA_XRPL_DETRAN" --arg 
 	urlServico: $url, credDefCRLV: $crlv, portaEmissao: $porta, canalEmissao: $canal,
 	timeoutPacoteSeg: $timeout}')"
 
-infoln "Configurando o processo (Detran $DID_DETRAN, servico em $URL_SERVICO)..."
+infoln "Configurando o processo (Detran $DID_DETRAN, servico em $URL_SERVICO, emissao em ${CANAL_EMISSAO:-<sem channel>})..."
 FABRIC_LOGGING_SPEC=ERROR "$INVOCAR" svc-detran cc_transferencia \
 	"$(jq -cn --arg c "$CONFIG" '{function: "Configurar", Args: [$c]}')" >/dev/null
 "$INVOCAR" svc-detran cc_transferencia '{"function":"ConsultarConfig","Args":[]}' query 2>/dev/null | jq .
