@@ -135,10 +135,15 @@ pub fn salvar(artefatos: &ArtefatosDetran) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+// chave privada da conta do Detran (DETRAN_PRIVATE_KEY troca a de desenvolvimento)
+pub fn chave_detran() -> String {
+    env::var("DETRAN_PRIVATE_KEY").unwrap_or_else(|_| CHAVE_DETRAN.to_string())
+}
+
 // emissor com a conta e o DID legado do Detran (DETRAN_PRIVATE_KEY e
 // DETRAN_SEED trocam as chaves de desenvolvimento)
 pub fn emissor() -> Issuer {
-    let chave = env::var("DETRAN_PRIVATE_KEY").unwrap_or_else(|_| CHAVE_DETRAN.to_string());
+    let chave = chave_detran();
     let seed = env::var("DETRAN_SEED").unwrap_or_else(|_| SEED_DETRAN.to_string());
     Issuer::setup_with_keys(Some(&chave), Some(&seed))
 }

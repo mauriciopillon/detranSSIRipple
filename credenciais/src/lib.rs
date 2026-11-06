@@ -8,6 +8,7 @@ pub mod detran;
 pub mod holder;
 pub mod issuer;
 pub mod ledger;
+pub mod oraculo;
 pub mod pedidos;
 pub mod revogacao;
 pub mod trustee;

@@ -5,7 +5,7 @@
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
-	up-servico down-servico logs-servico teste-servico
+	up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
 
 # ---------------------------- Fabric ----------------------------
 FABRIC_DIR=fabric
@@ -38,6 +38,8 @@ CARGO=$(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
 SERVICO_PID=$(CREDENCIAIS_DIR)/dados/servico.pid
 SERVICO_LOG=$(CREDENCIAIS_DIR)/dados/servico.log
 SERVICO_ADDR=0.0.0.0:8080
+ORACULO_PID=$(CREDENCIAIS_DIR)/dados/oraculo.pid
+ORACULO_LOG=$(CREDENCIAIS_DIR)/dados/oraculo.log
 
 # ----------------------------- Front -----------------------------
 FRONT_PORT=50000
@@ -191,6 +193,25 @@ down-servico:
 logs-servico:
 	@tail -f $(SERVICO_LOG)
 
+# oraculo emissor: escuta o EmissaoSolicitada do DetranEmissor, revoga a CRLV
+# anterior, emite a nova e grava o ack (depois do indy-deploy-emissor)
+up-oraculo: build-credenciais
+	@if [ -f $(ORACULO_PID) ] && kill -0 $$(cat $(ORACULO_PID)) 2>/dev/null; then \
+		echo "Oraculo ja no ar (pid $$(cat $(ORACULO_PID)))"; \
+	else \
+		mkdir -p $(CREDENCIAIS_DIR)/dados; \
+		nohup $(CREDENCIAIS_DIR)/target/release/oraculo > $(ORACULO_LOG) 2>&1 & echo $$! > $(ORACULO_PID); \
+		sleep 2; \
+		kill -0 $$(cat $(ORACULO_PID)) 2>/dev/null || { echo "Oraculo nao subiu:"; tail -5 $(ORACULO_LOG); exit 1; }; \
+		echo "Oraculo no ar (log em $(ORACULO_LOG))"; \
+	fi
+
+down-oraculo:
+	@if [ -f $(ORACULO_PID) ]; then kill $$(cat $(ORACULO_PID)) 2>/dev/null || true; rm -f $(ORACULO_PID); fi
+
+logs-oraculo:
+	@tail -f $(ORACULO_LOG)
+
 
 # ========================== Front =========================
 up-front:
@@ -223,6 +244,13 @@ teste-mensagens:
 teste-canal-emissao:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES),cc_ibc"]}'
 	@$(FABRIC_TESTS)/teste_canal_emissao.sh; status=$$?; \
+		$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES)"]}'; exit $$status
+
+# oraculo pelo channel-emissao: CRLV anterior revogada, nova na carteira do
+# comprador e ack gravado; CRLV inexistente recusada (up-servico e up-oraculo)
+teste-oraculo:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES),cc_ibc"]}'
+	@$(FABRIC_TESTS)/teste_oraculo.sh; status=$$?; \
 		$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES)"]}'; exit $$status
 
 # servico pelo HTTP: prova valida, assinatura de outra carteira, predicado falso, revogada

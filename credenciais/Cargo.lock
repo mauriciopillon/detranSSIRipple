@@ -632,6 +632,7 @@ dependencies = [
  "serde_json",
  "sha3",
  "tiny_http",
+ "web3",
 ]
 
 [[package]]

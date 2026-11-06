@@ -20,6 +20,8 @@ indy-besu-vdr = { path = "../src_codes/indy-besu/vdr", features = ["migration", 
 serde = { version = "1.0.188", features = ["derive"] }
 serde_json = "1.0.107"
 tiny_http = "0.12"
+# eventos e transacoes do oraculo no DetranEmissor (o mesmo web3 do VDR)
+web3 = { version = "0.20.0", default-features = false, features = ["http-rustls-tls", "signing"] }
 
 [patch.crates-io]
 web3 = { git = "https://github.com/DSRCorporation/rust-web3.git" }
