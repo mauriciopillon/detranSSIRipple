@@ -5,6 +5,9 @@ type Estado string
 
 const (
 	AGUARDANDO_PAGAMENTO Estado = "AGUARDANDO_PAGAMENTO"
+	PAGAMENTO_CUSTODIADO Estado = "PAGAMENTO_CUSTODIADO" // pagamento retido no escrow
+	AGUARDANDO_CRLV      Estado = "AGUARDANDO_CRLV"      // emissao da nova CRLV pedida por IBC
+	CONCLUIDO            Estado = "CONCLUIDO"            // propriedade transferida
 )
 
 // formatos de prova aceitos no pedido
@@ -46,4 +49,10 @@ type Config struct {
 	TaxaDetran        string `json:"taxaDetran"`        // inteiro em unidades minimas
 	PrazoPagamentoSeg int64  `json:"prazoPagamentoSeg"` // prazo para o comprador pagar
 	URLServico        string `json:"urlServico"`        // servico de credenciais que verifica as provas
+
+	// emissao da nova CRLV pelo DetranEmissor na indy_besu
+	CredDefCRLV      string `json:"credDefCRLV"`      // CredDef da CRLV do Detran: a do vendedor e a da nova
+	PortaEmissao     string `json:"portaEmissao"`     // porta do cc_ibc para o DetranEmissor
+	CanalEmissao     string `json:"canalEmissao"`     // channel do path da emissao; vazio ate o handshake
+	TimeoutPacoteSeg uint64 `json:"timeoutPacoteSeg"` // prazo dos pacotes IBC
 }

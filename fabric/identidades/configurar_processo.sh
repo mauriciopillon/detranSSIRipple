@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Configura o processo de transferencia no cc_transferencia: DID do
 # Detran (dos artefatos publicados), conta e taxa do Detran, prazo de pagamento
-# e URL do servico de credenciais que verifica as provas. Feito na subida do
-# ambiente, antes do front.
+# URL do servico de credenciais que verifica as provas e a emissao da nova CRLV
+# por IBC (CredDef da CRLV, porta, canal e timeout). Feito na subida do ambiente,
+# antes do front; rodar de novo com CANAL_EMISSAO depois do handshake da emissao.
 # Uso (depois de make up-fabric e make detran-artefatos):
 #   ./configurar_processo.sh
 # Os valores podem ser trocados por variaveis de ambiente (ver abaixo).
@@ -23,12 +24,21 @@ PRAZO_PAGAMENTO_SEG="${PRAZO_PAGAMENTO_SEG:-86400}"
 # host pelo gateway dessa rede  
 REDE_FABRIC="${REDE_FABRIC:-DetranNetwork_net}"
 PORTA_SERVICO="${PORTA_SERVICO:-8080}"
+# emissao da nova CRLV: o canal so existe depois do handshake (fica vazio ate la)
+PORTA_EMISSAO="${PORTA_EMISSAO:-emissao}"
+CANAL_EMISSAO="${CANAL_EMISSAO:-}"
+TIMEOUT_PACOTE_SEG="${TIMEOUT_PACOTE_SEG:-600}"
 
 if [[ ! -f "$ARTEFATOS" ]]; then
 	errorln "Artefatos do Detran nao encontrados em $ARTEFATOS: rode make detran-artefatos"
 	exit 1
 fi
 DID_DETRAN="$(jq -r .did "$ARTEFATOS")"
+CRED_DEF_CRLV="$(jq -r '.credenciais[] | select(.nome == "CRLV") | .cred_def_id' "$ARTEFATOS")"
+if [[ -z "$CRED_DEF_CRLV" ]]; then
+	errorln "CredDef da CRLV nao encontrada em $ARTEFATOS: rode make detran-artefatos"
+	exit 1
+fi
 
 if [[ -z "${URL_SERVICO:-}" ]]; then
 	GATEWAY="$(docker network inspect "$REDE_FABRIC" -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null || true)"
@@ -40,9 +50,11 @@ if [[ -z "${URL_SERVICO:-}" ]]; then
 fi
 
 CONFIG="$(jq -cn --arg did "$DID_DETRAN" --arg conta "$CONTA_XRPL_DETRAN" --arg taxa "$TAXA_DETRAN" \
-	--argjson prazo "$PRAZO_PAGAMENTO_SEG" --arg url "$URL_SERVICO" '{
+	--argjson prazo "$PRAZO_PAGAMENTO_SEG" --arg url "$URL_SERVICO" --arg crlv "$CRED_DEF_CRLV" \
+	--arg porta "$PORTA_EMISSAO" --arg canal "$CANAL_EMISSAO" --argjson timeout "$TIMEOUT_PACOTE_SEG" '{
 	didDetran: $did, contaXRPLDetran: $conta, taxaDetran: $taxa, prazoPagamentoSeg: $prazo,
-	urlServico: $url}')"
+	urlServico: $url, credDefCRLV: $crlv, portaEmissao: $porta, canalEmissao: $canal,
+	timeoutPacoteSeg: $timeout}')"
 
 infoln "Configurando o processo (Detran $DID_DETRAN, servico em $URL_SERVICO)..."
 FABRIC_LOGGING_SPEC=ERROR "$INVOCAR" svc-detran cc_transferencia \

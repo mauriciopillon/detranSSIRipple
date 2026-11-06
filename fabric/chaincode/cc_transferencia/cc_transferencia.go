@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,11 +20,14 @@ import (
 // transferencia: vendedor -> comprador.
 //
 //	SolicitarTransferencia -> AGUARDANDO_PAGAMENTO
+//	SimularPagamento       -> PAGAMENTO_CUSTODIADO -> AGUARDANDO_CRLV (pacote ao DetranEmissor)
+//	ConcluirTransferencia  -> CONCLUIDO (ack com a nova CRLV)
 //
 // Chaves no world state:
 //
-//	CONFIG      -> processo.Config
-//	PEDIDO:<id> -> PedidoTransferencia
+//	CONFIG                -> processo.Config
+//	PEDIDO:<id>           -> PedidoTransferencia
+//	ENVIO:<canal>:<seq>   -> id do pedido que enviou o pacote
 type SmartContract struct {
 	contractapi.Contract
 }
@@ -31,6 +35,12 @@ type SmartContract struct {
 type PedidoTransferencia struct {
 	processo.PedidoBase
 	Placa string `json:"placa"` // chave do veiculo no cc_veiculo
+
+	// execucao do contrato
+	CRLVAnterior string              `json:"crlvAnterior"` // CRLV vigente devolvida pela reserva
+	CredDefCRLV  processo.RefCredDef `json:"credDefCRLV"`  // CredDef da CRLV provada pelo vendedor
+	SeqEmissao   uint64              `json:"seqEmissao"`   // sequencia do pacote SolicitaEmissaoCRLV
+	CRLVNova     string              `json:"crlvNova"`     // id da CRLV emitida ao comprador
 }
 
 const (
@@ -65,6 +75,10 @@ func (s *SmartContract) Configurar(
 	}
 	if u, err := url.Parse(cfg.URLServico); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("urlServico deve ser uma URL http(s): %q", cfg.URLServico)
+	}
+	// o canal da emissao so existe depois do handshake e pode entrar numa nova configuracao
+	if cfg.CredDefCRLV == "" || cfg.PortaEmissao == "" || cfg.TimeoutPacoteSeg == 0 {
+		return fmt.Errorf("credDefCRLV, portaEmissao e timeoutPacoteSeg são obrigatórios")
 	}
 
 	cfgJSON, err := json.Marshal(cfg)
@@ -136,6 +150,11 @@ func (s *SmartContract) SolicitarTransferencia(
 	if err != nil {
 		return "", err
 	}
+	// a nova CRLV sai na mesma CredDef: o ack tem de devolver este hash
+	credDefCRLV, ok := buscarCredDef(credDefs, cfg.CredDefCRLV)
+	if !ok || !contemCredDef(vendedor, cfg.CredDefCRLV) {
+		return "", fmt.Errorf("CRLV_DIVERGENTE: a prova do vendedor não usa a CredDef da CRLV do Detran (%s)", cfg.CredDefCRLV)
+	}
 
 	pedidoID := "TRF-" + ctx.GetStub().GetTxID()[:16]
 	if existe, err := ctx.GetStub().GetState(chavePedido(pedidoID)); err != nil {
@@ -145,7 +164,8 @@ func (s *SmartContract) SolicitarTransferencia(
 	}
 
 	// ============== Reserva do veiculo (C2C) ==============
-	if _, err := processo.Invocar(ctx, CC_VEICULO, "ReservarParaTransferencia", placa, pedidoID, didVendedor); err != nil {
+	crlvAnterior, err := processo.Invocar(ctx, CC_VEICULO, "ReservarParaTransferencia", placa, pedidoID, didVendedor)
+	if err != nil {
 		return "", err
 	}
 
@@ -170,7 +190,9 @@ func (s *SmartContract) SolicitarTransferencia(
 			CriadoEm:           criadoEm,
 			AtualizadoEm:       criadoEm,
 		},
-		Placa: placa,
+		Placa:        placa,
+		CRLVAnterior: string(crlvAnterior),
+		CredDefCRLV:  credDefCRLV,
 	}
 
 	if err := salvarPedido(ctx, &pedido); err != nil {
@@ -212,6 +234,22 @@ func (s *SmartContract) ListarPedidos(
 		pedidos = append(pedidos, &p)
 	}
 	return pedidos, nil
+}
+
+// Devolve o pedido que enviou o pacote
+func (s *SmartContract) PedidoPorSequencia(
+	ctx contractapi.TransactionContextInterface,
+	canal string,
+	sequencia uint64,
+) (string, error) {
+	id, err := ctx.GetStub().GetState(chaveEnvio(canal, sequencia))
+	if err != nil {
+		return "", fmt.Errorf("erro ao ler o ledger: %v", err)
+	}
+	if id == nil {
+		return "", fmt.Errorf("nenhum pedido enviou o pacote %d no canal %s", sequencia, canal)
+	}
+	return string(id), nil
 }
 
 // ============== Validacoes ==============
@@ -257,12 +295,58 @@ func validarCredDefs(
 	return normalizadas, nil
 }
 
+// CredDef da lista pelo id
+func buscarCredDef(
+	credDefs []processo.RefCredDef,
+	id string,
+) (processo.RefCredDef, bool) {
+	for _, c := range credDefs {
+		if c.ID == id {
+			return c, true
+		}
+	}
+	return processo.RefCredDef{}, false
+}
+
+// a prova da parte usou a CredDef
+func contemCredDef(
+	v *Veredito,
+	id string,
+) bool {
+	for _, c := range v.CredDefs {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 // ============== Funcoes Auxiliares ==============
 
 func chavePedido(
 	id string,
 ) string {
 	return "PEDIDO:" + id
+}
+
+func chaveEnvio(
+	canal string,
+	seq uint64,
+) string {
+	return "ENVIO:" + canal + ":" + strconv.FormatUint(seq, 10)
+}
+
+// registra que o pedido enviou o pacote, para achar o pedido pelo evento do cc_ibc
+func registrarEnvio(
+	ctx contractapi.TransactionContextInterface,
+	canal string,
+	seq uint64,
+	pedidoID string,
+) error {
+	if err := ctx.GetStub().PutState(chaveEnvio(canal, seq), []byte(pedidoID)); err != nil {
+		return fmt.Errorf("erro ao registrar o envio do pacote: %v", err)
+	}
+	return nil
 }
 
 func lerConfig(
