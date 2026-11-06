@@ -49,56 +49,6 @@ status() {
 	cat "$AUDITORIA/status"
 }
 
-# altura do detran-channel (proximo bloco)
-altura_fabric() {
-	(
-		set +u
-		source "$FABRIC_DIR/scripts/set_env.sh" Detran peer0 >/dev/null
-		peer channel getinfo -c detran-channel 2>/dev/null | sed 's/^Blockchain info: //' | jq -r .height
-	)
-}
-
-# Uso: blocos_fabric <de> <ate> <pasta>: grava os blocos [de, ate) em <pasta>/<n>.pb
-blocos_fabric() {
-	(
-		set +u
-		source "$FABRIC_DIR/scripts/set_env.sh" Detran peer0 >/dev/null
-		local orderer_port orderer_name orderer_ca b
-		orderer_port="$(jq -r '.orderers[0].port' "$CONTEXT_FILE")"
-		orderer_name="$(jq -r '.orderers[0].name' "$CONTEXT_FILE")"
-		orderer_ca="$NETWORK_DIR/organizations/ordererOrganizations/${DOMAIN}/orderers/${orderer_name}.${DOMAIN}/tls/ca.crt"
-		for ((b = $1; b < $2; b++)); do
-			peer channel fetch "$b" "$3/$b.pb" -c detran-channel -o "localhost:$orderer_port" \
-				--ordererTLSHostnameOverride "$orderer_name.$DOMAIN" --tls --cafile "$orderer_ca" >/dev/null 2>&1
-		done
-	)
-}
-
-# Uso: dump_indy <de> <ate> <arquivo>: input de todas as transacoes e dados e
-# topicos de todos os eventos dos blocos [de, ate], em hex minusculo
-dump_indy() {
-	local b
-	: >"$3"
-	for ((b = $1; b <= $2; b++)); do
-		cast block "$b" --full --json --rpc-url "$INDY_RPC" | jq -r '.transactions[].input' >>"$3"
-	done
-	cast rpc eth_getLogs "{\"fromBlock\":\"$(printf '0x%x' "$1")\",\"toBlock\":\"$(printf '0x%x' "$2")\"}" \
-		--rpc-url "$INDY_RPC" | jq -r '.[] | .data, .topics[]' >>"$3"
-	tr 'A-F' 'a-f' <"$3" >"$3.tmp" && mv "$3.tmp" "$3"
-}
-
-# Uso: audita <descricao> <texto> <no Fabric: sim|nao> <na indy_besu: sim|nao>
-audita() {
-	local hex fab indy
-	hex="$(printf '%s' "$2" | xxd -p | tr -d '\n')"
-	fab=nao
-	grep -rqaF -- "$2" "$AUDITORIA/fabric" && fab=sim
-	indy=nao
-	grep -qF -- "$hex" "$AUDITORIA/indy.txt" && indy=sim
-	confere "$1 no Fabric" "$fab" "$3"
-	confere "$1 na indy_besu" "$indy" "$4"
-}
-
 : >"$LOG"
 infoln "Fluxo feliz pelo front ($FRONT, placa $PLACA, log em $LOG)"
 FABRIC_INICIO="$(altura_fabric)"

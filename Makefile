@@ -1,5 +1,5 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
-	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-front teste-mensagens teste-canal-emissao \
+	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
@@ -231,6 +231,10 @@ channel-mock:
 
 fluxo-feliz:
 	@$(FABRIC_TESTS)/fluxo_feliz.sh
+
+# execucao do contrato de ponta a ponta e auditoria de privacidade  
+fluxo-execucao:
+	@$(FABRIC_TESTS)/fluxo_execucao.sh
 
 # fluxo feliz pelo front e auditoria de privacidade (configurar-processo, up-servico e up-front)
 fluxo-front:
