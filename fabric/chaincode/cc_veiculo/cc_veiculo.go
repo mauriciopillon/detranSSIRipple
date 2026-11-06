@@ -34,7 +34,7 @@ type Veiculo struct {
 	Cor           string `json:"cor"`
 
 	DIDProprietario string `json:"didProprietario"`
-	VCCRLVID        string `json:"vcCRLVID"` // CRLV vigente: comparada com o ack do Indy e revogada na transferencia
+	VCCRLVID        string `json:"vcCRLVID"` // CRLV vigente: vai no pedido de emissao para ser revogada e e trocada pela nova que volta no ack
 
 	Situacao       SituacaoVeiculo `json:"situacao"`
 	PedidoAbertoID string          `json:"pedidoAbertoID"` // pedido que reservou o veiculo (vazio se livre)
@@ -187,6 +187,49 @@ func (s *SmartContract) ReservarParaTransferencia(
 		return "", err
 	}
 	return veiculo.VCCRLVID, nil
+}
+
+// Conclui a transferencia do pedido que reservou o veiculo: grava o novo dono e a
+// nova CRLV vigente e libera o veiculo.
+func (s *SmartContract) TransferirPropriedade(
+	ctx contractapi.TransactionContextInterface,
+	placa string,
+	pedidoID string,
+	didNovoProprietario string,
+	vcCRLVIDNova string,
+) error {
+	// Validacoes iniciais
+	if err := processo.ExigirDetran(ctx); err != nil {
+		return err
+	}
+
+	if pedidoID == "" || didNovoProprietario == "" || vcCRLVIDNova == "" {
+		return fmt.Errorf("pedidoID, didNovoProprietario e vcCRLVIDNova não podem ser vazios")
+	}
+
+	veiculo, err := lerVeiculo(ctx, placa)
+	if err != nil {
+		return err
+	}
+
+	// so o pedido que reservou o veiculo pode concluir
+	if veiculo.Situacao != EM_TRANSFERENCIA {
+		return fmt.Errorf("VEICULO_NAO_RESERVADO: veiculo %s não está em transferência", placa)
+	}
+	if veiculo.PedidoAbertoID != pedidoID {
+		return fmt.Errorf("PEDIDO_DIVERGENTE: veiculo %s está reservado pelo pedido %s, não por %s", placa, veiculo.PedidoAbertoID, pedidoID)
+	}
+
+	// a CRLV anterior foi revogada na emissao, entao a nova tem que ser outra
+	if veiculo.VCCRLVID == vcCRLVIDNova {
+		return fmt.Errorf("CRLV_INALTERADA: a nova CRLV do veiculo %s é igual à anterior", placa)
+	}
+
+	veiculo.DIDProprietario = didNovoProprietario
+	veiculo.VCCRLVID = vcCRLVIDNova
+	veiculo.Situacao = REGULAR
+	veiculo.PedidoAbertoID = ""
+	return atualizarVeiculo(ctx, veiculo)
 }
 
 // ============== Funcoes Auxiliares ==============
