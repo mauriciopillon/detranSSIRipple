@@ -1,0 +1,92 @@
+sequenceDiagram
+    autonumber
+
+    actor ven as Vendedor <br/> (carteira)
+    actor comp as Comprador <br/> (carteira)
+    participant front as Front do Detran
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant cc_transf as cc_transferencia
+        participant cc_veic as cc_veiculo
+        participant cc_ibc
+    end
+
+    box rgb(255, 236, 179) Relayer
+        participant pfi as path_fabric_indy
+    end
+
+    box rgba(22, 221, 198, 1) Indy-Besu
+        participant besu_ibc as IBCHandler <br/> (+ client fabric-msp)
+        participant emi as DetranEmissor <br/> (app IBC)
+        participant reg as Registros Indy <br/> (DIDs, CredDefs, revogação)
+    end
+
+    participant emissor as Emissor do Detran <br/> (escuta a Indy-Besu)
+
+    rect rgb(255, 242, 204)
+    Note over ven,emissor: Execução do contrato
+
+        rect rgb(250, 230, 180)
+        Note over front,cc_ibc: Valida comprovante
+            front->>cc_transf: RegistrarPagamento (id_pedido, sequência)
+            cc_transf->>cc_ibc: C2C QueryReceivedPacket (sequência)
+            cc_ibc-->>cc_transf: PagamentoCustodiado
+            cc_transf->>cc_transf: valida o comprovante <br/> (pedido, pagador, valor, taxa, sequência ainda não usada)
+            cc_transf->>cc_veic: C2C GetVeiculo (placa)
+            cc_veic-->>cc_transf: id da CRLV vigente
+            cc_transf->>cc_ibc: C2C SendPacket <br/> (SolicitaEmissaoCRLV: id_pedido, placa, <br/> DID do vendedor, DID do comprador, id da CRLV anterior)
+            cc_ibc-->>cc_transf: sequência do pacote
+            cc_transf->>cc_transf: grava o pedido AGUARDANDO_CRLV <br/> e emite o evento PedidoAtualizado
+        end
+
+        rect rgb(250, 230, 180)
+        Note over cc_ibc,reg: Solicita emissão de nova CRLV (IBC)
+            pfi->>cc_ibc: lê o pacote enviado <br/> e a prova (endosso)
+            pfi->>besu_ibc: UpdateClient <br/>+<br/> RecvPacket
+            besu_ibc->>besu_ibc: client fabric-msp <br/> verifica o endosso
+            besu_ibc->>emi: onRecvPacket(SolicitaEmissaoCRLV)
+            emi->>reg: resolveMetadata do DID do comprador <br/> e resolveCredentialDefinition da CRLV
+            reg-->>emi: DID ativo, CredDef do Detran
+            emi->>emi: valida a solicitação <br/> (canal do Detran, DID ativo, pedido ainda não atendido), <br/> guarda a solicitação e adia o ack
+            emi-->>emissor: evento EmissaoSolicitada (id_pedido, sequência)
+        end
+
+        rect rgb(250, 230, 180)
+        Note over comp,emissor: Revoga a CRLV anterior e emite a nova
+            emissor->>emi: lê a solicitação
+            emissor->>reg: createRevocationRegistryEntry <br/> (revoga a CRLV anterior)
+            emissor->>comp: oferta da nova CRLV <br/> (placa, validade, did_titular = DID do comprador)
+            comp-->>emissor: pedido de credencial <br/> (link secret cego)
+            emissor->>comp: nova CRLV assinada <br/> (novo índice no registro de revogação)
+            emissor->>emi: confirmarEmissao (id_pedido, id da nova CRLV, <br/> CredDef, momento da revogação)
+            emi->>emi: confere a conta do emissor (DID do Detran) <br/> e a solicitação pendente
+            emi->>besu_ibc: writeAcknowledgement <br/> {ok, id da nova CRLV, hash da CredDef}
+            besu_ibc->>besu_ibc: grava o ack
+        end
+
+        rect rgb(250, 230, 180)
+        Note over cc_ibc,besu_ibc: Retorna VC (CRLV) pelo ack (IBC)
+            pfi->>besu_ibc: lê o ack e a prova
+            pfi->>cc_ibc: UpdateClient <br/>+<br/> Acknowledgement
+            cc_ibc->>cc_ibc: light client verifica a prova, <br/> guarda o ack e emite o evento AckRecebido
+            cc_ibc-->>front: evento AckRecebido (sequência)
+        end
+
+        rect rgb(250, 230, 180)
+        Note over front,cc_ibc: Registra DID e metadados
+            front->>cc_transf: ConcluirTransferencia (id_pedido)
+            cc_transf->>cc_ibc: C2C QueryAck (sequência)
+            cc_ibc-->>cc_transf: ack {ok, id da nova CRLV, hash da CredDef}
+            cc_transf->>cc_transf: confere ok, pedido AGUARDANDO_CRLV <br/> e hash da CredDef da CRLV
+            cc_transf->>cc_veic: C2C TransferirPropriedade <br/> (placa, id_pedido, DID do comprador, id da nova CRLV)
+            cc_veic->>cc_veic: dono = comprador, CRLV vigente = nova, <br/> veículo Regular, sem pedido aberto
+            cc_veic-->>cc_transf: ok
+            cc_transf->>cc_ibc: C2C SendPacket <br/> (ReleaseEscrow: id_pedido, canal da XRPL)
+            cc_transf->>cc_transf: grava o pedido CONCLUIDO <br/> e emite o evento PedidoAtualizado
+        end
+
+        cc_transf-->>front: pedido CONCLUIDO
+        front-->>comp: nova CRLV na carteira e comprovantes <br/> (id_pedido, transações do Fabric, hash do pagamento)
+        front-->>ven: comprovantes da venda
+        Note over front,cc_ibc: a liberação do escrow segue no diagrama de Pagamento
+    end
