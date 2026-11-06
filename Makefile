@@ -236,7 +236,8 @@ fluxo-feliz:
 fluxo-execucao:
 	@$(FABRIC_TESTS)/fluxo_execucao.sh
 
-# fluxo feliz pelo front e auditoria de privacidade (configurar-processo, up-servico e up-front)
+# fluxo pelo front, da AuthN/Z a execucao, e auditoria de privacidade (channel-emissao,
+# configurar-processo, up-servico, up-oraculo, up-relayer e up-front)
 fluxo-front:
 	@$(FABRIC_TESTS)/fluxo_front.sh
 

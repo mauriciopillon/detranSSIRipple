@@ -82,4 +82,15 @@ async function consulta(chaincode, funcao, ...args) {
   }
 }
 
-module.exports = { submit, consulta };
+// eventos de chaincode a partir do proximo bloco (iterador; close() encerra)
+async function eventos(chaincode) {
+  if (!gateway) gateway = abrirGateway();
+  try {
+    return await gateway.getNetwork(fabric.canal).getChaincodeEvents(chaincode);
+  } catch (err) {
+    reiniciar();
+    throw new Error(mensagemDoErro(err));
+  }
+}
+
+module.exports = { submit, consulta, eventos, reiniciar };

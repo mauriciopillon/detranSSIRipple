@@ -17,3 +17,6 @@ app.use('/api/identidades', require('./routes/identidades'));
 app.use('/api/transferencias', require('./routes/transferencias'));
 
 app.listen(porta, () => console.log(`Front do Detran em http://localhost:${porta}`));
+
+// conclui as transferencias quando o ack da emissao chega ao Fabric
+require('./src/escuta').iniciar();

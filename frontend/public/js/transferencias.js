@@ -1,7 +1,44 @@
 // Transferencias: solicitacao e pedidos (a configuracao do processo e feita na
-// subida, make configurar-processo).
+// subida, make configurar-processo). Execucao: pagamento simulado, emissao da
+// nova CRLV pelo Indy-Besu (IBC) e conclusao pelo backend quando o ack chega.
 const Transferencias = (() => {
-    const CORES = { AGUARDANDO_PAGAMENTO: 'success' };
+    const CORES = {
+        AGUARDANDO_PAGAMENTO: 'success',
+        PAGAMENTO_CUSTODIADO: 'info',
+        AGUARDANDO_CRLV: 'warning',
+        CONCLUIDO: 'primary',
+    };
+    // enquanto houver pedido aguardando a CRLV, a lista se atualiza sozinha
+    const ATUALIZAR_MS = 5000;
+    let temporizador = null;
+
+    // acao de cada estado na tabela
+    function acao(p) {
+        if (p.estado === 'AGUARDANDO_PAGAMENTO') {
+            return `<button class="btn btn-sm btn-outline-success" data-pagar="${esc(p.id)}" title="Temporário: substitui o pagamento na XRPL">Simular pagamento</button>`;
+        }
+        if (p.estado === 'AGUARDANDO_CRLV') {
+            return `<button class="btn btn-sm btn-outline-warning" data-concluir="${esc(p.id)}" title="O backend conclui sozinho quando o ack chega">Concluir</button>`;
+        }
+        return '';
+    }
+
+    function estado(p) {
+        const extra = p.estado === 'CONCLUIDO' && p.crlvNova
+            ? `<div class="small text-secondary">${esc(p.crlvAnterior)} → <span class="mono">${esc(p.crlvNova)}</span></div>`
+            : p.estado === 'AGUARDANDO_CRLV' ? '<div class="small text-secondary">emissão no Indy-Besu</div>' : '';
+        return badge(p.estado, CORES[p.estado] || 'secondary') + extra;
+    }
+
+    async function executar(botao, url, sucesso) {
+        const painel = document.getElementById('pedido-listar');
+        botao.disabled = true;
+        const resp = await apiPost(url);
+        botao.disabled = false;
+        resultadoDaApi(painel, resp, sucesso);
+        listar();
+        Veiculos.listar();
+    }
 
     function preencherPlacas(veiculos) {
         const select = document.getElementById('select-placa');
@@ -45,15 +82,19 @@ const Transferencias = (() => {
     async function listar() {
         const tbody = document.getElementById('tabela-pedidos');
         const { ok, dados } = await apiGet('/api/transferencias/pedidos');
+        clearTimeout(temporizador);
         if (!ok) return linhaVazia(tbody, 5, 'Falha ao ler os pedidos (rede no ar?)');
         if (dados.length === 0) return linhaVazia(tbody, 5, 'Nenhum pedido.');
+        const aberto = document.getElementById('pedido-listar').classList.contains('ativo');
+        if (aberto && dados.some((p) => p.estado === 'AGUARDANDO_CRLV')) temporizador = setTimeout(listar, ATUALIZAR_MS);
         tbody.innerHTML = dados.map((p) => `
             <tr>
                 <td class="mono">${esc(p.id)}</td>
                 <td>${esc(p.placa)}</td>
                 <td class="mono small">${esc(p.didOrigem)} → ${esc(p.didComprador)}</td>
-                <td>${badge(p.estado, CORES[p.estado] || 'secondary')}</td>
+                <td>${estado(p)}</td>
                 <td class="text-end text-nowrap">
+                    ${acao(p)}
                     <button class="btn btn-sm btn-outline-secondary" data-detalhes="${esc(p.id)}">Detalhes</button>
                 </td>
             </tr>`).join('');
@@ -75,6 +116,14 @@ const Transferencias = (() => {
         document.getElementById('tabela-pedidos').addEventListener('click', (e) => {
             const b = e.target.closest('button');
             if (b?.dataset.detalhes) detalhes(b.dataset.detalhes);
+            if (b?.dataset.pagar) {
+                executar(b, `/api/transferencias/pedidos/${encodeURIComponent(b.dataset.pagar)}/simular-pagamento`,
+                    'Pagamento simulado: a nova CRLV foi pedida ao Indy-Besu por IBC. O pedido conclui sozinho quando o ack chegar.');
+            }
+            if (b?.dataset.concluir) {
+                executar(b, `/api/transferencias/pedidos/${encodeURIComponent(b.dataset.concluir)}/concluir`,
+                    'Transferência concluída: novo dono e nova CRLV no cc_veiculo.');
+            }
         });
     }
 

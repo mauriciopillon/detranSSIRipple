@@ -6,10 +6,15 @@
 // vendedor e do comprador; o cc_transferencia as verifica pelo servico de
 // credenciais, grava os DIDs e as CredDefs usadas (ids e hashes) e o pedido ja
 // nasce aguardando o pagamento.
+//
+// Execucao: o pagamento simulado (ate o pagamento na XRPL existir) pede a nova
+// CRLV ao DetranEmissor por IBC; o backend conclui sozinho quando o ack chega
+// (src/escuta.js), e /concluir permite tentar de novo a mao.
 
 const express = require('express');
 const { submit, consulta } = require('../src/fabric');
 const credenciais = require('../src/credenciais');
+const escuta = require('../src/escuta');
 
 const router = express.Router();
 
@@ -52,5 +57,27 @@ router.post('/pedidos', async (req, res) => {
     res.status(400).json({ erro: err.message });
   }
 });
+
+// temporario: substitui o RegistrarPagamento (pagamento na XRPL)
+router.post('/pedidos/:id/simular-pagamento', async (req, res) => {
+  try {
+    await submit('cc_transferencia', 'SimularPagamento', req.params.id);
+    res.json({ ok: true, pedido: await consulta('cc_transferencia', 'ConsultarPedido', req.params.id) });
+  } catch (err) {
+    res.status(400).json({ erro: err.message });
+  }
+});
+
+router.post('/pedidos/:id/concluir', async (req, res) => {
+  try {
+    await submit('cc_transferencia', 'ConcluirTransferencia', req.params.id);
+    res.json({ ok: true, pedido: await consulta('cc_transferencia', 'ConsultarPedido', req.params.id) });
+  } catch (err) {
+    res.status(400).json({ erro: err.message });
+  }
+});
+
+// estado da escuta do AckRecebido
+router.get('/escuta', (req, res) => res.json(escuta.situacao));
 
 module.exports = router;

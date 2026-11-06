@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Fluxo feliz da AuthN/Z pelo front (API do servidor do front) e auditoria de
-# privacidade das duas chains:
+# Fluxo feliz pelo front (API do servidor do front), da AuthN/Z a execucao, e
+# auditoria de privacidade das duas chains:
 #   config da subida -> carteiras e emissao -> CriarVeiculo -> Solicitar (o
 #   front coleta as provas, o cc_transferencia as verifica pelo servico) ->
-#   pedido ja em AGUARDANDO_PAGAMENTO; segunda solicitacao da placa recusada.
+#   pedido ja em AGUARDANDO_PAGAMENTO; segunda solicitacao da placa recusada ->
+#   simular pagamento (AGUARDANDO_CRLV) -> relayer e oraculo emitem a nova CRLV
+#   -> o backend escuta o AckRecebido e conclui sozinho (CONCLUIDO, novo dono,
+#   nova CRLV na carteira do comprador).
 # Auditoria: os valores das credenciais (validades unicas deste teste) e os ids
-# das CNHs nao podem aparecer em nenhum bloco do Fabric (que agora guarda as
-# provas nos argumentos da transacao) nem em nenhuma
-# transacao ou evento da indy_besu gerados durante o teste. O DID do vendedor
-# (publico por desenho) tem de aparecer no Fabric, o que prova que a busca
-# funciona, e nao aparece na indy_besu: a transferencia nao deixa rastro nela.
-# Uso: ./fluxo_front.sh   (make configurar-processo, up-servico e up-front)
+# das CNHs nao podem aparecer em nenhum bloco do Fabric (que guarda as provas
+# nos argumentos da transacao) nem em nenhuma transacao ou evento da indy_besu
+# gerados durante o teste. O DID do vendedor (publico por desenho) aparece no
+# Fabric e, com a execucao, tambem na indy_besu (pacote da emissao).
+# Uso: ./fluxo_front.sh   (make channel-emissao, configurar-processo,
+#      up-servico, up-oraculo, up-relayer e up-front)
 
 set -euo pipefail
 
@@ -21,6 +24,7 @@ FRONT="${FRONT:-http://127.0.0.1:50000}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
 LOG="${LOG:-${TMPDIR:-/tmp}/fluxo_front.log}"
+PRAZO_ACK_SEG="${PRAZO_ACK_SEG:-180}"
 CARTEIRAS_DIR="$TEST_DIR/../../../../credenciais/dados/carteiras"
 
 # dados do teste: as validades sao o "dado pessoal" procurado nas chains
@@ -100,7 +104,27 @@ detail "pedido no Fabric: $PEDIDO_JSON"
 confere "estado" "$(jq -r .estado <<<"$PEDIDO_JSON")" "AGUARDANDO_PAGAMENTO"
 confere "partes (titulares das provas)" "$(jq -r '"\(.didOrigem) \(.didComprador)"' <<<"$PEDIDO_JSON")" "$DID_VENDEDOR $DID_COMPRADOR"
 confere "campos do pedido" "$(jq -r 'keys_unsorted | join(",")' <<<"$PEDIDO_JSON")" \
-	"id,estado,didOrigem,didComprador,formato,credDefs,valorVeiculo,contaXRPLOrigem,contaXRPLComprador,prazoPagamento,criadoEm,atualizadoEm,placa"
+	"id,estado,didOrigem,didComprador,formato,credDefs,valorVeiculo,contaXRPLOrigem,contaXRPLComprador,prazoPagamento,criadoEm,atualizadoEm,placa,crlvAnterior,credDefCRLV,seqEmissao,crlvNova"
+confere "CRLV anterior no pedido" "$(jq -r .crlvAnterior <<<"$PEDIDO_JSON")" "$CRLV"
+
+infoln "Execucao: simular pagamento e conclusao pelo backend (ate ${PRAZO_ACK_SEG}s)"
+confere "escuta do AckRecebido" "$(api GET /transferencias/escuta | jq -r .conectada)" "true"
+RESP="$(api POST "/transferencias/pedidos/$PEDIDO/simular-pagamento")"
+confere "pagamento simulado" "$(status) $(jq -r .pedido.estado <<<"$RESP")" "200 AGUARDANDO_CRLV"
+FIM=$((SECONDS + PRAZO_ACK_SEG))
+while [[ "$(api GET "/transferencias/pedidos/$PEDIDO" | jq -r .pedido.estado)" != "CONCLUIDO" ]] && ((SECONDS < FIM)); do
+	sleep 3
+done
+PEDIDO_JSON="$(api GET "/transferencias/pedidos/$PEDIDO" | jq -c .pedido)"
+CRLV_NOVA="$(jq -r .crlvNova <<<"$PEDIDO_JSON")"
+confere "estado (concluido pelo backend)" "$(jq -r .estado <<<"$PEDIDO_JSON")" "CONCLUIDO"
+confere "escuta: ultimo pedido concluido" "$(api GET /transferencias/escuta | jq -r .ultimo.pedidoID)" "$PEDIDO"
+confere "veiculo (dono, CRLV, situacao)" "$(api GET "/veiculos/$PLACA" | jq -r '"\(.didProprietario) \(.vcCRLVID) \(.situacao)"')" \
+	"$DID_COMPRADOR $CRLV_NOVA Regular"
+confere "nova CRLV na carteira do comprador" \
+	"$(api GET /identidades/emitidas | jq -r --arg id "$CRLV_NOVA" '.[] | select(.id == $id) | "\(.carteira) \(.revogada)"')" "$COMPRADOR false"
+confere "CRLV anterior revogada" \
+	"$(api GET /identidades/emitidas | jq -r --arg id "$CRLV" '.[] | select(.id == $id) | .revogada')" "true"
 
 infoln "Auditoria de privacidade (blocos gerados durante o teste)"
 FABRIC_FIM="$(altura_fabric)"
@@ -109,7 +133,7 @@ mkdir -p "$AUDITORIA/fabric"
 blocos_fabric "$FABRIC_INICIO" "$FABRIC_FIM" "$AUDITORIA/fabric"
 dump_indy "$INDY_INICIO" "$INDY_FIM" "$AUDITORIA/indy.txt"
 detail "Fabric: blocos $FABRIC_INICIO a $((FABRIC_FIM - 1)) ($(find "$AUDITORIA/fabric" -name '*.pb' | wc -l) lidos); indy_besu: blocos $INDY_INICIO a $INDY_FIM ($(wc -l <"$AUDITORIA/indy.txt") itens)"
-audita "DID do vendedor (controle)" "$DID_VENDEDOR" sim nao
+audita "DID do vendedor (controle)" "$DID_VENDEDOR" sim sim
 for v in "$VAL_CNH_VENDEDOR" "$VAL_CNH_COMPRADOR" "$VAL_CRLV"; do
 	audita "validade ${v//-/}" "${v//-/}" nao nao
 done
@@ -117,4 +141,4 @@ audita "id $CNH_V" "$CNH_V" nao nao
 audita "id $CNH_C" "$CNH_C" nao nao
 
 rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json"
-fim_do_teste "Fluxo feliz pelo front confere, sem dados pessoais nas chains."
+fim_do_teste "Fluxo pelo front confere, da AuthN/Z a execucao, sem dados pessoais nas chains."
