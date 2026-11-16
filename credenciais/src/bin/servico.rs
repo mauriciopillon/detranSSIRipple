@@ -14,7 +14,7 @@
 //   POST /provar     {carteira, pedido}  carteira de teste: prova + assinatura do nonce
 //   POST /verificar  {pedido: id, prova, assinatura}        pedido de uso unico;
 //                    a mesma prova verificada de novo devolve a mesma resposta
-//   GET  /dids/<did>                  documento do DID e o hash dele
+//   GET  /dids/<did>                  documento do DID, metadados (deactivated) e o hash
 //
 // As carteiras de teste ficam no servico so na poc: numa carteira real, a
 // prova e a assinatura sairiam do dispositivo do titular.
@@ -23,8 +23,9 @@ use detran_credenciais::{
     carteira::{agora, Carteira},
     detran::{self, id_credencial, ArtefatosDetran},
     ledger::BesuLedger,
+    oraculo,
     pedidos::{self, Pedidos, Verificacao},
-    verifier::Verifier,
+    verifier::{Veredito, Verifier},
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -60,9 +61,16 @@ impl Servico {
         let artefatos = self.artefatos().await?;
         let request = serde_json::from_value(pedido.clone()).map_err(|e| e.to_string())?;
         let prova = serde_json::from_value(prova).map_err(|e| format!("prova: {e}"))?;
-        let veredito =
+        let mut veredito =
             Verifier::verificar_detran(&self.ledger, &request, &prova, assinatura, &artefatos.did)
                 .await?;
+        // so na poc: a nova CRLV vai para a carteira do servico com o DID do
+        // comprador; sem ela, a emissao depois do pagamento nao teria destino
+        if let Some(titular) = &veredito.titular {
+            if let Err(motivo) = oraculo::carteira_do_did(titular) {
+                veredito = Veredito::recusa(motivo);
+            }
+        }
         let mut resposta = json!(veredito);
         if let Some(titular) = &veredito.titular {
             resposta["hashDocumento"] = json!(detran::hash_documento(&self.ledger, titular).await?);
@@ -206,7 +214,12 @@ impl Servico {
                 let hash = detran::hash_documento(&self.ledger, did).await?;
                 Ok((
                     200,
-                    json!({"did": did, "hashDocumento": hash, "documento": resolvido.did_document}),
+                    json!({
+                        "did": did,
+                        "hashDocumento": hash,
+                        "documento": resolvido.did_document,
+                        "metadados": resolvido.did_document_metadata,
+                    }),
                 ))
             }
             _ => Ok((

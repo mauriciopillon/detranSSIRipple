@@ -4,8 +4,10 @@
 #   provas das carteiras -> SolicitarTransferencia (o cc_transferencia verifica
 #   as provas pelo servico; pedido ja em AGUARDANDO_PAGAMENTO, veiculo
 #   reservado) -> segunda reserva recusada
-# Antes do fluxo feliz: CNH do comprador revogada depois da prova, recusada pelo
-# chaincode sem reservar o veiculo.
+# Antes do fluxo feliz, recusados pelo chaincode sem reservar o veiculo: CNH do
+# comprador revogada depois da prova, DID do comprador desativado na indy_besu e
+# (so na poc) comprador sem carteira no servico; a emissao da nova CRLV depois
+# do pagamento exige DIDs ativos e a carteira do comprador.
 # Uso: ./fluxo_feliz.sh   (make configurar-processo e make up-servico)
 
 set -euo pipefail
@@ -14,6 +16,9 @@ TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
 source "$TEST_DIR/../../utils.sh"
 
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
+INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
+# registro de DIDs did:ethr (EthereumExtDidRegistry) da indy_besu
+DID_REGISTRY="${DID_REGISTRY:-0x0000000000000000000000000000000000018888}"
 LOG="${LOG:-${TMPDIR:-/tmp}/fluxo_feliz.log}"
 CARTEIRAS_DIR="$TEST_DIR/../../../../credenciais/dados/carteiras"
 
@@ -23,6 +28,8 @@ PLACA="${PLACA:-T24${SUFIXO}}"
 VENDEDOR="ff-vendedor-$SUFIXO"
 COMPRADOR="ff-comprador-$SUFIXO"
 REVOGADO="ff-revogado-$SUFIXO"
+DESATIVADO="ff-desativado-$SUFIXO"
+SEM_CARTEIRA="ff-semcarteira-$SUFIXO"
 
 source "$TEST_DIR/fabric_utils.sh"
 
@@ -49,6 +56,18 @@ solicitar() {
 		'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000", "rVendedor", "rComprador"]}')"
 }
 
+# Uso: recusado <descricao> <prova do vendedor> <prova do comprador> <motivo esperado>
+recusado() {
+	if solicitar "$PLACA" "$2" "$3"; then
+		errorln "a SolicitarTransferencia com $1 deveria ser recusada"
+		FALHAS=$((FALHAS + 1))
+	else
+		confere "recusa pelo chaincode" "$(grep -o "$4" "$LOG" | tail -1)" "$4"
+	fi
+	confere "situacao" "$(veiculo "$PLACA")" "Regular"
+	confere "nenhum pedido da placa" "$(pedido_da_placa "$PLACA")" ""
+}
+
 # id do pedido aberto para a placa
 pedido_da_placa() {
 	cc_query cc_transferencia '{"function":"ListarPedidos","Args":[]}' | jq -r --arg p "$1" '[.[] | select(.placa == $p)][0].id // empty'
@@ -72,11 +91,16 @@ detail "servico para os chaincodes em $(jq -r .urlServico <<<"$CONFIG")"
 infoln "Carteiras e emissao pelo servico"
 DID_VENDEDOR="$(chama POST /carteiras "{\"nome\":\"$VENDEDOR\"}" | jq -r .did)"
 DID_COMPRADOR="$(chama POST /carteiras "{\"nome\":\"$COMPRADOR\"}" | jq -r .did)"
-chama POST /carteiras "{\"nome\":\"$REVOGADO\"}" >/dev/null
+for c in "$REVOGADO" "$DESATIVADO" "$SEM_CARTEIRA"; do
+	chama POST /carteiras "{\"nome\":\"$c\"}" >/dev/null
+done
 chama POST /emitir "$(jq -cn --arg c "$VENDEDOR" '{tipo: "CNH", carteira: $c, valores: {categoria: "B", validade: "20310101"}}')" >/dev/null
 CRLV="$(chama POST /emitir "$(jq -cn --arg c "$VENDEDOR" --arg p "$PLACA" '{tipo: "CRLV", carteira: $c, valores: {placa: $p, validade: "20271231"}}')" | jq -r .id)"
 chama POST /emitir "$(jq -cn --arg c "$COMPRADOR" '{tipo: "CNH", carteira: $c, valores: {categoria: "AB", validade: "20300615"}}')" >/dev/null
 CNH_REVOGADA="$(chama POST /emitir "$(jq -cn --arg c "$REVOGADO" '{tipo: "CNH", carteira: $c, valores: {categoria: "B", validade: "20290101"}}')")"
+for c in "$DESATIVADO" "$SEM_CARTEIRA"; do
+	chama POST /emitir "$(jq -cn --arg c "$c" '{tipo: "CNH", carteira: $c, valores: {categoria: "B", validade: "20290101"}}')" >/dev/null
+done
 detail "vendedor $DID_VENDEDOR (CNH e $CRLV), comprador $DID_COMPRADOR (CNH)"
 
 infoln "CriarVeiculo (cc_veiculo)"
@@ -90,15 +114,26 @@ chama POST /revogar "$(jq -cn --argjson i "$(jq .indice <<<"$CNH_REVOGADA")" '{t
 # as CNHs dividem o registro de revogacao: a prova do vendedor sai depois da
 # revogacao, senao ela tambem fica desatualizada
 P_VENDEDOR="$(prova "$VENDEDOR" vendedor)"
-if solicitar "$PLACA" "$P_VENDEDOR" "$P_REVOGADO"; then
-	errorln "a SolicitarTransferencia com a CNH revogada deveria ser recusada"
-	FALHAS=$((FALHAS + 1))
-else
-	confere "recusa pelo chaincode" "$(grep -o 'PROVA_RECUSADA: comprador: estado de revogacao desatualizado' "$LOG" | tail -1)" \
-		"PROVA_RECUSADA: comprador: estado de revogacao desatualizado"
-fi
-confere "situacao" "$(veiculo "$PLACA")" "Regular"
-confere "nenhum pedido da placa" "$(pedido_da_placa "$PLACA")" ""
+recusado "a CNH revogada" "$P_VENDEDOR" "$P_REVOGADO" \
+	"PROVA_RECUSADA: comprador: estado de revogacao desatualizado"
+
+infoln "DID do comprador desativado na indy_besu depois da prova"
+P_DESATIVADO="$(prova "$DESATIVADO" comprador)"
+DID_DESATIVADO="$(jq -r .did "$CARTEIRAS_DIR/$DESATIVADO.json")"
+# did:ethr desativado = dono trocado para o endereco zero, pelo proprio dono
+cast send --rpc-url "$INDY_RPC" --legacy --gas-price 0 \
+	--private-key "$(jq -r .chave "$CARTEIRAS_DIR/$DESATIVADO.json")" \
+	"$DID_REGISTRY" "changeOwner(address,address)" "${DID_DESATIVADO##*:}" \
+	0x0000000000000000000000000000000000000000 >>"$LOG" 2>&1
+confere "DID desativado no servico" "$(chama GET "/dids/$DID_DESATIVADO" | jq -r .metadados.deactivated)" "true"
+recusado "o DID do comprador desativado" "$(prova "$VENDEDOR" vendedor)" "$P_DESATIVADO" \
+	"PROVA_RECUSADA: comprador: DID desativado"
+
+infoln "Comprador sem carteira no servico (so na poc: a nova CRLV nao teria destino)"
+P_SEM_CARTEIRA="$(prova "$SEM_CARTEIRA" comprador)"
+rm -f "$CARTEIRAS_DIR/$SEM_CARTEIRA.json"
+recusado "o comprador sem carteira" "$(prova "$VENDEDOR" vendedor)" "$P_SEM_CARTEIRA" \
+	"PROVA_RECUSADA: comprador: nenhuma carteira com o DID"
 
 infoln "SolicitarTransferencia (provas verificadas pelo cc_transferencia, reserva no cc_veiculo por C2C)"
 P_VENDEDOR="$(prova "$VENDEDOR" vendedor)"
@@ -124,5 +159,6 @@ else
 	confere "recusa" "$(grep -o 'VEICULO_RESERVADO' "$LOG" | tail -1)" "VEICULO_RESERVADO"
 fi
 
-rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json" "$CARTEIRAS_DIR/$REVOGADO.json"
+rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json" "$CARTEIRAS_DIR/$REVOGADO.json" \
+	"$CARTEIRAS_DIR/$DESATIVADO.json"
 fim_do_teste "Fluxo feliz confere."

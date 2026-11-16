@@ -430,3 +430,38 @@ fn verificacao_idempotente() {
     pedidos.emitir("3", json!({"nonce": "3"}), 300);
     assert!(pedidos.verificar("3", &r, 300 + VALIDADE_PEDIDO_SEG).is_err());
 }
+
+// DID que nao resolve ou desativado e recusado na AuthN/Z: a emissao da nova
+// CRLV, depois do pagamento, exige os DIDs ativos
+#[test]
+fn did_inativo() {
+    use crate::verifier::motivo_did_inativo;
+    let did = "did:ethr:0x627306090abab3a6e1400e9345bc60c78a8bef57";
+    let resolvido = |v: serde_json::Value| -> indy_besu_vdr::DidDocumentWithMeta {
+        serde_json::from_value(v).unwrap()
+    };
+    let documento = json!({"@context": "https://www.w3.org/ns/did/v1", "id": did, "verificationMethod": []});
+
+    let ativo = resolvido(json!({
+        "didDocument": documento,
+        "didDocumentMetadata": {"deactivated": false},
+        "didResolutionMetadata": {}
+    }));
+    assert_eq!(motivo_did_inativo(did, &ativo), None);
+
+    let desativado = resolvido(json!({
+        "didDocument": documento,
+        "didDocumentMetadata": {"deactivated": true},
+        "didResolutionMetadata": {}
+    }));
+    assert!(motivo_did_inativo(did, &desativado).unwrap().contains("desativado"));
+
+    let invalido = resolvido(json!({
+        "didDocumentMetadata": {},
+        "didResolutionMetadata": {"error": "invalidDid"}
+    }));
+    assert!(motivo_did_inativo(did, &invalido).unwrap().contains("nao resolvido"));
+
+    let sem_documento = resolvido(json!({"didDocumentMetadata": {}, "didResolutionMetadata": {}}));
+    assert!(motivo_did_inativo(did, &sem_documento).unwrap().contains("sem documento"));
+}

@@ -39,8 +39,24 @@ pub struct CredDefVerificada {
     pub emissor: String,
 }
 
+// motivo da recusa se o DID nao resolve ou esta desativado na indy_besu. A
+// nova CRLV e emitida depois do pagamento e o DetranEmissor exige os DIDs
+// ativos, entao isso e conferido antes, na AuthN/Z
+pub fn motivo_did_inativo(did: &str, resolvido: &indy_besu_vdr::DidDocumentWithMeta) -> Option<String> {
+    if let Some(erro) = &resolvido.did_resolution_metadata.error {
+        return Some(format!("DID {did} nao resolvido ({erro:?})"));
+    }
+    if resolvido.did_document_metadata.deactivated == Some(true) {
+        return Some(format!("DID desativado: {did}"));
+    }
+    if resolvido.did_document.is_none() {
+        return Some(format!("DID {did} sem documento"));
+    }
+    None
+}
+
 impl Veredito {
-    fn recusa(motivo: String) -> Veredito {
+    pub fn recusa(motivo: String) -> Veredito {
         Veredito {
             valida: false,
             motivo: Some(motivo),
@@ -188,6 +204,10 @@ impl Verifier {
             return Ok(Veredito::recusa(format!(
                 "nonce assinado por {titular}, mas a credencial e de {outro}"
             )));
+        }
+        let resolvido = ledger.resolve_did(&titular).await?;
+        if let Some(motivo) = motivo_did_inativo(&titular, &resolvido) {
+            return Ok(Veredito::recusa(motivo));
         }
 
         let mut cred_defs: Vec<CredDefVerificada> = Vec::new();
