@@ -5,9 +5,8 @@ type Estado string
 
 const (
 	AGUARDANDO_PAGAMENTO Estado = "AGUARDANDO_PAGAMENTO"
-	PAGAMENTO_CUSTODIADO Estado = "PAGAMENTO_CUSTODIADO" // pagamento retido no escrow
-	AGUARDANDO_CRLV      Estado = "AGUARDANDO_CRLV"      // emissao da nova CRLV pedida por IBC
-	CONCLUIDO            Estado = "CONCLUIDO"            // propriedade transferida
+	AGUARDANDO_CRLV      Estado = "AGUARDANDO_CRLV" // pago; emissao da nova CRLV pedida por IBC
+	CONCLUIDO            Estado = "CONCLUIDO"       // propriedade transferida
 )
 
 // formatos de prova aceitos no pedido

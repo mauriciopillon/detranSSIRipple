@@ -154,7 +154,12 @@ confere "ack ok" "$(jq -r .ok <<<"$ACK")" "true"
 confere_evento "AckRecebido {\"porta\":\"$PORTA\",\"canal\":\"$CANAL\",\"sequencia\":$SEQ}"
 
 infoln "ConcluirTransferencia"
-cc_invoke cc_transferencia "{\"function\":\"ConcluirTransferencia\",\"Args\":[\"$PEDIDO\"]}"
+# com o front no ar, o backend escuta o AckRecebido e pode concluir antes
+if [[ "$(pedido "$PEDIDO" | jq -r .estado)" == "AGUARDANDO_CRLV" ]]; then
+	cc_invoke cc_transferencia "{\"function\":\"ConcluirTransferencia\",\"Args\":[\"$PEDIDO\"]}"
+else
+	detail "concluido pelo backend do front"
+fi
 PEDIDO_JSON="$(pedido "$PEDIDO")"
 confere "estado" "$(jq -r .estado <<<"$PEDIDO_JSON")" "CONCLUIDO"
 confere "nova CRLV no pedido" "$(jq -r .crlvNova <<<"$PEDIDO_JSON")" "$CRLV_NOVA"

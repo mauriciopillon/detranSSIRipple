@@ -4,7 +4,6 @@
 const Transferencias = (() => {
     const CORES = {
         AGUARDANDO_PAGAMENTO: 'success',
-        PAGAMENTO_CUSTODIADO: 'info',
         AGUARDANDO_CRLV: 'warning',
         CONCLUIDO: 'primary',
     };

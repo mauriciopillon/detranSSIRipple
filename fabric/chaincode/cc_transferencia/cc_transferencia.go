@@ -20,7 +20,8 @@ import (
 // transferencia: vendedor -> comprador.
 //
 //	SolicitarTransferencia -> AGUARDANDO_PAGAMENTO
-//	SimularPagamento       -> PAGAMENTO_CUSTODIADO -> AGUARDANDO_CRLV (pacote ao DetranEmissor)
+//	pagamento registrado   -> AGUARDANDO_CRLV (pacote ao DetranEmissor; SimularPagamento ate o
+//	                          pagamento na XRPL existir)
 //	ConcluirTransferencia  -> CONCLUIDO (ack com a nova CRLV)
 //
 // Chaves no world state:

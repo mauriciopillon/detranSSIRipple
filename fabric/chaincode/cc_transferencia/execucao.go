@@ -10,11 +10,13 @@ import (
 	"processo"
 )
 
-// Execucao do contrato: pagamento custodiado -> emissao da nova CRLV na
-// indy_besu por IBC -> transferencia da propriedade no cc_veiculo.
+// Execucao do contrato: pagamento feito (direto ao vendedor, sem custodia) ->
+// emissao da nova CRLV na indy_besu por IBC -> transferencia da propriedade no
+// cc_veiculo. Depois do pago a nova CRLV tem de sair: nada aqui recusa por regra
+// de negocio.
 
-// Substitui o RegistrarPagamento enquanto o pagamento na XRPL nao existe: leva o
-// pedido a PAGAMENTO_CUSTODIADO sem comprovante e pede a emissao da nova CRLV.
+// Substitui o registro do pagamento na XRPL enquanto ele nao existe: sem
+// comprovante, pede a emissao da nova CRLV como o registro do pagamento faz.
 func (s *SmartContract) SimularPagamento(
 	ctx contractapi.TransactionContextInterface,
 	pedidoID string,
@@ -31,19 +33,12 @@ func (s *SmartContract) SimularPagamento(
 		return err
 	}
 
-	if pedido.Estado != processo.AGUARDANDO_PAGAMENTO {
-		return fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, não aguarda pagamento", pedidoID, pedido.Estado)
-	}
-	if err := exigirPrazo(ctx, pedido); err != nil {
-		return err
-	}
-
-	pedido.Estado = processo.PAGAMENTO_CUSTODIADO
 	return solicitarEmissao(ctx, cfg, pedido)
 }
 
 // Chamada pelo backend ao receber o AckRecebido do pacote de emissao: confere o
-// ack do DetranEmissor, transfere a propriedade e libera o escrow.
+// ack do DetranEmissor e transfere a propriedade. O pagamento ja foi ao
+// vendedor, entao nao ha escrow a liberar.
 func (s *SmartContract) ConcluirTransferencia(
 	ctx contractapi.TransactionContextInterface,
 	pedidoID string,
@@ -84,9 +79,6 @@ func (s *SmartContract) ConcluirTransferencia(
 	if _, err := processo.Invocar(ctx, CC_VEICULO, "TransferirPropriedade", pedido.Placa, pedido.ID, pedido.DIDComprador, resp.IDCRLV); err != nil {
 		return err
 	}
-	if err := liberarEscrow(ctx, cfg, pedido); err != nil {
-		return err
-	}
 
 	pedido.CRLVNova = resp.IDCRLV
 	pedido.Estado = processo.CONCLUIDO
@@ -96,15 +88,16 @@ func (s *SmartContract) ConcluirTransferencia(
 // ============== Passos da maquina de estados ==============
 
 // Envia o SolicitaEmissaoCRLV ao DetranEmissor e deixa o pedido aguardando a CRLV.
-// Ponto de entrada do pagamento: quem registra o pagamento leva o pedido a
-// PAGAMENTO_CUSTODIADO e chama esta funcao.
+// Ponto de entrada do pagamento: quem registra o pagamento feito chama esta
+// funcao, na mesma transacao, com o pedido ainda em AGUARDANDO_PAGAMENTO (nao
+// fica pedido pago sem o pacote enviado).
 func solicitarEmissao(
 	ctx contractapi.TransactionContextInterface,
 	cfg *processo.Config,
 	pedido *PedidoTransferencia,
 ) error {
-	if pedido.Estado != processo.PAGAMENTO_CUSTODIADO {
-		return fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, sem pagamento custodiado", pedido.ID, pedido.Estado)
+	if pedido.Estado != processo.AGUARDANDO_PAGAMENTO {
+		return fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, não aguarda pagamento", pedido.ID, pedido.Estado)
 	}
 	if cfg.CanalEmissao == "" {
 		return fmt.Errorf("SEM_CANAL_EMISSAO: configure o canalEmissao depois do handshake com a indy_besu")
@@ -134,19 +127,11 @@ func solicitarEmissao(
 	return salvarPedido(ctx, pedido)
 }
 
-// Libera o pagamento custodiado ao vendedor e ao Detran. Vazio ate o pagamento
-// na XRPL existir: quem fizer o pagamento envia aqui o ReleaseEscrow.
-func liberarEscrow(
-	ctx contractapi.TransactionContextInterface,
-	cfg *processo.Config,
-	pedido *PedidoTransferencia,
-) error {
-	return nil
-}
-
 // ============== Validacoes ==============
 
-// recusa o pagamento depois do prazo
+// Recusa o envio do pagamento depois do prazo da reserva. Vale so para o envio:
+// o pagamento que volta feito e aceito mesmo depois do prazo, porque o dinheiro
+// ja saiu.
 func exigirPrazo(
 	ctx contractapi.TransactionContextInterface,
 	pedido *PedidoTransferencia,
