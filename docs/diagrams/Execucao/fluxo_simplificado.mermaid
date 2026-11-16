@@ -6,42 +6,33 @@ sequenceDiagram
     participant front as Front do Detran
 
     box rgb(174, 198, 232) Hyperledger Fabric
-        participant cc_transf as cc_transferencia
-        participant cc_veic as cc_veiculo
-        participant cc_ibc
+        participant fab as Contratos <br/> cc_transferencia <br/> cc_veiculo <br/> cc_ibc
     end
-
-    box rgb(255, 236, 179) Relayer
-        participant pfi as path_fabric_indy
-    end
+    
+    participant svc as Serviço de credenciais <br/> (AnonCreds, off-chain)
 
     box rgba(22, 221, 198, 1) Indy-Besu
-        participant emi as DetranEmissor <br/> (app IBC)
-        participant reg as Registros Indy <br/> (CredDefs, revogação)
+        participant emissor as Emissor do Detran <br/> (escuta a Indy-Besu)
+        participant indy as Contratos <br/> DetranEmissor <br/> Registros (DIDs, CredDefs, revogação)
     end
 
-    participant emissor as Emissor do Detran <br/> (escuta a Indy-Besu)
 
     rect rgb(255, 242, 204)
-    Note over ven,emissor: Execução do contrato
-
-        front->>cc_transf: RegistrarPagamento (id_pedido)
-        cc_transf->>cc_transf: valida o comprovante do pagamento
-        cc_transf->>cc_ibc: SendPacket <br/> (SolicitaEmissaoCRLV: id_pedido, placa, DIDs)
-        cc_ibc->>pfi: pacote e prova
-        pfi->>emi: RecvPacket (IBC)
-        emi->>emi: valida a solicitação
-        emi-->>emissor: evento EmissaoSolicitada
-        emissor->>reg: revoga a CRLV anterior
+    Note over ven,indy: Execução do contrato (pago: a nova CRLV tem que ser emitida)
+        fab->>fab: pedido AGUARDANDO_CRLV (cc_transferencia)
+        fab->>indy: pacote IBC (cc_ibc → DetranEmissor) <br/> (SolicitaEmissaoCRLV: id_pedido, placa, DIDs)
+        indy->>indy: valida a solicitação e adia o ack (DetranEmissor)
+        indy-->>emissor: evento EmissaoSolicitada (DetranEmissor)
+        
+        emissor->>indy: revoga a CRLV anterior (Registros)
         emissor->>comp: emite a nova CRLV <br/> (did_titular = comprador)
-        emissor->>emi: confirma a emissão
-        emi->>pfi: ack {ok, id da nova CRLV}
-        pfi->>cc_ibc: Acknowledgement (IBC)
-        cc_ibc-->>front: evento AckRecebido
-        front->>cc_transf: ConcluirTransferencia (id_pedido)
-        cc_transf->>cc_veic: troca o dono e a CRLV vigente
-        cc_transf->>cc_ibc: SendPacket (ReleaseEscrow)
-        cc_transf-->>front: pedido CONCLUIDO
+        
+        emissor->>indy: confirma a emissão (DetranEmissor)
+        indy->>fab: ack IBC (DetranEmissor → cc_ibc) <br/> {ok, id da nova CRLV}
+        fab-->>front: evento AckRecebido (cc_ibc)
+        front->>fab: ConcluirTransferencia (cc_transferencia) <br/> (id_pedido)
+        fab->>fab: troca o dono e a CRLV vigente (cc_veiculo)
+        fab-->>front: pedido CONCLUIDO
         front-->>comp: nova CRLV e comprovantes
         front-->>ven: comprovantes da venda
     end

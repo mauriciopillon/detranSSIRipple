@@ -1,0 +1,36 @@
+sequenceDiagram
+    autonumber
+
+    actor comp as Comprador <br/> (carteira)
+    participant front as Front do Detran
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant fab as Contratos <br/> cc_transferencia <br/> cc_ibc
+    end
+
+    box rgb(210, 210, 240) XRPL
+        participant xev as fabric-events
+        participant evm as Processamento EVM
+        participant xcomp as Conta do comprador
+        participant xven as Conta do vendedor
+    end
+
+    rect rgb(226, 239, 218)
+    Note over comp,xven: Pagamento (XRPL)
+        comp->>comp: gera e assina a transação EVM <br/> (chainId, nonce, to, value, data, gas)
+        comp->>front: VP com id_pedido <br/> e transação assinada
+        front->>fab: EnviarPagamento (cc_transferencia) <br/> (id_pedido, VP)
+        fab->>xev: pacote IBC (cc_ibc) <br/> (id_pedido, VP com a transação assinada)
+        xev->>evm: encaminha a transação assinada
+        evm->>evm: verifica assinatura, chainId, nonce, <br/> saldo e gas, e impede replay pelo nonce
+
+        alt transação válida e execução bem-sucedida
+            evm->>xcomp: debita valor e gas
+            evm->>xven: credita o pagamento
+            evm-->>xev: sucesso + hash da transação
+        else transação rejeitada ou execução revertida
+            evm-->>xev: rejeição ou revert + hash + motivo
+        end
+
+        xev-->>fab: ack IBC (cc_ibc) <br/> (id_pedido, resultado, hash)
+    end

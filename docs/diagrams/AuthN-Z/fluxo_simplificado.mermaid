@@ -17,21 +17,30 @@ sequenceDiagram
     end
 
     rect rgb(219, 229, 241)
-    Note over ven,reg: AuthN/Z
+    Note over ven,reg: AuthN/Z </br> Dados necessário já estão registrados na Indy-Besu
         comp->>front: solicita transferência <br/> (placa, valor, contas XRPL)
         front->>svc: emite os pedidos de prova (nonce novo)
         front->>ven: pedido de prova </br> (CNH e CRLV da placa)
-        ven-->>front: prova AnonCreds <br/> + nonce assinado com a chave do DID
+        ven-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
         front->>comp: pedido de prova (CNH)
-        comp-->>front: prova AnonCreds <br/> + nonce assinado com a chave do DID
+        comp-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
 
-        front->>cc_transf: SolicitarTransferencia <br/> (placa, ANONCREDS, provas, valor, contas)
-        cc_transf->>svc: POST /verificar (cada prova)
-        svc->>reg: lê CredDefs e revogação
-        svc-->>cc_transf: veredito (titular, placa, CredDefs)
-        cc_transf->>cc_transf: provas aceitas, emissor = Detran, <br/> placa revelada = placa
-        cc_transf->>cc_veic: reserva o veículo <br/> (titular do vendedor = proprietário)
+        front->>cc_transf: SolicitarTransferencia <br/> (placa, ANONCREDS, provas, contas)
+        
+        loop para cada prova
+            cc_transf->>svc: POST /verificar (prova, nonce assinado)
+            svc->>reg: resolveSchema(schemaId)
+            reg-->>svc: resultado
+            svc->>reg: resolveCredentialDefinition(credDefId)
+            reg-->>svc: resultado
+            svc->>reg: resolveRevocationRegistryDefinition(revRegId) <br/> + resolveRevocationRegistryStatusList(revRegId)
+            reg-->>svc: resultado
+            svc->>svc: verifica a VP, o nonce (novo e não usado) <br/> e a assinatura do nonce <br/> (endereço recuperado = DID revelado)
+            svc-->>cc_transf: 200, resultado (titular, placa, CredDefs)
+        end
+
+        cc_transf->>cc_veic: reserva o veículo
+        Note over front,cc_veic: Se o resultado for positivo, a transferência segue. <br/> Senão, retorna um erro de autenticação.
         cc_transf-->>front: pedido AGUARDANDO_PAGAMENTO
         front-->>comp: pedido criado
-        Note over front,cc_veic: continua no diagrama de Pagamento
     end

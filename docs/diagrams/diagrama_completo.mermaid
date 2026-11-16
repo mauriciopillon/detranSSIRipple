@@ -1,0 +1,84 @@
+sequenceDiagram
+    autonumber
+
+    actor ven as Vendedor <br/> (carteira)
+    actor comp as Comprador <br/> (carteira)
+    participant front as Front do Detran
+
+    box rgb(174, 198, 232) Hyperledger Fabric
+        participant fab as Contratos <br/> cc_transferencia <br/> cc_veiculo <br/> cc_ibc
+    end
+
+    participant svc as Serviço de credenciais <br/> (AnonCreds, off-chain)
+
+    box rgba(22, 221, 198, 1) Indy-Besu
+        participant indy as Contratos <br/> DetranEmissor <br/> Registros (DIDs, CredDefs, revogação)
+    end
+
+    participant emissor as Emissor do Detran <br/> (escuta a Indy-Besu)
+
+    box rgb(210, 210, 240) XRPL
+        participant xev as fabric-events
+        participant evm as Processamento EVM
+    end
+
+    rect rgb(219, 229, 241)
+    Note over ven,evm: AuthN/Z <br/> Dados necessários já estão registrados na Indy-Besu
+        comp->>front: solicita transferência <br/> (placa, valor, contas XRPL)
+        front->>svc: emite os pedidos de prova (nonce novo)
+        front->>ven: pedido de prova <br/> (CNH e CRLV da placa)
+        ven-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
+        front->>comp: pedido de prova (CNH)
+        comp-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
+        front->>fab: SolicitarTransferencia (cc_transferencia) <br/> (placa, ANONCREDS, provas, contas)
+        loop para cada prova
+            fab->>svc: POST /verificar (prova, nonce assinado)
+            svc->>indy: resolveSchema(schemaId) (Registros)
+            indy-->>svc: resultado
+            svc->>indy: resolveCredentialDefinition(credDefId) (Registros)
+            indy-->>svc: resultado
+            svc->>indy: resolveRevocationRegistryDefinition(revRegId) <br/> + resolveRevocationRegistryStatusList(revRegId) (Registros)
+            indy-->>svc: resultado
+            svc->>svc: verifica a VP, o nonce (novo e não usado) <br/> e a assinatura do nonce <br/> (endereço recuperado = DID revelado)
+            svc-->>fab: 200, resultado (titular, placa, CredDefs)
+        end
+        fab->>fab: reserva o veículo (cc_veiculo)
+        Note over front,fab: Se o resultado for positivo, a transferência segue. <br/> Senão, retorna um erro de autenticação.
+        fab-->>front: pedido AGUARDANDO_PAGAMENTO
+        front-->>comp: pedido criado
+    end
+
+    rect rgb(226, 239, 218)
+    Note over ven,evm: Pagamento (XRPL)
+        comp->>front: VP com id_pedido <br/> e transação EVM assinada
+        front->>fab: EnviarPagamento (cc_transferencia) <br/> (id_pedido, VP)
+        fab->>xev: pacote IBC (cc_ibc) <br/> (id_pedido, VP)
+        xev->>evm: transação assinada
+        evm->>evm: valida e executa <br/> (debita o comprador, credita o vendedor)
+        xev-->>fab: ack (cc_ibc) <br/> (id_pedido, resultado, hash)
+        fab-->>front: evento AckRecebido (cc_ibc)
+        front->>fab: RegistrarPagamento (cc_transferencia) <br/> (id_pedido)
+        fab->>fab: confere o ack e grava o hash do pagamento <br/> (se rejeitado, continua AGUARDANDO_PAGAMENTO)
+    end
+
+    rect rgb(255, 242, 204)
+    Note over ven,evm: Execução do contrato (pago: a nova CRLV tem que ser emitida)
+        fab->>fab: pedido AGUARDANDO_CRLV (cc_transferencia)
+        fab->>indy: pacote IBC (cc_ibc → DetranEmissor) <br/> (SolicitaEmissaoCRLV: id_pedido, placa, DIDs)
+        indy->>indy: valida a solicitação e adia o ack (DetranEmissor)
+        indy-->>emissor: evento EmissaoSolicitada (DetranEmissor)
+        
+        emissor->>indy: revoga a CRLV anterior (Registros)
+        emissor->>comp: emite a nova CRLV <br/> (did_titular = comprador)
+        
+        emissor->>indy: confirma a emissão (DetranEmissor)
+        indy->>fab: ack IBC (DetranEmissor → cc_ibc) <br/> {ok, id da nova CRLV}
+        fab-->>front: evento AckRecebido (cc_ibc)
+        front->>fab: ConcluirTransferencia (cc_transferencia) <br/> (id_pedido)
+        fab->>fab: troca o dono e a CRLV vigente (cc_veiculo)
+        fab-->>front: pedido CONCLUIDO
+        front-->>comp: nova CRLV e comprovantes
+        front-->>ven: comprovantes da venda
+    end
+
+
