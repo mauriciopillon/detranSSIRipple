@@ -1,13 +1,14 @@
 /*
 yrly do IC_Detran: o yui-relayer com os modulos das chains do projeto.
-Adaptado do relayer do Interoperabilidade_YUI, sem o modulo tendermint (aqui
-nao ha chain Cosmos).
+Adaptado do relayer do Interoperabilidade_YUI, com os modulos Fabric,
+Besu e Tendermint (usado pela XRPLEVM).
 */
 package main
 
 import (
 	"log"
 
+	tendermint "github.com/hyperledger-labs/yui-relayer/chains/tendermint/module"
 	"github.com/hyperledger-labs/yui-relayer/cmd"
 
 	besuqbft "github.com/datachainlab/besu-ibc-relay-prover/module"
@@ -19,6 +20,8 @@ import (
 
 func main() {
 	if err := cmd.Execute(
+		// registra a chain e o prover Tendermint usados pela XRPLEVM
+		tendermint.Module{},
 		// registra a chain EVM, usado pela chain besu
 		ethereum.Module{},
 		// registra o signer HD, deriva do mnemonico a chave que assina as txs no besu

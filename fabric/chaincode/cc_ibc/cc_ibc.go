@@ -8,6 +8,10 @@ mensagens do Detran (mensagens.go), e expõe cada mensagem IBC como uma
 transação Fabric. O relayer chama essas transações pelo
 fabric-gateway.
 
+O pagamento XRPLEVM fica em pagamento.go: monta o pacote fabric-events v3
+com a VP recebida e usa esse mesmo app de mensagens para envio e consulta
+do ack. Nao chama RPC XRPLEVM nem recebe chave privada.
+
 Como funciona uma chamada:
  1. o argumento chega como a Msg do ibc-go em protobuf, codificada em base64;
  2. newKeeper monta os keepers do zero sobre o WorldState atual (nada fica
