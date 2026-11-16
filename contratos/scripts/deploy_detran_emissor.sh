@@ -20,10 +20,7 @@ PORTA="${PORTA:-emissao}"
 # porta do cc_ibc do outro lado do channel
 PORTA_FABRIC="${PORTA_FABRIC:-emissao}"
 
-# CredentialDefinitionRegistry do genesis (credenciais/config/indy_besu.json)
-CRED_DEF_REGISTRY="${CRED_DEF_REGISTRY:-0x0000000000000000000000000000000000004444}"
-# did:ethr da conta do Detran (CHAVE_DETRAN em credenciais/src/detran.rs)
-DID_DETRAN="${DID_DETRAN:-did:ethr:0xf17f52151ebef6c7334fad080c5704d77216b732}"
+# conta do Detran (CHAVE_DETRAN em credenciais/src/detran.rs): o emissor que confirma
 EMISSOR="${EMISSOR:-0xf17f52151ebef6c7334fad080c5704d77216b732}"
 
 # mesma conta dona do IBCHandler (deploy_ibc.sh): bindPort e onlyOwner
@@ -42,14 +39,8 @@ fi
 
 IBC_HANDLER="$(python3 -c "import json; print(json.load(open('$OUT_FILE'))['ibc_handler'])")"
 CHAIN_ID="$("$CAST_BIN" chain-id --rpc-url "$RPC_URL")"
-DID_RESOLVER="$("$CAST_BIN" parse-bytes32-address "$("$CAST_BIN" storage "$CRED_DEF_REGISTRY" 1 --rpc-url "$RPC_URL")")"
 
-if [[ "$("$CAST_BIN" code "$DID_RESOLVER" --rpc-url "$RPC_URL")" == "0x" ]]; then
-	errorln "Resolver de DIDs $DID_RESOLVER sem codigo - a rede tem os contratos Indy do genesis?"
-	exit 1
-fi
-
-infoln "Deployando DetranEmissor (resolver $DID_RESOLVER, Detran $DID_DETRAN, emissor $EMISSOR) e ligando a porta $PORTA..."
+infoln "Deployando DetranEmissor (emissor $EMISSOR, porta do Fabric $PORTA_FABRIC) e ligando a porta $PORTA..."
 (
 	cd "$APP_DIR"
 	"$FORGE_BIN" script script/DeployDetranEmissor.s.sol:DeployDetranEmissor \
@@ -57,8 +48,8 @@ infoln "Deployando DetranEmissor (resolver $DID_RESOLVER, Detran $DID_DETRAN, em
 		--mnemonics "$MNEMONIC" \
 		--mnemonic-indexes "$MNEMONIC_INDEX" \
 		--broadcast \
-		--sig "run(address,address,address,string,string,string,address)" \
-		"$IBC_HANDLER" "$CRED_DEF_REGISTRY" "$DID_RESOLVER" "$DID_DETRAN" "$PORTA" "$PORTA_FABRIC" "$EMISSOR"
+		--sig "run(address,string,string,address)" \
+		"$IBC_HANDLER" "$PORTA" "$PORTA_FABRIC" "$EMISSOR"
 )
 
 successln "DetranEmissor deployado na porta $PORTA."

@@ -2,10 +2,10 @@
 pragma solidity ^0.8.20;
 
 /*
-Testes do DetranEmissor: solicitacao aceita com ack adiado, confirmacao e recusa
-pelo emissor do Detran, conta errada, pedido repetido, recusas na chegada, 
-permissoes e handshake do canal. O IBCHandler e os registros
-do indy-besu sao mocks com a mesma interface; o pacote e o JSON que o
+Testes do DetranEmissor: solicitacao aceita com ack adiado e confirmada pelo
+emissor do Detran, sem recusa por regra de negocio (o pagamento ja foi feito),
+conta errada, pacote com defeito recusado na chegada, permissoes e handshake do
+canal. O IBCHandler e um mock com a mesma interface; o pacote e o JSON que o
 json.Marshal do Go gera para o SolicitaEmissaoCRLV.
 */
 import {Test} from "forge-std/Test.sol";
@@ -15,11 +15,6 @@ import {IIBCModule} from "yui-ibc-solidity/core/26-router/IIBCModule.sol";
 import {IIBCModuleErrors} from "yui-ibc-solidity/core/26-router/IIBCModuleErrors.sol";
 import {Channel, ChannelCounterparty} from "yui-ibc-solidity/proto/Channel.sol";
 import {Height} from "yui-ibc-solidity/proto/Client.sol";
-import {
-    CredentialDefinitionRecord,
-    CredentialDefinitionMetadata
-} from "indy-besu/anoncreds/CredentialDefinitionTypes.sol";
-import {DidMetadata} from "indy-besu/did/DidTypes.sol";
 import {DetranEmissor} from "../src/DetranEmissor.sol";
 
 // IBCHandler: guarda os acks gravados pelo app
@@ -45,37 +40,6 @@ contract HandlerMock {
     }
 }
 
-// UniversalDidResolver: so DIDs registrados resolvem
-contract ResolverMock {
-    mapping(string => bool) public existe;
-    mapping(string => DidMetadata) private _meta;
-
-    function gravar(string calldata did, address owner, bool desativado) external {
-        existe[did] = true;
-        _meta[did] = DidMetadata(owner, 0, 0, 0, desativado);
-    }
-
-    function resolveMetadata(string calldata did) external view returns (DidMetadata memory) {
-        require(existe[did], "IncorrectDid");
-        return _meta[did];
-    }
-}
-
-// CredentialDefinitionRegistry: chave keccak256(id), reverte se nao existe
-contract CredDefRegistryMock {
-    mapping(bytes32 => bytes) private _credDefs;
-
-    function gravar(string calldata id, bytes calldata credDef) external {
-        _credDefs[keccak256(bytes(id))] = credDef;
-    }
-
-    function resolveCredentialDefinition(bytes32 id) external view returns (CredentialDefinitionRecord memory r) {
-        require(_credDefs[id].length != 0, "CredentialDefinitionNotFound");
-        r.credDef = _credDefs[id];
-        r.metadata = CredentialDefinitionMetadata(1);
-    }
-}
-
 contract DetranEmissorTest is Test {
     address constant EMISSOR = address(0xE1);
     string constant PORTA = "emissao";
@@ -84,46 +48,20 @@ contract DetranEmissorTest is Test {
     string constant PLACA = "ABC1D23";
     string constant CRLV_ANTERIOR = "crlv-001";
     string constant CRLV_NOVA = "crlv-002";
-    string constant DID_DETRAN = "did:ethr:0xf17f52151ebef6c7334fad080c5704d77216b732";
-    string constant DID_OUTRO = "did:ethr:0xfe3b557e8fb62b89f4916b721be55ceb828dbd73";
     string constant DID_VENDEDOR = "did:ethr:0x1111111111111111111111111111111111111111";
     string constant DID_COMPRADOR = "did:ethr:0x2222222222222222222222222222222222222222";
     string constant CD_CRLV = "did:ethr:0xf17f52151ebef6c7334fad080c5704d77216b732/anoncreds/v0/CLAIM_DEF/"
         "did:ethr:0xf17f52151ebef6c7334fad080c5704d77216b732:CRLV:1.0/detran";
-    string constant CD_FALSA = "did:ethr:0xfe3b557e8fb62b89f4916b721be55ceb828dbd73/anoncreds/v0/CLAIM_DEF/"
-        "did:ethr:0xfe3b557e8fb62b89f4916b721be55ceb828dbd73:CRLV:1.0/detran";
 
     HandlerMock handler;
-    ResolverMock resolver;
-    CredDefRegistryMock registro;
     DetranEmissor app;
 
     function setUp() public {
         handler = new HandlerMock();
-        resolver = new ResolverMock();
-        registro = new CredDefRegistryMock();
-        app = new DetranEmissor(address(handler), address(registro), address(resolver), DID_DETRAN, PORTA, EMISSOR);
-
-        resolver.gravar(DID_DETRAN, address(0xf17f), false);
-        resolver.gravar(DID_OUTRO, address(0xfe3b), false);
-        resolver.gravar(DID_VENDEDOR, address(0x1111), false);
-        resolver.gravar(DID_COMPRADOR, address(0x2222), false);
-        registro.gravar(CD_CRLV, _credDef(DID_DETRAN));
-        registro.gravar(CD_FALSA, _credDef(DID_OUTRO));
+        app = new DetranEmissor(address(handler), PORTA, EMISSOR);
     }
 
     // ============== Ajudantes ==============
-
-    // JSON da CredDef como o VDR grava
-    function _credDef(string memory emissor) internal pure returns (bytes memory) {
-        return abi.encodePacked(
-            '{"issuerId":"',
-            emissor,
-            '","schemaId":"',
-            emissor,
-            '/anoncreds/v0/SCHEMA/CRLV/1.0","credDefType":"CL","tag":"detran","value":{"primary":{"n":"1"}}}'
-        );
-    }
 
     function _solicitacao(string memory pedido, string memory comprador, string memory credDef)
         internal
@@ -235,25 +173,50 @@ contract DetranEmissorTest is Test {
         assertEq(uint8(app.situacao(PEDIDO)), uint8(DetranEmissor.Situacao.CONFIRMADA));
     }
 
-    function test_RecusarGravaOAck() public {
-        _receber(_valida(), 7);
-        vm.prank(EMISSOR);
-        app.recusarEmissao(PEDIDO, "falha na revogacao da CRLV anterior");
+    // ============== Sem recusa por regra de negocio ==============
 
-        (,, uint64 seq, string memory ack) = _ultimoAck();
+    // DIDs e CredDef foram conferidos na AuthN/Z: o contrato nao os consulta e
+    // aceita qualquer valor bem formado
+    function test_AceitaSemConferirDIDsECredDef() public {
+        bytes memory dados = _solicitacao(PEDIDO, "did:ethr:0xdesconhecido", "cd-x");
+        assertEq(_receber(dados, 7), "");
+        assertEq(uint8(app.situacao(PEDIDO)), uint8(DetranEmissor.Situacao.PENDENTE));
+        vm.prank(EMISSOR);
+        app.confirmarEmissao(PEDIDO, CRLV_NOVA);
+        (,,, string memory ack) = _ultimoAck();
+        assertEq(
+            ack,
+            string.concat(
+                '{"ok":true,"motivo":"","pedidoID":"',
+                PEDIDO,
+                '","idCRLV":"',
+                CRLV_NOVA,
+                '","hashCredDef":"',
+                vm.toString(keccak256(bytes("cd-x"))),
+                '"}'
+            )
+        );
+    }
+
+    // sem emissor a solicitacao fica pendente; o dono define o emissor e ela e
+    // confirmada no pacote original
+    function test_SemEmissorFicaPendente() public {
+        app.definirEmissor(address(0));
+        assertEq(_receber(_valida(), 7), "");
+        assertEq(uint8(app.situacao(PEDIDO)), uint8(DetranEmissor.Situacao.PENDENTE));
+        app.definirEmissor(EMISSOR);
+        vm.prank(EMISSOR);
+        app.confirmarEmissao(PEDIDO, CRLV_NOVA);
+        (,, uint64 seq,) = _ultimoAck();
         assertEq(seq, 7);
-        assertEq(ack, _recusa(PEDIDO, "falha na revogacao da CRLV anterior"));
-        assertEq(uint8(app.situacao(PEDIDO)), uint8(DetranEmissor.Situacao.RECUSADA));
     }
 
     // ============== Emissor ==============
 
-    function test_SoOEmissorConfirmaOuRecusa() public {
+    function test_SoOEmissorConfirma() public {
         _receber(_valida(), 7);
         vm.expectRevert(abi.encodeWithSelector(DetranEmissor.SoEmissor.selector, address(this)));
         app.confirmarEmissao(PEDIDO, CRLV_NOVA);
-        vm.expectRevert(abi.encodeWithSelector(DetranEmissor.SoEmissor.selector, address(this)));
-        app.recusarEmissao(PEDIDO, "motivo");
         assertEq(handler.total(), 0);
     }
 
@@ -265,10 +228,6 @@ contract DetranEmissorTest is Test {
             abi.encodeWithSelector(DetranEmissor.EmissaoNaoPendente.selector, PEDIDO, DetranEmissor.Situacao.CONFIRMADA)
         );
         app.confirmarEmissao(PEDIDO, "crlv-003");
-        vm.expectRevert(
-            abi.encodeWithSelector(DetranEmissor.EmissaoNaoPendente.selector, PEDIDO, DetranEmissor.Situacao.CONFIRMADA)
-        );
-        app.recusarEmissao(PEDIDO, "tarde demais");
         vm.stopPrank();
         assertEq(handler.total(), 1);
     }
@@ -289,7 +248,7 @@ contract DetranEmissorTest is Test {
         vm.expectRevert(abi.encodeWithSelector(DetranEmissor.TextoInvalido.selector, ""));
         app.confirmarEmissao(PEDIDO, "");
         vm.expectRevert(abi.encodeWithSelector(DetranEmissor.TextoInvalido.selector, "a\\b"));
-        app.recusarEmissao(PEDIDO, "a\\b");
+        app.confirmarEmissao(PEDIDO, "a\\b");
         vm.stopPrank();
     }
 
@@ -305,7 +264,7 @@ contract DetranEmissorTest is Test {
         assertEq(handler.total(), 1);
     }
 
-    // ============== Recusas na chegada (ack na hora) ==============
+    // ============== Pacote com defeito (ack de recusa na hora) ==============
 
     function test_PedidoRepetido() public {
         _receber(_valida(), 7);
@@ -315,35 +274,6 @@ contract DetranEmissorTest is Test {
         app.confirmarEmissao(PEDIDO, CRLV_NOVA);
         (,, uint64 seq,) = _ultimoAck();
         assertEq(seq, 7);
-    }
-
-    function test_CompradorDesativado() public {
-        resolver.gravar(DID_COMPRADOR, address(0x2222), true);
-        assertEq(_receber(_valida(), 7), _recusa(PEDIDO, string.concat("DID desativado: ", DID_COMPRADOR)));
-        assertEq(uint8(app.situacao(PEDIDO)), uint8(DetranEmissor.Situacao.NENHUMA));
-    }
-
-    function test_CompradorInvalido() public {
-        bytes memory dados = _solicitacao(PEDIDO, "did:ethr:0xdesconhecido", CD_CRLV);
-        assertEq(_receber(dados, 7), _recusa(PEDIDO, "DID invalido: did:ethr:0xdesconhecido"));
-    }
-
-    function test_CredDefDeOutroEmissor() public {
-        assertEq(
-            _receber(_solicitacao(PEDIDO, DID_COMPRADOR, CD_FALSA), 7),
-            _recusa(PEDIDO, string.concat("CredDef ", CD_FALSA, " emitida por ", DID_OUTRO, ", nao pelo Detran"))
-        );
-    }
-
-    function test_CredDefDesconhecida() public {
-        assertEq(
-            _receber(_solicitacao(PEDIDO, DID_COMPRADOR, "cd-x"), 7), _recusa(PEDIDO, "CredDef desconhecida: cd-x")
-        );
-    }
-
-    function test_SemEmissorConfigurado() public {
-        app.definirEmissor(address(0));
-        assertEq(_receber(_valida(), 7), _recusa(PEDIDO, "emissor do Detran nao configurado"));
     }
 
     function test_CamposVazios() public {

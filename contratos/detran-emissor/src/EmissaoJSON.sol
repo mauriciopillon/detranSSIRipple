@@ -2,8 +2,7 @@
 pragma solidity ^0.8.20;
 
 /*
-Leitura do SolicitaEmissaoCRLV enviado pelo cc_transferencia e do issuerId de
-uma CredDef gravada no CredentialDefinitionRegistry.
+Leitura do SolicitaEmissaoCRLV enviado pelo cc_transferencia.
 
 	{"pedidoID":"...","placa":"...","didVendedor":"...","didComprador":"...",
 	 "crlvAnterior":"...","credDefCRLV":"..."}
@@ -40,22 +39,6 @@ library EmissaoJSON {
         (ok, i) = _esperar(dados, i, "}");
         if (!ok || i != dados.length) return (false, s);
         return (true, s);
-    }
-
-    // issuerId do JSON da CredDef como o VDR grava ({..."issuerId":"did:..."...});
-    // ok=false se nao achar ou se o valor tiver escape
-    function issuerId(bytes memory credDef) internal pure returns (bool ok, string memory id) {
-        bytes memory chave = '"issuerId":';
-        if (credDef.length < chave.length) return (false, "");
-        for (uint256 i = 0; i + chave.length <= credDef.length; i++) {
-            bool achou;
-            (achou,) = _esperar(credDef, i, chave);
-            if (achou) {
-                (ok,, id) = _lerString(credDef, i + chave.length);
-                return (ok, id);
-            }
-        }
-        return (false, "");
     }
 
     // texto que pode entrar no JSON do ack sem escape

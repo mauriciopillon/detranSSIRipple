@@ -5,7 +5,9 @@
 #      depois de um relay-acknowledgements; confirmarEmissao feito a mao com a
 #      conta do Detran -> o relayer leva o ack escrito nessa transacao posterior
 #      ao cc_ibc (ACK + AckRecebido)
-#   2. CredDef desconhecida -> recusa na chegada, ack na hora
+#   2. CredDef desconhecida -> aceita mesmo assim (pago: sem recusa por regra
+#      de negocio; DIDs e CredDef sao conferidos na AuthN/Z), confirmada a mao
+#   3. pedido repetido (defeito do pacote) -> recusa na chegada, ack na hora
 # Uso: ./teste_canal_emissao.sh   (make indy-deploy-emissor, channel-emissao e
 #      detran-artefatos)
 
@@ -74,6 +76,13 @@ situacao() {
 	cast call "$EMISSOR" 'situacao(string)(uint8)' "$1" --rpc-url "$INDY_RPC"
 }
 
+# confirmarEmissao com a conta do Detran (a indy_besu cobra gas 0 e a conta nao
+# tem saldo)
+confirmar() {
+	cast send "$EMISSOR" 'confirmarEmissao(string,string)' "$1" "$2" \
+		--private-key "$DETRAN_PRIVATE_KEY" --legacy --gas-price 0 --rpc-url "$INDY_RPC" >>"$LOG" 2>&1
+}
+
 # Uso: pacote <pedido> <did comprador> <credDef>
 pacote() {
 	jq -cn --arg id "$1" --arg comp "$2" --arg cd "$3" --arg vend "$DID_DETRAN" --arg placa "T34$SUFIXO" '{
@@ -89,7 +98,6 @@ if relayer_em_container; then
 	trap 'detail "Religando o relayer em container..."; docker start relayer_fabric_indy >/dev/null' EXIT
 fi
 infoln "Teste do DetranEmissor $EMISSOR ($PORTA/$CANAL, log em $LOG)"
-confere "DID do Detran no contrato" "$(cast call "$EMISSOR" 'didDetran()(string)' --rpc-url "$INDY_RPC")" "\"$DID_DETRAN\""
 confere "conta do emissor" "$(cast call "$EMISSOR" 'emissor()(address)' --rpc-url "$INDY_RPC")" \
 	"$(cast wallet address "$DETRAN_PRIVATE_KEY")"
 
@@ -104,9 +112,7 @@ relay_acks
 confere "sem ack antes da confirmacao" "$(jq -r .estado <<<"$(query_ack "$SEQ")")" "PENDENTE"
 
 detail "confirmarEmissao com a conta do Detran"
-# a indy_besu cobra gas 0 e a conta do Detran nao tem saldo
-cast send "$EMISSOR" 'confirmarEmissao(string,string)' "$PEDIDO" "crlv-nova-$SUFIXO" \
-	--private-key "$DETRAN_PRIVATE_KEY" --legacy --gas-price 0 --rpc-url "$INDY_RPC" >>"$LOG" 2>&1
+confirmar "$PEDIDO" "crlv-nova-$SUFIXO"
 confere "situacao no contrato (2 = CONFIRMADA)" "$(situacao "$PEDIDO")" "2"
 relay_acks
 confere "estado do pacote" "$(jq -r .estado <<<"$(query_ack "$SEQ")")" "ACK"
@@ -115,14 +121,27 @@ detail "ack: $ACK"
 confere "ack" "$ACK" "{\"ok\":true,\"motivo\":\"\",\"pedidoID\":\"$PEDIDO\",\"idCRLV\":\"crlv-nova-$SUFIXO\",\"hashCredDef\":\"$(cast keccak "$CD_CRLV")\"}"
 confere_evento "AckRecebido {\"porta\":\"$PORTA\",\"canal\":\"$CANAL\",\"sequencia\":$SEQ}"
 
-infoln "Caso 2: CredDef desconhecida, recusa com ack na hora"
+infoln "Caso 2: CredDef desconhecida aceita (sem recusa por regra de negocio)"
 PEDIDO2="TRF-T34B-$SUFIXO"
 CD_X="$DID_DETRAN/anoncreds/v0/CLAIM_DEF/$DID_DETRAN:CRLV:9.9/detran"
 SEQ2="$(enviar "$(pacote "$PEDIDO2" "$COMPRADOR" "$CD_X")")"
 relay_pacotes
 relay_acks
-confere "situacao no contrato (0 = NENHUMA)" "$(situacao "$PEDIDO2")" "0"
+confere "situacao no contrato (1 = PENDENTE)" "$(situacao "$PEDIDO2")" "1"
+confere "sem ack antes da confirmacao" "$(jq -r .estado <<<"$(query_ack "$SEQ2")")" "PENDENTE"
+confirmar "$PEDIDO2" "crlv-x-$SUFIXO"
+relay_acks
 confere "ack" "$(ack_de "$SEQ2")" \
-	"{\"ok\":false,\"motivo\":\"CredDef desconhecida: $CD_X\",\"pedidoID\":\"$PEDIDO2\",\"idCRLV\":\"\",\"hashCredDef\":\"\"}"
+	"{\"ok\":true,\"motivo\":\"\",\"pedidoID\":\"$PEDIDO2\",\"idCRLV\":\"crlv-x-$SUFIXO\",\"hashCredDef\":\"$(cast keccak "$CD_X")\"}"
+
+infoln "Caso 3: pedido repetido (defeito do pacote), recusa com ack na hora"
+SEQ3="$(enviar "$(pacote "$PEDIDO" "$COMPRADOR" "$CD_CRLV")")"
+relay_pacotes
+relay_acks
+confere "situacao continua (2 = CONFIRMADA)" "$(situacao "$PEDIDO")" "2"
+confere "ack" "$(ack_de "$SEQ3")" \
+	"{\"ok\":false,\"motivo\":\"pedido $PEDIDO ja recebido\",\"pedidoID\":\"$PEDIDO\",\"idCRLV\":\"\",\"hashCredDef\":\"\"}"
+confere "recusarEmissao nao existe mais" \
+	"$(cast call "$EMISSOR" 'recusarEmissao(string,string)' "$PEDIDO" "x" --from "$(cast wallet address "$DETRAN_PRIVATE_KEY")" --rpc-url "$INDY_RPC" >/dev/null 2>&1 && echo existe || echo removido)" "removido"
 
 fim_do_teste "Todos os casos conferem."
