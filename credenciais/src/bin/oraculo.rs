@@ -1,23 +1,30 @@
 // Oraculo emissor do Detran: escuta o EmissaoSolicitada do DetranEmissor na
 // indy_besu, revoga a CRLV anterior, emite a nova na carteira do comprador e
-// grava o ack no contrato (confirmarEmissao), que o relayer leva ao Fabric. Se
-// a solicitacao nao puder ser atendida, grava a recusa (recusarEmissao).
+// grava o ack no contrato (confirmarEmissao), que o relayer leva ao Fabric.
+// O pagamento ja foi feito: nenhum pedido e recusado. Cada pedido tenta ate
+// emitir, com espera crescente, sem segurar os outros; o que depende do Detran
+// e a falha que se repete viram AVISO no log.
 //
-//   INDY_RPC              no da indy_besu (padrao http://127.0.0.1:8645)
-//   DETRAN_EMISSOR        endereco do DetranEmissor (padrao: deployments da indy_besu)
-//   DETRAN_PRIVATE_KEY    conta do emissor (padrao: conta de desenvolvimento do Detran)
-//   ORACULO_INTERVALO_SEG intervalo entre as leituras de eventos (padrao 3)
+//   INDY_RPC               no da indy_besu (padrao http://127.0.0.1:8645)
+//   DETRAN_EMISSOR         endereco do DetranEmissor (padrao: deployments da indy_besu)
+//   ORACULO_INTERVALO_SEG  intervalo entre as leituras e espera da 1a nova tentativa (padrao 3)
+//   ORACULO_ESPERA_MAX_SEG espera maxima entre tentativas do mesmo pedido (padrao 60)
 //
 // So atende pedido PENDENTE no contrato; ao subir, le os eventos desde o bloco 0
 // e pula os ja atendidos. A emissao e idempotente (oraculo::atender), entao
-// cair no meio de um pedido e subir de novo nao emite duas vezes.
+// tentar de novo ou cair no meio de um pedido nao emite duas vezes.
 
 use detran_credenciais::{
     detran,
     ledger::BesuLedger,
-    oraculo::{self, Erro, Solicitacao},
+    oraculo::{self, Erro, Fila, Solicitacao, AVISO_TENTATIVAS},
 };
-use std::{env, fs, path::PathBuf, str::FromStr, time::Duration};
+use std::{
+    env, fs,
+    path::PathBuf,
+    str::FromStr,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use web3::{
     ethabi::{self, ParamType, Token},
     signing::{keccak256, SecretKey},
@@ -43,6 +50,20 @@ struct Oraculo {
 
 fn log(msg: &str) {
     eprintln!("[oraculo] {msg}");
+}
+
+fn agora() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
+
+fn env_seg(nome: &str, padrao: u64) -> u64 {
+    env::var(nome)
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(padrao)
 }
 
 fn deployments() -> PathBuf {
@@ -123,7 +144,11 @@ impl Oraculo {
     }
 
     // transacao legada com gas 0 (a indy_besu nao cobra e a conta nao tem saldo)
-    async fn enviar(&self, funcao: &str, a: &str, b: &str) -> Result<H256, String> {
+    async fn enviar(&self, funcao: &str, a: &str, b: &str) -> Result<H256, Erro> {
+        self.enviar_tx(funcao, a, b).await.map_err(Erro::Falha)
+    }
+
+    async fn enviar_tx(&self, funcao: &str, a: &str, b: &str) -> Result<H256, String> {
         let dados = chamada(
             funcao,
             &[ParamType::String, ParamType::String],
@@ -167,43 +192,24 @@ impl Oraculo {
         Err(format!("{funcao} sem recibo (tx {hash:?})"))
     }
 
-    // Err so em falha passageira: o bloco e lido de novo no proximo ciclo
-    async fn processar(&self, s: &Solicitacao) -> Result<(), String> {
-        let situacao = self.situacao(&s.pedido_id).await?;
+    // uma tentativa do pedido: Ok(true) atendido agora, Ok(false) ja atendido
+    // no contrato, Err para tentar de novo
+    async fn atender(&self, s: &Solicitacao) -> Result<bool, Erro> {
+        let situacao = self.situacao(&s.pedido_id).await.map_err(Erro::Falha)?;
         if situacao != PENDENTE {
-            log(&format!(
-                "{} ja atendido (situacao {situacao})",
-                s.pedido_id
-            ));
-            return Ok(());
+            return Ok(false);
         }
+        let id = oraculo::atender(&self.ledger, s).await?;
+        let tx = self.enviar("confirmarEmissao", &s.pedido_id, &id).await?;
         log(&format!(
-            "{}: placa {}, revoga {} e emite ao comprador {}",
-            s.pedido_id, s.placa, s.crlv_anterior, s.did_comprador
+            "{}: {id} emitida, ack gravado (tx {tx:?})",
+            s.pedido_id
         ));
-        match oraculo::atender(&self.ledger, s).await {
-            Ok(id) => {
-                let tx = self.enviar("confirmarEmissao", &s.pedido_id, &id).await?;
-                log(&format!(
-                    "{}: {id} emitida, ack gravado (tx {tx:?})",
-                    s.pedido_id
-                ));
-            }
-            Err(Erro::Recusa(motivo)) => {
-                let motivo = oraculo::motivo_seguro(&motivo);
-                let tx = self.enviar("recusarEmissao", &s.pedido_id, &motivo).await?;
-                log(&format!(
-                    "{}: recusado ({motivo}), ack gravado (tx {tx:?})",
-                    s.pedido_id
-                ));
-            }
-            Err(Erro::Falha(e)) => return Err(format!("{}: {e}", s.pedido_id)),
-        }
-        Ok(())
+        Ok(true)
     }
 
-    // le os eventos de [de, ate] e atende cada solicitacao
-    async fn ciclo(&self, de: u64, ate: u64) -> Result<(), String> {
+    // le os eventos de [de, ate] e poe cada solicitacao na fila
+    async fn ler(&self, de: u64, ate: u64, fila: &mut Fila) -> Result<(), String> {
         let topico = H256::from(keccak256(EVENTO.as_bytes()));
         let filtro = FilterBuilder::default()
             .address(vec![self.contrato])
@@ -219,7 +225,7 @@ impl Oraculo {
             .map_err(|e| e.to_string())?;
         for l in logs {
             match decodificar(&l.data.0) {
-                Ok(s) => self.processar(&s).await?,
+                Ok(s) => fila.incluir(s, agora()),
                 Err(e) => log(&format!(
                     "evento ilegivel no bloco {:?}: {e}",
                     l.block_number
@@ -227,6 +233,33 @@ impl Oraculo {
             }
         }
         Ok(())
+    }
+
+    // tenta os pedidos cuja vez chegou; cada falha reagenda so aquele pedido
+    async fn tentar(&self, fila: &mut Fila) {
+        for s in fila.prontas(agora()) {
+            match self.atender(&s).await {
+                Ok(atendido) => {
+                    if !atendido {
+                        log(&format!("{} ja atendido", s.pedido_id));
+                    }
+                    fila.concluir(&s.pedido_id);
+                }
+                Err(erro) => {
+                    let Some((tentativas, espera)) = fila.falhou(&s.pedido_id, agora()) else {
+                        continue;
+                    };
+                    let aviso = matches!(erro, Erro::Impedimento(_))
+                        || tentativas >= AVISO_TENTATIVAS;
+                    log(&format!(
+                        "{}{}: tentativa {tentativas} sem emitir ({}); tenta de novo em {espera}s",
+                        if aviso { "AVISO ao Detran: " } else { "" },
+                        s.pedido_id,
+                        erro.texto()
+                    ));
+                }
+            }
+        }
     }
 }
 
@@ -240,10 +273,8 @@ async fn main() {
 
 async fn rodar() -> Result<(), String> {
     let rpc = env::var("INDY_RPC").unwrap_or_else(|_| "http://127.0.0.1:8645".to_string());
-    let intervalo = env::var("ORACULO_INTERVALO_SEG")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(3);
+    let intervalo = env_seg("ORACULO_INTERVALO_SEG", 3);
+    let mut fila = Fila::nova(intervalo, env_seg("ORACULO_ESPERA_MAX_SEG", 60));
     let web3 = Web3::new(Http::new(&rpc).map_err(|e| e.to_string())?);
     let chain_id = web3
         .eth()
@@ -265,20 +296,22 @@ async fn rodar() -> Result<(), String> {
         oraculo.contrato
     ));
 
+    // os blocos sempre avancam depois de lidos: a nova tentativa e por pedido
     let mut proximo = 0u64;
     loop {
         match oraculo.web3.eth().block_number().await {
             Ok(topo) => {
                 let topo = topo.as_u64();
                 if topo >= proximo {
-                    match oraculo.ciclo(proximo, topo).await {
+                    match oraculo.ler(proximo, topo, &mut fila).await {
                         Ok(()) => proximo = topo + 1,
-                        Err(e) => log(&format!("falha, tenta de novo: {e}")),
+                        Err(e) => log(&format!("eventos nao lidos, tenta de novo: {e}")),
                     }
                 }
             }
             Err(e) => log(&format!("indy_besu fora do ar: {e}")),
         }
+        oraculo.tentar(&mut fila).await;
         async_std::task::sleep(Duration::from_secs(intervalo)).await;
     }
 }

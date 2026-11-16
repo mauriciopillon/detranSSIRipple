@@ -1,11 +1,16 @@
 // Emissor do Detran como oraculo do DetranEmissor: atende uma solicitacao de
 // emissao da nova CRLV (evento EmissaoSolicitada) revogando a CRLV anterior e
 // emitindo a nova na carteira do comprador. O binario oraculo escuta o evento e
-// grava o ack no contrato (confirmarEmissao ou recusarEmissao).
+// grava o ack no contrato (confirmarEmissao).
+//
+// O pagamento ja foi feito, entao nada e recusado: toda falha vira nova
+// tentativa daquele pedido (Fila), com espera crescente, e o que depende do
+// Detran (dados inconsistentes, carteira faltando) gera aviso no log.
 //
 // Idempotente por pedido: a CRLV anterior ja revogada nao e revogada de novo e
 // uma CRLV da placa ja emitida ao comprador depois da anterior e reaproveitada,
-// entao reiniciar o oraculo no meio de um pedido nao emite duas vezes.
+// entao tentar de novo ou reiniciar o oraculo no meio de um pedido nao emite
+// duas vezes.
 
 use crate::{
     carteira::Carteira,
@@ -39,12 +44,95 @@ pub struct Plano {
     pub validade: String,
 }
 
+// as duas tentam de novo; so muda o aviso
 #[derive(Debug, PartialEq)]
 pub enum Erro {
-    // a solicitacao nao pode ser atendida: vira recusarEmissao
-    Recusa(String),
-    // falha passageira (rede, arquivos): tenta de novo no proximo ciclo
+    // precisa do Detran (solicitacao que nao bate com as CRLVs emitidas,
+    // carteira do comprador faltando): avisa ja na primeira tentativa
+    Impedimento(String),
+    // falha passageira (rede, arquivos)
     Falha(String),
+}
+
+impl Erro {
+    pub fn texto(&self) -> &str {
+        match self {
+            Erro::Impedimento(e) | Erro::Falha(e) => e,
+        }
+    }
+}
+
+// a partir de quantas tentativas uma falha passageira vira aviso ao Detran
+pub const AVISO_TENTATIVAS: u32 = 5;
+
+// espera antes da tentativa seguinte: base, 2*base, 4*base... ate o maximo
+pub fn espera(tentativas: u32, base: u64, maximo: u64) -> u64 {
+    let fator = 1u64 << tentativas.saturating_sub(1).min(32);
+    base.saturating_mul(fator).min(maximo).max(base.min(maximo))
+}
+
+// pedidos aguardando emissao, cada um com as proprias tentativas: um pedido que
+// falha nao segura os outros
+#[derive(Debug)]
+pub struct Fila {
+    base: u64,
+    maximo: u64,
+    itens: BTreeMap<String, Pendente>,
+}
+
+#[derive(Debug)]
+struct Pendente {
+    solicitacao: Solicitacao,
+    tentativas: u32,
+    proxima: u64,
+}
+
+impl Fila {
+    pub fn nova(base: u64, maximo: u64) -> Fila {
+        Fila {
+            base,
+            maximo,
+            itens: BTreeMap::new(),
+        }
+    }
+
+    // inclui para tentar ja; um pedido que ja esta na fila fica como esta
+    pub fn incluir(&mut self, s: Solicitacao, agora: u64) {
+        self.itens
+            .entry(s.pedido_id.clone())
+            .or_insert(Pendente {
+                solicitacao: s,
+                tentativas: 0,
+                proxima: agora,
+            });
+    }
+
+    // solicitacoes cuja vez chegou
+    pub fn prontas(&self, agora: u64) -> Vec<Solicitacao> {
+        self.itens
+            .values()
+            .filter(|p| p.proxima <= agora)
+            .map(|p| p.solicitacao.clone())
+            .collect()
+    }
+
+    // atendida (ou ja atendida no contrato): sai da fila
+    pub fn concluir(&mut self, pedido_id: &str) {
+        self.itens.remove(pedido_id);
+    }
+
+    // reagenda depois de uma falha; devolve as tentativas feitas e a espera
+    pub fn falhou(&mut self, pedido_id: &str, agora: u64) -> Option<(u32, u64)> {
+        let p = self.itens.get_mut(pedido_id)?;
+        p.tentativas += 1;
+        let espera = espera(p.tentativas, self.base, self.maximo);
+        p.proxima = agora + espera;
+        Some((p.tentativas, espera))
+    }
+
+    pub fn tamanho(&self) -> usize {
+        self.itens.len()
+    }
 }
 
 // indice de "CRLV-<n>"
@@ -116,35 +204,16 @@ pub fn carteira_do_did(did: &str) -> Result<Carteira, String> {
         .ok_or_else(|| format!("nenhuma carteira com o DID {did}"))
 }
 
-// motivo que pode ir no ack do DetranEmissor (sem aspas, barra invertida nem
-// caracteres de controle) e nao vazio
-pub fn motivo_seguro(motivo: &str) -> String {
-    let limpo: String = motivo
-        .chars()
-        .map(|c| match c {
-            '"' => '\'',
-            '\\' => '/',
-            c if c.is_control() => ' ',
-            c => c,
-        })
-        .collect();
-    if limpo.trim().is_empty() {
-        "falha na emissao".to_string()
-    } else {
-        limpo
-    }
-}
-
 // revoga a CRLV anterior e emite a nova ao comprador; devolve o id da nova
 pub async fn atender(ledger: &BesuLedger, s: &Solicitacao) -> Result<String, Erro> {
     let mut artefatos = detran::carregar().map_err(Erro::Falha)?;
     let art = artefatos
         .credencial(TIPO_CRLV)
         .ok_or_else(|| Erro::Falha("artefatos sem a CRLV".to_string()))?;
-    let plano = planejar(&art.cred_def_id, &art.emitidas, s).map_err(Erro::Recusa)?;
-    // a carteira e conferida antes de revogar: sem ela o pedido e recusado
-    // com a CRLV anterior ainda valida
-    let mut carteira = carteira_do_did(&s.did_comprador).map_err(Erro::Recusa)?;
+    let plano = planejar(&art.cred_def_id, &art.emitidas, s).map_err(Erro::Impedimento)?;
+    // a carteira e conferida antes de revogar: sem ela o pedido espera com a
+    // CRLV anterior ainda valida
+    let mut carteira = carteira_do_did(&s.did_comprador).map_err(Erro::Impedimento)?;
 
     if plano.revogar {
         detran::revogar(ledger, &mut artefatos, TIPO_CRLV, plano.indice_anterior)
@@ -248,8 +317,10 @@ mod testes {
         );
     }
 
+    // solicitacao que nao bate com as CRLVs emitidas: impedimento (o oraculo
+    // tenta de novo e avisa o Detran), nunca recusa
     #[test]
-    fn recusas() {
+    fn impedimentos() {
         let emitidas = [
             emitida(1, VEND, "ABC1D23", false),
             emitida(2, COMP, "XYZ9Z99", false),
@@ -281,8 +352,41 @@ mod testes {
     }
 
     #[test]
-    fn motivo_sem_quebrar_o_json() {
-        assert_eq!(motivo_seguro("a \"b\" c\\d\ne"), "a 'b' c/d e");
-        assert_eq!(motivo_seguro(" "), "falha na emissao");
+    fn espera_cresce_ate_o_maximo() {
+        let esperas: Vec<u64> = (1..=7).map(|t| espera(t, 3, 60)).collect();
+        assert_eq!(esperas, [3, 6, 12, 24, 48, 60, 60]);
+        assert_eq!(espera(0, 3, 60), 3);
+        assert_eq!(espera(1000, 3, 60), 60);
+    }
+
+    // cada pedido tem a sua vez: o que falha espera, o outro segue
+    #[test]
+    fn fila_por_pedido() {
+        let mut fila = Fila::nova(3, 60);
+        let a = Solicitacao {
+            pedido_id: "TRF-a".to_string(),
+            ..solicitacao("CRLV-1")
+        };
+        let b = Solicitacao {
+            pedido_id: "TRF-b".to_string(),
+            ..solicitacao("CRLV-1")
+        };
+        fila.incluir(a.clone(), 100);
+        fila.incluir(b, 100);
+        assert_eq!(fila.prontas(100).len(), 2);
+
+        assert_eq!(fila.falhou("TRF-a", 100), Some((1, 3)));
+        let ids = |v: Vec<Solicitacao>| v.into_iter().map(|s| s.pedido_id).collect::<Vec<_>>();
+        assert_eq!(ids(fila.prontas(101)), ["TRF-b"]);
+        fila.concluir("TRF-b");
+        assert_eq!(ids(fila.prontas(103)), ["TRF-a"]);
+
+        // o mesmo evento lido de novo nao zera as tentativas
+        fila.incluir(a, 103);
+        assert_eq!(fila.falhou("TRF-a", 103), Some((2, 6)));
+        assert!(fila.prontas(108).is_empty());
+        assert_eq!(ids(fila.prontas(109)), ["TRF-a"]);
+        assert_eq!(fila.tamanho(), 1);
+        assert_eq!(fila.falhou("TRF-x", 109), None);
     }
 }
