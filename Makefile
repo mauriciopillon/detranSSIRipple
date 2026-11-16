@@ -1,5 +1,5 @@
 .PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
-	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao fluxo-front teste-mensagens teste-canal-emissao \
+	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
@@ -235,6 +235,10 @@ fluxo-feliz:
 # execucao do contrato de ponta a ponta e auditoria de privacidade  
 fluxo-execucao:
 	@$(FABRIC_TESTS)/fluxo_execucao.sh
+
+# pedido de emissao expirado (relayer parado, timeout curto) reenviado ate concluir
+teste-reenvio-emissao:
+	@$(FABRIC_TESTS)/teste_reenvio_emissao.sh
 
 # fluxo pelo front, da AuthN/Z a execucao, e auditoria de privacidade (channel-emissao,
 # configurar-processo, up-servico, up-oraculo, up-relayer e up-front)

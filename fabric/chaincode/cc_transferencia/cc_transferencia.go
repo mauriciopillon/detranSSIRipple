@@ -22,6 +22,7 @@ import (
 //	SolicitarTransferencia -> AGUARDANDO_PAGAMENTO
 //	pagamento registrado   -> AGUARDANDO_CRLV (pacote ao DetranEmissor; SimularPagamento ate o
 //	                          pagamento na XRPL existir)
+//	ReenviarEmissao        -> AGUARDANDO_CRLV (mesmo pedido de emissao, depois de um timeout)
 //	ConcluirTransferencia  -> CONCLUIDO (ack com a nova CRLV)
 //
 // Chaves no world state:

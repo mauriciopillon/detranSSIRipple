@@ -85,6 +85,41 @@ func (s *SmartContract) ConcluirTransferencia(
 	return salvarPedido(ctx, pedido)
 }
 
+// Chamada pelo backend ao receber o PacoteTimeout do pacote de emissao: o pacote
+// expirou sem chegar ao DetranEmissor (o timeout prova que nao foi recebido),
+// entao o mesmo pedido de emissao e enviado de novo. O pedido continua em
+// AGUARDANDO_CRLV com a nova sequencia.
+func (s *SmartContract) ReenviarEmissao(
+	ctx contractapi.TransactionContextInterface,
+	pedidoID string,
+) error {
+	if err := processo.ExigirDetran(ctx); err != nil {
+		return err
+	}
+	pedido, err := lerPedido(ctx, pedidoID)
+	if err != nil {
+		return err
+	}
+	cfg, err := lerConfig(ctx)
+	if err != nil {
+		return err
+	}
+
+	if pedido.Estado != processo.AGUARDANDO_CRLV {
+		return fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, não aguarda a CRLV", pedidoID, pedido.Estado)
+	}
+	// so o pacote atual conta: um evento de um pacote ja reenviado nao reenvia
+	// de novo
+	res, err := processo.ConsultarAck(ctx, cfg.PortaEmissao, cfg.CanalEmissao, pedido.SeqEmissao)
+	if err != nil {
+		return err
+	}
+	if res.Estado != processo.ACK_TIMEOUT {
+		return fmt.Errorf("SEM_TIMEOUT: o pacote %d do pedido %s está %s", pedido.SeqEmissao, pedidoID, res.Estado)
+	}
+	return enviarEmissao(ctx, cfg, pedido)
+}
+
 // ============== Passos da maquina de estados ==============
 
 // Envia o SolicitaEmissaoCRLV ao DetranEmissor e deixa o pedido aguardando a CRLV.
@@ -99,6 +134,16 @@ func solicitarEmissao(
 	if pedido.Estado != processo.AGUARDANDO_PAGAMENTO {
 		return fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, não aguarda pagamento", pedido.ID, pedido.Estado)
 	}
+	return enviarEmissao(ctx, cfg, pedido)
+}
+
+// Envia o SolicitaEmissaoCRLV do pedido, guarda a sequencia e grava
+// AGUARDANDO_CRLV. Usada no primeiro envio e no reenvio depois de um timeout.
+func enviarEmissao(
+	ctx contractapi.TransactionContextInterface,
+	cfg *processo.Config,
+	pedido *PedidoTransferencia,
+) error {
 	if cfg.CanalEmissao == "" {
 		return fmt.Errorf("SEM_CANAL_EMISSAO: configure o canalEmissao depois do handshake com a indy_besu")
 	}

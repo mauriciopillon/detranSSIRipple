@@ -35,7 +35,9 @@ if [[ -z "${CANAL_EMISSAO:-}" && -x "$RLY_BINARY" ]]; then
 		jq -r --arg p "$EMISSAO_PATH_NAME" '.[$p].src["channel-id"] // empty' || true)"
 fi
 CANAL_EMISSAO="${CANAL_EMISSAO:-}"
-TIMEOUT_PACOTE_SEG="${TIMEOUT_PACOTE_SEG:-600}"
+# timeout longo do pacote da emissao: se ainda assim expirar, o backend reenvia
+# o mesmo pedido (ReenviarEmissao)
+TIMEOUT_PACOTE_SEG="${TIMEOUT_PACOTE_SEG:-86400}"
 
 if [[ ! -f "$ARTEFATOS" ]]; then
 	errorln "Artefatos do Detran nao encontrados em $ARTEFATOS: rode make detran-artefatos"
