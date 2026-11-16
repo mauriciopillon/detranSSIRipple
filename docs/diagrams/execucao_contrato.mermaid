@@ -8,11 +8,11 @@ sequenceDiagram
     box rgb(174, 198, 232) Hyperledger Fabric
         participant fab as Contratos <br/> cc_transferencia <br/> cc_veiculo <br/> cc_ibc
     end
-    
+
     participant svc as Serviço de credenciais <br/> (AnonCreds, off-chain)
+    participant ora as Oráculo emissor do Detran <br/> (off-chain, escuta a Indy-Besu)
 
     box rgba(22, 221, 198, 1) Indy-Besu
-        participant emissor as Emissor do Detran <br/> (escuta a Indy-Besu)
         participant indy as Contratos <br/> DetranEmissor <br/> Registros (DIDs, CredDefs, revogação)
     end
 
@@ -21,13 +21,18 @@ sequenceDiagram
     Note over ven,indy: Execução do contrato (pago: a nova CRLV tem que ser emitida)
         fab->>fab: pedido AGUARDANDO_CRLV (cc_transferencia)
         fab->>indy: pacote IBC (cc_ibc → DetranEmissor) <br/> (SolicitaEmissaoCRLV: id_pedido, placa, DIDs)
-        indy->>indy: valida a solicitação e adia o ack (DetranEmissor)
-        indy-->>emissor: evento EmissaoSolicitada (DetranEmissor)
-        
-        emissor->>indy: revoga a CRLV anterior (Registros)
-        emissor->>comp: emite a nova CRLV <br/> (did_titular = comprador)
-        
-        emissor->>indy: confirma a emissão (DetranEmissor)
+        indy->>indy: guarda como PENDENTE e adia o ack (DetranEmissor)
+        indy-->>ora: evento EmissaoSolicitada (DetranEmissor)
+        ora->>ora: põe o pedido na fila <br/> (cada pedido tem as suas tentativas)
+
+        loop até emitir (idempotente pelo id_pedido, espera 3s, 6s, 12s... até 60s)
+            ora->>indy: situacao(id_pedido) ainda PENDENTE? (DetranEmissor)
+            ora->>indy: revoga a CRLV anterior, se ainda não revogada (Registros)
+            ora->>comp: emite a nova CRLV, se ainda não emitida <br/> (did_titular = comprador)
+        end
+        Note over indy,ora: falha ou impedimento (ex.: carteira do comprador faltando): <br/> tenta de novo e grava AVISO ao Detran no log, nunca recusa
+
+        ora->>indy: confirmarEmissao(id_pedido, id da nova CRLV) (DetranEmissor)
         indy->>fab: ack IBC (DetranEmissor → cc_ibc) <br/> {ok, id da nova CRLV}
         fab-->>front: evento AckRecebido (cc_ibc)
         front->>fab: ConcluirTransferencia (cc_transferencia) <br/> (id_pedido)
