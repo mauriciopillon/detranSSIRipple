@@ -11,7 +11,7 @@
 #      reenvia pelo PacoteTimeout e conclui pelo ack do novo pacote
 # Em todos: novo dono e nova CRLV no cc_veiculo, uma nova CRLV so, na carteira
 # do comprador, e a anterior revogada.
-# Auditoria (como na execucao): validades e ids das CNHs fora das duas chains.
+# Auditoria (como na execucao): validades e ids das CNHs fora das tres chains.
 # Uso: ./fluxo_garantias.sh   (make channel-emissao, up-xrplevm, channel-pagamento,
 #      configurar-processo, up-servico, up-oraculo, up-relayer, up-relayer-pagamento
 #      e up-front)
@@ -104,7 +104,7 @@ VALIDADES=()
 CNHS=()
 
 # AuthN/Z pelo front ate AGUARDANDO_PAGAMENTO; define PEDIDO, PLACA, CRLV,
-# COMPRADOR e DID_COMPRADOR
+# COMPRADOR, DID_COMPRADOR e DID_VENDEDOR
 # Uso: transferencia <cenario> <mes das validades>
 transferencia() {
 	local v="ga$1-vendedor-$SUFIXO" c="ga$1-comprador-$SUFIXO" did_v cnh_v cnh_c
@@ -114,6 +114,7 @@ transferencia() {
 	CARTEIRAS+=("$v" "$c")
 	VALIDADES+=("${val_v//-/}" "${val_c//-/}" "${val_crlv//-/}")
 	did_v="$(api POST /identidades/carteiras "{\"nome\":\"$v\"}" | jq -r .did)"
+	DID_VENDEDOR="$did_v"
 	DID_COMPRADOR="$(api POST /identidades/carteiras "{\"nome\":\"$c\"}" | jq -r .did)"
 	cnh_v="$(api POST /identidades/emitir "$(jq -cn --arg c "$v" --arg d "$val_v" '{tipo: "CNH", carteira: $c, categoria: "B", validade: $d}')" | jq -r .id)"
 	CRLV="$(api POST /identidades/emitir "$(jq -cn --arg c "$v" --arg p "$PLACA" --arg d "$val_crlv" '{tipo: "CRLV", carteira: $c, placa: $p, validade: $d}')" | jq -r .id)"
@@ -156,8 +157,7 @@ EMISSOR="$(jq -r .detran_emissor "$DEPLOYMENTS")"
 if ((FALHAS > 0)); then
 	fim_do_teste ""
 fi
-FABRIC_INICIO="$(altura_fabric)"
-INDY_INICIO="$(cast block-number --rpc-url "$INDY_RPC")"
+inicio_auditoria
 
 infoln "Cenario 1: oraculo fora do ar no pagamento"
 transferencia 1 04
@@ -212,18 +212,14 @@ confere "reenviado pelo backend (PacoteTimeout)" "$(api GET /transferencias/escu
 confere "concluido por outro pacote" "$([[ "$(pedido "$PEDIDO" | jq -r .seqEmissao)" != "$SEQ1" ]] && echo sim || echo nao)" "sim"
 
 infoln "Auditoria de privacidade (blocos gerados durante o teste)"
-FABRIC_FIM="$(altura_fabric)"
-INDY_FIM="$(cast block-number --rpc-url "$INDY_RPC")"
-mkdir -p "$AUDITORIA/fabric"
-blocos_fabric "$FABRIC_INICIO" "$FABRIC_FIM" "$AUDITORIA/fabric"
-dump_indy "$INDY_INICIO" "$INDY_FIM" "$AUDITORIA/indy.txt"
-detail "Fabric: blocos $FABRIC_INICIO a $((FABRIC_FIM - 1)); indy_besu: blocos $INDY_INICIO a $INDY_FIM"
-audita "DID do comprador (controle)" "$DID_COMPRADOR" sim sim
+coleta_auditoria
+audita "DID do comprador (controle)" "$DID_COMPRADOR" sim sim nao
+audita "conta do vendedor (controle)" "${DID_VENDEDOR##*:0x}" sim sim sim
 for v in "${VALIDADES[@]}"; do
-	audita "validade $v" "$v" nao nao
+	audita "validade $v" "$v" nao nao nao
 done
 for c in "${CNHS[@]}"; do
-	audita "id $c" "$c" nao nao
+	audita "id $c" "$c" nao nao nao
 done
 
 fim_do_teste "Com oraculo, front ou pacote fora do caminho, a CRLV saiu e as transferencias concluiram, sem dados pessoais nas chains."

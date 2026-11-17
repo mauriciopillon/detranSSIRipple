@@ -8,8 +8,8 @@
 #   gravado e pedido de emissao enviado na mesma transacao (AGUARDANDO_CRLV) ->
 #   relayer e oraculo emitem a nova CRLV e o backend do front, de volta, conclui
 #   (CONCLUIDO). O front fica parado no registro: o backend registraria antes. -> registrar de novo e recusado.
-# O reverted (transacao nova com o id da nova tentativa) so tem teste unitario:
-# uma transferencia simples a uma conta sem codigo nao reverte.
+# O reverted (transacao nova com o id da nova tentativa) e o timeout ficam com o
+# fluxo-pagamento.
 # Uso: ./teste_registro_pagamento.sh   (make up, up-xrplevm, channel-pagamento e
 #      configurar-processo)
 

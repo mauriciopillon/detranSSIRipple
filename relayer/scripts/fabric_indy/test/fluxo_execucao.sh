@@ -10,8 +10,10 @@
 # Depois: a CRLV antiga nao prova mais, a nova prova; a prova antiga do antigo
 # dono reapresentada e barrada pelo cc_veiculo (PROPRIETARIO_DIVERGENTE) e o
 # novo dono abre outra transferencia como vendedor.
-# Auditoria: validades das credenciais e ids das CNHs fora das duas chains; DIDs,
-# placa e ids das CRLVs aparecem nos pacotes por desenho.
+# Auditoria: validades das credenciais e ids das CNHs fora das tres chains; DIDs,
+# placa e ids das CRLVs aparecem nos pacotes da emissao por desenho, mas nao na
+# XRPLEVM, que so ve a VP do pagamento (id do pagamento e transacao assinada, com
+# a conta do vendedor).
 # Uso: ./fluxo_execucao.sh   (make channel-emissao, up-xrplevm, channel-pagamento,
 #      configurar-processo, up-servico, up-oraculo, up-relayer e up-relayer-pagamento)
 
@@ -118,8 +120,7 @@ confere "channel da emissao configurado" "$([[ -n "$CANAL" ]] && echo sim || ech
 if ((FALHAS > 0)); then
 	fim_do_teste ""
 fi
-FABRIC_INICIO="$(altura_fabric)"
-INDY_INICIO="$(cast block-number --rpc-url "$INDY_RPC")"
+inicio_auditoria
 
 infoln "AuthN/Z: carteiras, emissao, CriarVeiculo e SolicitarTransferencia"
 DID_VENDEDOR="$(chama POST /carteiras "{\"nome\":\"$VENDEDOR\"}" | jq -r .did)"
@@ -187,21 +188,17 @@ confere "novo dono vende (pedido $PEDIDO2)" "$(pedido "$PEDIDO2" | jq -r '"\(.di
 confere "situacao" "$(veiculo "$PLACA" | jq -r .situacao)" "Em Transferência"
 
 infoln "Auditoria de privacidade (blocos gerados durante o teste)"
-FABRIC_FIM="$(altura_fabric)"
-INDY_FIM="$(cast block-number --rpc-url "$INDY_RPC")"
-mkdir -p "$AUDITORIA/fabric"
-blocos_fabric "$FABRIC_INICIO" "$FABRIC_FIM" "$AUDITORIA/fabric"
-dump_indy "$INDY_INICIO" "$INDY_FIM" "$AUDITORIA/indy.txt"
-detail "Fabric: blocos $FABRIC_INICIO a $((FABRIC_FIM - 1)); indy_besu: blocos $INDY_INICIO a $INDY_FIM ($(wc -l <"$AUDITORIA/indy.txt") itens)"
+coleta_auditoria
 # por desenho: DIDs das partes, placa e ids das CRLVs vao no pacote de emissao
-audita "DID do comprador" "$DID_COMPRADOR" sim sim
-audita "placa" "$PLACA" sim sim
-audita "id da CRLV anterior" "$CRLV" sim sim
+audita "DID do comprador" "$DID_COMPRADOR" sim sim nao
+audita "conta do vendedor (controle)" "${DID_VENDEDOR##*:0x}" sim sim sim
+audita "placa" "$PLACA" sim sim nao
+audita "id da CRLV anterior" "$CRLV" sim sim nao
 for v in "$VAL_CNH_VENDEDOR" "$VAL_CNH_COMPRADOR" "$VAL_CRLV"; do
-	audita "validade $v" "$v" nao nao
+	audita "validade $v" "$v" nao nao nao
 done
-audita "id $CNH_V" "$CNH_V" nao nao
-audita "id $CNH_C" "$CNH_C" nao nao
+audita "id $CNH_V" "$CNH_V" nao nao nao
+audita "id $CNH_C" "$CNH_C" nao nao nao
 
 rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json"
 fim_do_teste "Fluxo da execucao confere, sem dados pessoais nas chains."

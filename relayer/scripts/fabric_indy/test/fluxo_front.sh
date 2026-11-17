@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fluxo feliz pelo front (API do servidor do front), da AuthN/Z a execucao, e
-# auditoria de privacidade das duas chains:
+# auditoria de privacidade das tres chains:
 #   config da subida -> carteiras e emissao -> CriarVeiculo -> Solicitar (o
 #   front coleta as provas, o cc_transferencia as verifica pelo servico) ->
 #   pedido ja em AGUARDANDO_PAGAMENTO; segunda solicitacao da placa recusada ->
@@ -11,8 +11,10 @@
 # Auditoria: os valores das credenciais (validades unicas deste teste) e os ids
 # das CNHs nao podem aparecer em nenhum bloco do Fabric (que guarda as provas
 # nos argumentos da transacao) nem em nenhuma transacao ou evento da indy_besu
-# gerados durante o teste. O DID do vendedor (publico por desenho) aparece no
-# Fabric e, com a execucao, tambem na indy_besu (pacote da emissao).
+# gerados durante o teste, nem na XRPLEVM. O DID do vendedor e a placa (publicos
+# por desenho) aparecem no Fabric e, com a execucao, tambem na indy_besu (pacote
+# da emissao), mas nao na XRPLEVM, que so ve a VP do pagamento (com a conta do
+# vendedor, o endereco do DID).
 # Uso: ./fluxo_front.sh   (make channel-emissao, up-xrplevm, channel-pagamento,
 #      configurar-processo, up-servico, up-oraculo, up-relayer, up-relayer-pagamento
 #      e up-front)
@@ -57,8 +59,7 @@ status() {
 
 : >"$LOG"
 infoln "Fluxo feliz pelo front ($FRONT, placa $PLACA, log em $LOG)"
-FABRIC_INICIO="$(altura_fabric)"
-INDY_INICIO="$(cast block-number --rpc-url "$INDY_RPC")"
+inicio_auditoria
 
 infoln "Config e artefatos feitos na subida (fora do front)"
 CONFIG="$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}')"
@@ -140,18 +141,15 @@ confere "CRLV anterior revogada" \
 	"$(api GET /identidades/emitidas | jq -r --arg id "$CRLV" '.[] | select(.id == $id) | .revogada')" "true"
 
 infoln "Auditoria de privacidade (blocos gerados durante o teste)"
-FABRIC_FIM="$(altura_fabric)"
-INDY_FIM="$(cast block-number --rpc-url "$INDY_RPC")"
-mkdir -p "$AUDITORIA/fabric"
-blocos_fabric "$FABRIC_INICIO" "$FABRIC_FIM" "$AUDITORIA/fabric"
-dump_indy "$INDY_INICIO" "$INDY_FIM" "$AUDITORIA/indy.txt"
-detail "Fabric: blocos $FABRIC_INICIO a $((FABRIC_FIM - 1)) ($(find "$AUDITORIA/fabric" -name '*.pb' | wc -l) lidos); indy_besu: blocos $INDY_INICIO a $INDY_FIM ($(wc -l <"$AUDITORIA/indy.txt") itens)"
-audita "DID do vendedor (controle)" "$DID_VENDEDOR" sim sim
+coleta_auditoria
+audita "DID do vendedor (controle)" "$DID_VENDEDOR" sim sim nao
+audita "conta do vendedor (controle)" "${DID_VENDEDOR##*:0x}" sim sim sim
+audita "placa" "$PLACA" sim sim nao
 for v in "$VAL_CNH_VENDEDOR" "$VAL_CNH_COMPRADOR" "$VAL_CRLV"; do
-	audita "validade ${v//-/}" "${v//-/}" nao nao
+	audita "validade ${v//-/}" "${v//-/}" nao nao nao
 done
-audita "id $CNH_V" "$CNH_V" nao nao
-audita "id $CNH_C" "$CNH_C" nao nao
+audita "id $CNH_V" "$CNH_V" nao nao nao
+audita "id $CNH_C" "$CNH_C" nao nao nao
 
 rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json"
 fim_do_teste "Fluxo pelo front confere, da AuthN/Z a execucao, sem dados pessoais nas chains."

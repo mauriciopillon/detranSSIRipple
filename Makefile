@@ -1,4 +1,4 @@
-.PHONY: up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
+.PHONY: up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
 	up-front down-front \
@@ -338,6 +338,11 @@ teste-envio-pagamento:
 # registro do pagamento (rejected e depois success) ate a conclusao do pedido
 teste-registro-pagamento:
 	@$(RELAYER_DIR)/scripts/xrpl_fabric/test/teste_registro_pagamento.sh
+
+# pagamento pelo front com rejected, reverted (conta do vendedor delegada a um
+# contrato que reverte) e timeout ate a conclusao, e auditoria das tres chains
+fluxo-pagamento:
+	@$(RELAYER_DIR)/scripts/xrpl_fabric/test/fluxo_pagamento.sh
 
 teste-canal-emissao:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES),cc_ibc"]}'

@@ -108,7 +108,10 @@ relayer_em_container() {
 }
 
 # ============== Auditoria de privacidade ==============
-# usam INDY_RPC e a pasta AUDITORIA (fabric/ com os blocos e indy.txt)
+# usam INDY_RPC, XRPLEVM_COMET e a pasta AUDITORIA (fabric/ com os blocos,
+# indy.txt e xrplevm/ com as transacoes e os resultados dos blocos)
+
+XRPLEVM_COMET="${XRPLEVM_COMET:-http://127.0.0.1:26657}"
 
 # altura do detran-channel (proximo bloco)
 altura_fabric() {
@@ -148,16 +151,67 @@ dump_indy() {
 	tr 'A-F' 'a-f' <"$3" >"$3.tmp" && mv "$3.tmp" "$3"
 }
 
-# Uso: audita <descricao> <texto> <no Fabric: sim|nao> <na indy_besu: sim|nao>
+# altura da xrplevm-a (CometBFT)
+altura_xrplevm() {
+	curl -sf "$XRPLEVM_COMET/status" | jq -r .result.sync_info.latest_block_height
+}
+
+# Uso: dump_xrplevm <de> <ate> <pasta>: bytes das transacoes (o pacote IBC leva
+# a VP) em txs.bin e resultados dos blocos (eventos e acks) em resultados.json
+dump_xrplevm() {
+	local h tx
+	mkdir -p "$3"
+	: >"$3/txs.bin"
+	: >"$3/resultados.json"
+	for ((h = $1; h <= $2; h++)); do
+		for tx in $(curl -sf "$XRPLEVM_COMET/block?height=$h" | jq -r '.result.block.data.txs[]?'); do
+			base64 -d <<<"$tx" >>"$3/txs.bin"
+		done
+		curl -sf "$XRPLEVM_COMET/block_results?height=$h" >>"$3/resultados.json"
+	done
+}
+
+# execucoes de VPs na XRPLEVM (eventos fabric_signed_transaction) do dump_xrplevm,
+# uma por linha: "<id_pedido> <status> <hash>"
+pagamentos_xrplevm() {
+	jq -r '.result.txs_results[]?.events[]? | select(.type == "fabric_signed_transaction")
+		| (.attributes | from_entries) as $a
+		| "\($a.id_pedido) \($a.status) \($a.evm_hash)"' "$AUDITORIA/xrplevm/resultados.json"
+}
+
+# alturas das tres chains no inicio do teste
+inicio_auditoria() {
+	FABRIC_INICIO="$(altura_fabric)"
+	INDY_INICIO="$(cast block-number --rpc-url "$INDY_RPC")"
+	XRPLEVM_INICIO="$(altura_xrplevm)"
+}
+
+# grava em AUDITORIA os blocos das tres chains gerados desde o inicio_auditoria
+coleta_auditoria() {
+	local fabric_fim indy_fim xrplevm_fim
+	fabric_fim="$(altura_fabric)"
+	indy_fim="$(cast block-number --rpc-url "$INDY_RPC")"
+	xrplevm_fim="$(altura_xrplevm)"
+	mkdir -p "$AUDITORIA/fabric"
+	blocos_fabric "$FABRIC_INICIO" "$fabric_fim" "$AUDITORIA/fabric"
+	dump_indy "$INDY_INICIO" "$indy_fim" "$AUDITORIA/indy.txt"
+	dump_xrplevm "$XRPLEVM_INICIO" "$xrplevm_fim" "$AUDITORIA/xrplevm"
+	detail "Fabric: blocos $FABRIC_INICIO a $((fabric_fim - 1)) ($(find "$AUDITORIA/fabric" -name '*.pb' | wc -l) lidos); indy_besu: blocos $INDY_INICIO a $indy_fim ($(wc -l <"$AUDITORIA/indy.txt") itens); xrplevm: blocos $XRPLEVM_INICIO a $xrplevm_fim"
+}
+
+# Uso: audita <descricao> <texto> <no Fabric: sim|nao> <na indy_besu: sim|nao> <na xrplevm: sim|nao>
 audita() {
-	local hex fab indy
+	local hex fab indy xrpl
 	hex="$(printf '%s' "$2" | xxd -p | tr -d '\n')"
 	fab=nao
 	grep -rqaF -- "$2" "$AUDITORIA/fabric" && fab=sim
 	indy=nao
 	grep -qF -- "$hex" "$AUDITORIA/indy.txt" && indy=sim
+	xrpl=nao
+	grep -rqaF -- "$2" "$AUDITORIA/xrplevm" && xrpl=sim
 	confere "$1 no Fabric" "$fab" "$3"
 	confere "$1 na indy_besu" "$indy" "$4"
+	confere "$1 na xrplevm" "$xrpl" "$5"
 }
 
 # encerra o teste com o resumo das falhas
