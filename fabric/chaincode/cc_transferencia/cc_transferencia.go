@@ -38,6 +38,11 @@ type PedidoTransferencia struct {
 	processo.PedidoBase
 	Placa string `json:"placa"` // chave do veiculo no cc_veiculo
 
+	// pagamento na XRPLEVM
+	IDPagamento   string `json:"idPagamento"`   // keccak256 do id: o id_pedido da VP e do registro no cc_ibc
+	SeqPagamento  uint64 `json:"seqPagamento"`  // sequencia do pacote do pagamento
+	HashPagamento string `json:"hashPagamento"` // hash da transacao executada na XRPLEVM
+
 	// execucao do contrato
 	CRLVAnterior string              `json:"crlvAnterior"` // CRLV vigente devolvida pela reserva
 	CredDefCRLV  processo.RefCredDef `json:"credDefCRLV"`  // CredDef da CRLV provada pelo vendedor
@@ -81,6 +86,10 @@ func (s *SmartContract) Configurar(
 	// o canal da emissao so existe depois do handshake e pode entrar numa nova configuracao
 	if cfg.CredDefCRLV == "" || cfg.PortaEmissao == "" || cfg.TimeoutPacoteSeg == 0 {
 		return fmt.Errorf("credDefCRLV, portaEmissao e timeoutPacoteSeg são obrigatórios")
+	}
+	// o canal do pagamento tambem so existe depois do handshake com a XRPLEVM
+	if cfg.PortaPagamento == "" || cfg.TimeoutPagamentoSeg == 0 || cfg.ChainIDPagamento == 0 {
+		return fmt.Errorf("portaPagamento, timeoutPagamentoSeg e chainIdPagamento são obrigatórios")
 	}
 
 	cfgJSON, err := json.Marshal(cfg)
@@ -193,6 +202,7 @@ func (s *SmartContract) SolicitarTransferencia(
 			AtualizadoEm:       criadoEm,
 		},
 		Placa:        placa,
+		IDPagamento:  idPagamento(pedidoID),
 		CRLVAnterior: string(crlvAnterior),
 		CredDefCRLV:  credDefCRLV,
 	}

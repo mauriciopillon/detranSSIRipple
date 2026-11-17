@@ -54,4 +54,10 @@ type Config struct {
 	PortaEmissao     string `json:"portaEmissao"`     // porta do cc_ibc para o DetranEmissor
 	CanalEmissao     string `json:"canalEmissao"`     // channel do path da emissao; vazio ate o handshake
 	TimeoutPacoteSeg uint64 `json:"timeoutPacoteSeg"` // prazo dos pacotes IBC
+
+	// pagamento na XRPLEVM pelo modulo fabric-events
+	PortaPagamento      string `json:"portaPagamento"`      // porta do cc_ibc para a XRPLEVM (fabric-events)
+	CanalPagamento      string `json:"canalPagamento"`      // channel do path do pagamento; vazio ate o handshake
+	TimeoutPagamentoSeg uint64 `json:"timeoutPagamentoSeg"` // prazo do pacote do pagamento
+	ChainIDPagamento    uint64 `json:"chainIdPagamento"`    // chainId EVM da XRPLEVM exigido na transacao assinada
 }

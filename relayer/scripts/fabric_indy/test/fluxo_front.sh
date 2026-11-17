@@ -104,8 +104,9 @@ detail "pedido no Fabric: $PEDIDO_JSON"
 confere "estado" "$(jq -r .estado <<<"$PEDIDO_JSON")" "AGUARDANDO_PAGAMENTO"
 confere "partes (titulares das provas)" "$(jq -r '"\(.didOrigem) \(.didComprador)"' <<<"$PEDIDO_JSON")" "$DID_VENDEDOR $DID_COMPRADOR"
 confere "campos do pedido" "$(jq -r 'keys_unsorted | join(",")' <<<"$PEDIDO_JSON")" \
-	"id,estado,didOrigem,didComprador,formato,credDefs,valorVeiculo,contaXRPLOrigem,contaXRPLComprador,prazoPagamento,criadoEm,atualizadoEm,placa,crlvAnterior,credDefCRLV,seqEmissao,crlvNova"
+	"id,estado,didOrigem,didComprador,formato,credDefs,valorVeiculo,contaXRPLOrigem,contaXRPLComprador,prazoPagamento,criadoEm,atualizadoEm,placa,idPagamento,seqPagamento,hashPagamento,crlvAnterior,credDefCRLV,seqEmissao,crlvNova"
 confere "CRLV anterior no pedido" "$(jq -r .crlvAnterior <<<"$PEDIDO_JSON")" "$CRLV"
+confere "id do pagamento = keccak256 do pedido" "$(jq -r .idPagamento <<<"$PEDIDO_JSON")" "$(cast keccak "$PEDIDO")"
 
 infoln "Execucao: simular pagamento e conclusao pelo backend (ate ${PRAZO_ACK_SEG}s)"
 confere "escuta do AckRecebido" "$(api GET /transferencias/escuta | jq -r .conectada)" "true"

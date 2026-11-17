@@ -197,11 +197,12 @@ up-xrplevm: xrplevm-deps
 		$$(docker image inspect $(XRPLEVM_IMAGE) >/dev/null 2>&1 && echo --no-build)
 	@echo "$(XRPLEVM_CHAIN) no ar: RPC EVM em $(XRPLEVM_RPC), bloco $$(cast block-number --rpc-url $(XRPLEVM_RPC))"
 
-# derruba e apaga o estado (a proxima subida comeca do genesis, como a indy_besu)
+# derruba e apaga o estado
 down-xrplevm:
 	@echo "Parando a XRPLEVM..."
 	@$(XRPLEVM_COMPOSE) down -v --remove-orphans
 	@docker network rm $(XRPLEVM_REDE) >/dev/null 2>&1 || true
+	@rm -rf $(RELAYER_DIR)/home/xrpl_fabric
 
 # ========================== Credenciais =========================
 build-credenciais:
