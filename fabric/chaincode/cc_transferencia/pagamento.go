@@ -30,7 +30,7 @@ type vpPagamento struct {
 }
 
 // Envia a VP do pagamento do pedido. O pedido fica em AGUARDANDO_PAGAMENTO com
-// a sequencia do pacote; o resultado volta no ack e e registrado depois.
+// a sequencia do pacote ate o RegistrarPagamento.
 func (s *SmartContract) EnviarPagamento(
 	ctx contractapi.TransactionContextInterface,
 	pedidoID string,
@@ -83,9 +83,97 @@ func (s *SmartContract) EnviarPagamento(
 	return salvarPedido(ctx, pedido)
 }
 
+// Resultado do registro do pagamento: pago (pedido em AGUARDANDO_CRLV) ou o
+// motivo de o pagamento nao ter sido feito, e o comprador paga de novo
+type RegistroPagamento struct {
+	Pago    bool   `json:"pago"`
+	Status  string `json:"status"` // success, rejected, reverted, ERRO_IBC ou TIMEOUT
+	Motivo  string `json:"motivo,omitempty" metadata:",optional"`
+	Reenvio string `json:"reenvio,omitempty" metadata:",optional"` // MESMA_TRANSACAO ou TRANSACAO_NOVA (com o novo idPagamento do pedido)
+}
+
+// Chamada pelo backend ao receber o AckRecebido ou o PacoteTimeout do pacote do
+// pagamento. Pago (success): grava o hash e envia o pedido de emissao da nova
+// CRLV na mesma transacao, mesmo depois do prazo (o dinheiro ja saiu). Nao
+// pago: o pedido continua em AGUARDANDO_PAGAMENTO e a VP pode ir de novo, a
+// mesma depois de timeout, erro IBC ou rejected (nonce intacto) e uma nova, com
+// o id da nova tentativa, depois de reverted (nonce gasto e id reservado).
+func (s *SmartContract) RegistrarPagamento(
+	ctx contractapi.TransactionContextInterface,
+	pedidoID string,
+) (*RegistroPagamento, error) {
+	if err := processo.ExigirDetran(ctx); err != nil {
+		return nil, err
+	}
+
+	pedido, err := lerPedido(ctx, pedidoID)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg, err := lerConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	if pedido.Estado != processo.AGUARDANDO_PAGAMENTO {
+		return nil, fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, não aguarda pagamento", pedidoID, pedido.Estado)
+	}
+
+	if pedido.SeqPagamento == 0 {
+		return nil, fmt.Errorf("SEM_PAGAMENTO: o pedido %s não enviou pagamento", pedidoID)
+	}
+
+	res, err := processo.ConsultarPagamento(ctx, pedido.IDPagamento)
+	if err != nil {
+		return nil, err
+	}
+
+	// so o pacote atual conta: um evento de um envio anterior nao registra nada
+	if res.Canal != cfg.CanalPagamento || res.Sequencia != pedido.SeqPagamento {
+		return nil, fmt.Errorf("PAGAMENTO_DIVERGENTE: cc_ibc em %s/%d, pedido em %s/%d",
+			res.Canal, res.Sequencia, cfg.CanalPagamento, pedido.SeqPagamento)
+	}
+
+	switch {
+	case res.Estado == processo.ACK_PENDENTE:
+		return nil, fmt.Errorf("PAGAMENTO_PENDENTE: o pacote %d do pedido %s aguarda o ack", res.Sequencia, pedidoID)
+	case res.Estado == processo.ACK_TIMEOUT:
+		return &RegistroPagamento{Status: "TIMEOUT", Reenvio: "MESMA_TRANSACAO"}, nil
+	case res.ErroIBC != "":
+		return &RegistroPagamento{Status: "ERRO_IBC", Motivo: res.ErroIBC, Reenvio: "MESMA_TRANSACAO"}, nil
+	case res.Resultado == nil:
+		return nil, fmt.Errorf("PAGAMENTO_INVALIDO: ack do pacote %d sem resultado", res.Sequencia)
+	}
+
+	r := res.Resultado
+	switch r.Status {
+	case "success":
+		pedido.HashPagamento = r.Hash
+		if err := solicitarEmissao(ctx, cfg, pedido); err != nil {
+			return nil, err
+		}
+		return &RegistroPagamento{Pago: true, Status: r.Status}, nil
+	case "rejected":
+		return &RegistroPagamento{Status: r.Status, Motivo: r.Motivo, Reenvio: "MESMA_TRANSACAO"}, nil
+	case "reverted":
+		// a XRPLEVM reservou o id com a transacao revertida: a proxima tentativa
+		// usa um id novo, e o pedido volta a nao ter pagamento enviado
+		pedido.TentativaPagamento++
+		pedido.IDPagamento = idPagamento(pedido.ID, pedido.TentativaPagamento)
+		pedido.SeqPagamento = 0
+		if err := salvarPedido(ctx, pedido); err != nil {
+			return nil, err
+		}
+		return &RegistroPagamento{Status: r.Status, Motivo: r.Motivo, Reenvio: "TRANSACAO_NOVA"}, nil
+	}
+	return nil, fmt.Errorf("PAGAMENTO_INVALIDO: status %q desconhecido", r.Status)
+}
+
 // Um pacote ja enviado so pode ir de novo quando nao foi executado: pendente
 // aguarda o ack e success aguarda o registro. Os demais casos (timeout, erro
-// IBC, rejected, reverted) ficam com o cc_ibc, que so aceita a mesma transacao.
+// IBC, rejected) ficam com o cc_ibc, que so aceita a mesma transacao. Depois de
+// reverted o id esta reservado: o RegistrarPagamento abre uma nova tentativa.
 func exigirSemPagamentoEmAndamento(
 	ctx contractapi.TransactionContextInterface,
 	pedido *PedidoTransferencia,
@@ -105,6 +193,9 @@ func exigirSemPagamentoEmAndamento(
 
 	if res.Resultado != nil && res.Resultado.Status == "success" {
 		return fmt.Errorf("PAGAMENTO_FEITO: o pagamento do pedido %s já foi executado (%s)", pedido.ID, res.Resultado.Hash)
+	}
+	if res.Resultado != nil && res.Resultado.Status == "reverted" {
+		return fmt.Errorf("PAGAMENTO_REVERTIDO: registre o pagamento do pedido %s para a nova tentativa", pedido.ID)
 	}
 
 	return nil
@@ -156,9 +247,14 @@ func validarVPPagamento(
 	return ""
 }
 
-// id do pagamento: keccak256 do id textual do pedido
-func idPagamento(pedidoID string) string {
+// id do pagamento: keccak256 da referencia textual, o id do pedido na primeira
+// tentativa e "<id>#<n>" nas seguintes (o ID_PEDIDO do create_vp.py)
+func idPagamento(pedidoID string, tentativa uint64) string {
+	referencia := pedidoID
+	if tentativa > 1 {
+		referencia = fmt.Sprintf("%s#%d", pedidoID, tentativa)
+	}
 	h := sha3.NewLegacyKeccak256()
-	h.Write([]byte(pedidoID))
+	h.Write([]byte(referencia))
 	return "0x" + hex.EncodeToString(h.Sum(nil))
 }

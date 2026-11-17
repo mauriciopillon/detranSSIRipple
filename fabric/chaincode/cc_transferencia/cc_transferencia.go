@@ -20,8 +20,9 @@ import (
 // transferencia: vendedor -> comprador.
 //
 //	SolicitarTransferencia -> AGUARDANDO_PAGAMENTO
-//	pagamento registrado   -> AGUARDANDO_CRLV (pacote ao DetranEmissor; SimularPagamento ate o
-//	                          pagamento na XRPL existir)
+//	EnviarPagamento        -> AGUARDANDO_PAGAMENTO (VP ao cc_ibc, aguarda o ack)
+//	RegistrarPagamento     -> AGUARDANDO_CRLV (pago: pacote ao DetranEmissor; nao pago: a
+//	                          VP vai de novo; SimularPagamento ate o front pagar)
 //	ReenviarEmissao        -> AGUARDANDO_CRLV (mesmo pedido de emissao, depois de um timeout)
 //	ConcluirTransferencia  -> CONCLUIDO (ack com a nova CRLV)
 //
@@ -39,9 +40,10 @@ type PedidoTransferencia struct {
 	Placa string `json:"placa"` // chave do veiculo no cc_veiculo
 
 	// pagamento na XRPLEVM
-	IDPagamento   string `json:"idPagamento"`   // keccak256 do id: o id_pedido da VP e do registro no cc_ibc
-	SeqPagamento  uint64 `json:"seqPagamento"`  // sequencia do pacote do pagamento
-	HashPagamento string `json:"hashPagamento"` // hash da transacao executada na XRPLEVM
+	IDPagamento        string `json:"idPagamento"`        // id_pedido da VP e do registro no cc_ibc (keccak256 da referencia)
+	TentativaPagamento uint64 `json:"tentativaPagamento"` // nova a cada pagamento revertido (o id fica reservado na XRPLEVM)
+	SeqPagamento       uint64 `json:"seqPagamento"`       // sequencia do pacote do pagamento
+	HashPagamento      string `json:"hashPagamento"`      // hash da transacao executada na XRPLEVM
 
 	// execucao do contrato
 	CRLVAnterior string              `json:"crlvAnterior"` // CRLV vigente devolvida pela reserva
@@ -201,10 +203,11 @@ func (s *SmartContract) SolicitarTransferencia(
 			CriadoEm:           criadoEm,
 			AtualizadoEm:       criadoEm,
 		},
-		Placa:        placa,
-		IDPagamento:  idPagamento(pedidoID),
-		CRLVAnterior: string(crlvAnterior),
-		CredDefCRLV:  credDefCRLV,
+		Placa:              placa,
+		IDPagamento:        idPagamento(pedidoID, 1),
+		TentativaPagamento: 1,
+		CRLVAnterior:       string(crlvAnterior),
+		CredDefCRLV:        credDefCRLV,
 	}
 
 	if err := salvarPedido(ctx, &pedido); err != nil {

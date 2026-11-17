@@ -15,8 +15,8 @@ import (
 // cc_veiculo. Depois do pago a nova CRLV tem de sair: nada aqui recusa por regra
 // de negocio.
 
-// Substitui o registro do pagamento na XRPL enquanto ele nao existe: sem
-// comprovante, pede a emissao da nova CRLV como o registro do pagamento faz.
+// Substitui o pagamento na XRPLEVM enquanto o front nao paga: sem comprovante,
+// pede a emissao da nova CRLV como o RegistrarPagamento faz.
 func (s *SmartContract) SimularPagamento(
 	ctx contractapi.TransactionContextInterface,
 	pedidoID string,
