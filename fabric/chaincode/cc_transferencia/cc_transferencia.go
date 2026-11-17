@@ -109,7 +109,9 @@ func (s *SmartContract) ConsultarConfig(
 
 // ============== AuthN/Z ==============
 
-// O pedido ja nasce em AGUARDANDO_PAGAMENTO, com o prazo.
+// O pedido ja nasce em AGUARDANDO_PAGAMENTO, com o prazo. As contas na XRPLEVM
+// sao os enderecos dos DIDs provados (a carteira paga com a chave do DID), nao
+// dados informados pelo front.
 func (s *SmartContract) SolicitarTransferencia(
 	ctx contractapi.TransactionContextInterface,
 	placa string,
@@ -117,8 +119,6 @@ func (s *SmartContract) SolicitarTransferencia(
 	provaVendedor string,
 	provaComprador string,
 	valorVeiculo string,
-	contaXRPLVendedor string,
-	contaXRPLComprador string,
 ) (string, error) {
 	if err := processo.ExigirDetran(ctx); err != nil {
 		return "", err
@@ -128,12 +128,11 @@ func (s *SmartContract) SolicitarTransferencia(
 	if placa == "" {
 		return "", fmt.Errorf("placa não pode ser vazia")
 	}
+
 	if formato != processo.FORMATO_ANONCREDS {
 		return "", fmt.Errorf("FORMATO_INVALIDO: formato %q não suportado (só %s)", formato, processo.FORMATO_ANONCREDS)
 	}
-	if contaXRPLVendedor == "" || contaXRPLComprador == "" {
-		return "", fmt.Errorf("contas XRPL do vendedor e do comprador não podem ser vazias")
-	}
+
 	if err := processo.ValorPositivo(valorVeiculo); err != nil {
 		return "", fmt.Errorf("valorVeiculo: %v", err)
 	}
@@ -148,21 +147,36 @@ func (s *SmartContract) SolicitarTransferencia(
 	if err != nil {
 		return "", err
 	}
+
 	if p := revelado(vendedor, "placa"); p != placa {
 		return "", fmt.Errorf("PLACA_DIVERGENTE: a CRLV provada é da placa %q, não de %s", p, placa)
 	}
+
 	comprador, err := verificarParte(cfg, "comprador", provaComprador)
 	if err != nil {
 		return "", err
 	}
+
 	didVendedor, didComprador := vendedor.Titular, comprador.Titular
 	if strings.EqualFold(didVendedor, didComprador) {
 		return "", fmt.Errorf("vendedor e comprador não podem ser o mesmo DID")
 	}
+
+	contaVendedor, err := contaDoDID(didVendedor)
+	if err != nil {
+		return "", err
+	}
+
+	contaComprador, err := contaDoDID(didComprador)
+	if err != nil {
+		return "", err
+	}
+
 	credDefs, err := validarCredDefs(unirCredDefs(vendedor, comprador))
 	if err != nil {
 		return "", err
 	}
+
 	// a nova CRLV sai na mesma CredDef: o ack tem de devolver este hash
 	credDefCRLV, ok := buscarCredDef(credDefs, cfg.CredDefCRLV)
 	if !ok || !contemCredDef(vendedor, cfg.CredDefCRLV) {
@@ -197,8 +211,8 @@ func (s *SmartContract) SolicitarTransferencia(
 			Formato:            formato,
 			CredDefs:           credDefs,
 			ValorVeiculo:       valorVeiculo,
-			ContaXRPLOrigem:    contaXRPLVendedor,
-			ContaXRPLComprador: contaXRPLComprador,
+			ContaXRPLOrigem:    contaVendedor,
+			ContaXRPLComprador: contaComprador,
 			PrazoPagamento:     processo.FormatarData(agora.Add(time.Duration(cfg.PrazoPagamentoSeg) * time.Second)),
 			CriadoEm:           criadoEm,
 			AtualizadoEm:       criadoEm,

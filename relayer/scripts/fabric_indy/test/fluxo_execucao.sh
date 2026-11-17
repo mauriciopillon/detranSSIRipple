@@ -88,7 +88,7 @@ pedido_da_placa_em() {
 # Uso: solicitar <prova do vendedor> <prova do comprador>
 solicitar() {
 	cc_invoke cc_transferencia "$(jq -cn --arg p "$PLACA" --arg pv "$1" --arg pc "$2" \
-		'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000", "rVendedor", "rComprador"]}')"
+		'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000"]}')"
 }
 
 # espera o ack do pacote de emissao (relayer + oraculo) e imprime o QueryAck

@@ -144,7 +144,9 @@ impl Carteira {
                 })
             })
             .collect();
-        serde_json::json!({"nome": self.nome, "did": self.did, "credenciais": credenciais})
+        // conta na XRPLEVM: o endereco do did:ethr
+        let conta = crate::pagamento::conta_do_did(&self.did).ok();
+        serde_json::json!({"nome": self.nome, "did": self.did, "conta": conta, "credenciais": credenciais})
     }
 
     // prova para o pedido: cada item usa a primeira credencial que atende as

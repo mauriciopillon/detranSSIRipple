@@ -4,6 +4,7 @@
 # Cadastro inicial: clientes e veiculos que ja existem antes da AuthN/Z.
 #   clientes.csv -> carteira no servico de credenciais e CNH emitida pelo Detran
 #   veiculos.csv -> CRLV emitida ao proprietario e CriarVeiculo no cc_veiculo
+#   XRPLEVM no ar -> os clientes recebem saldo na conta dos seus DIDs
 # Pode rodar de novo: pula o veiculo ja cadastrado e a credencial ja emitida.
 # A carteira de um cliente que existe mas nao tem CNH nesta rede (sobrou de uma
 # rede anterior) e recriada, porque as credenciais antigas nao provam mais.
@@ -89,5 +90,13 @@ while IFS=, read -r placa modelo ano cor proprietario validade; do
 		--arg d "$did" --arg crlv "$crlv" '{function: "CriarVeiculo", Args: [$p, $m, $a, $c, $d, $crlv]}')" >/dev/null
 	detail "$placa ($modelo $ano $cor): $proprietario com $crlv"
 done < <(tail -n +2 "$VEICULOS")
+
+# a conta de cada cliente na XRPLEVM e o endereco do DID; sem a XRPLEVM no ar,
+# o saldo fica para o make financiar-carteiras
+if cast chain-id --rpc-url "${XRPLEVM_RPC:-http://127.0.0.1:8545}" >/dev/null 2>&1; then
+	"$PROJETO/xrplevm/scripts/financiar_carteiras.sh" $(tail -n +2 "$CLIENTES" | cut -d, -f1)
+else
+	detail "XRPLEVM fora do ar: clientes sem saldo (make up-xrplevm financiar-carteiras)"
+fi
 
 successln "Cadastro inicial feito: $(($(wc -l <"$CLIENTES") - 1)) clientes e $(($(wc -l <"$VEICULOS") - 1)) veiculos."

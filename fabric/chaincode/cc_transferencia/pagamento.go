@@ -247,6 +247,15 @@ func validarVPPagamento(
 	return ""
 }
 
+// conta na XRPLEVM de um did:ethr: o endereco do DID (mesma chave secp256k1)
+func contaDoDID(did string) (string, error) {
+	conta := did[strings.LastIndex(did, ":")+1:]
+	if !strings.HasPrefix(did, "did:ethr:") || !strings.HasPrefix(conta, "0x") || !common.IsHexAddress(conta) {
+		return "", fmt.Errorf("DID_SEM_CONTA: %s não é um did:ethr com endereço", did)
+	}
+	return common.HexToAddress(conta).Hex(), nil
+}
+
 // id do pagamento: keccak256 da referencia textual, o id do pedido na primeira
 // tentativa e "<id>#<n>" nas seguintes (o ID_PEDIDO do create_vp.py)
 func idPagamento(pedidoID string, tentativa uint64) string {

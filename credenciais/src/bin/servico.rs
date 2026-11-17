@@ -15,6 +15,9 @@
 //   POST /verificar  {pedido: id, prova, assinatura}        pedido de uso unico;
 //                    a mesma prova verificada de novo devolve a mesma resposta
 //   GET  /dids/<did>                  documento do DID, metadados (deactivated) e o hash
+//   POST /pagar      {carteira, idPagamento, destino, valor}  -> {vp, hash, conta}
+//                    a carteira assina o pagamento na XRPLEVM (RPC em XRPLEVM_RPC,
+//                    padrao http://127.0.0.1:8545) e devolve a VP do pedido
 //
 // As carteiras de teste ficam no servico so na poc: numa carteira real, a
 // prova e a assinatura sairiam do dispositivo do titular.
@@ -23,7 +26,7 @@ use detran_credenciais::{
     carteira::{agora, Carteira},
     detran::{self, id_credencial, ArtefatosDetran},
     ledger::BesuLedger,
-    oraculo,
+    oraculo, pagamento,
     pedidos::{self, Pedidos, Verificacao},
     verifier::{Veredito, Verifier},
 };
@@ -201,6 +204,24 @@ impl Servico {
                         Err(e)
                     }
                 }
+            }
+            (Method::Post, "/pagar") => {
+                let carteira = Carteira::carregar(campo(corpo, "carteira")?)?;
+                let rpc = std::env::var("XRPLEVM_RPC")
+                    .unwrap_or_else(|_| "http://127.0.0.1:8545".to_string());
+                let pago = pagamento::assinar(
+                    &rpc,
+                    &carteira.chave,
+                    campo(corpo, "idPagamento")?,
+                    campo(corpo, "destino")?,
+                    campo(corpo, "valor")?,
+                    None,
+                )
+                .await?;
+                Ok((
+                    200,
+                    json!({"vp": pago.vp, "hash": pago.hash, "conta": pago.conta}),
+                ))
             }
             (Method::Get, caminho) if caminho.starts_with("/dids/") => {
                 let did = &caminho["/dids/".len()..];

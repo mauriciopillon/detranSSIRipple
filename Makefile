@@ -1,4 +1,4 @@
-.PHONY: up down cadastro-inicial xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
+.PHONY: up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
 	up-front down-front \
@@ -198,6 +198,10 @@ up-xrplevm: xrplevm-deps
 	@echo "$(XRPLEVM_CHAIN) no ar: RPC EVM em $(XRPLEVM_RPC), bloco $$(cast block-number --rpc-url $(XRPLEVM_RPC))"
 
 # derruba e apaga o estado
+# saldo na XRPLEVM para as carteiras (conta = endereco do DID); CARTEIRAS=nomes ou todas
+financiar-carteiras:
+	@XRPLEVM_RPC=$(XRPLEVM_RPC) xrplevm/scripts/financiar_carteiras.sh $(CARTEIRAS)
+
 down-xrplevm:
 	@echo "Parando a XRPLEVM..."
 	@$(XRPLEVM_COMPOSE) down -v --remove-orphans

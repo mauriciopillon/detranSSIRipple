@@ -35,7 +35,7 @@ router.get('/pedidos/:id', async (req, res) => {
 });
 
 router.post('/pedidos', async (req, res) => {
-  const { placa, carteiraVendedor, carteiraComprador, valorVeiculo, contaXRPLVendedor, contaXRPLComprador } = req.body;
+  const { placa, carteiraVendedor, carteiraComprador, valorVeiculo } = req.body;
   try {
     const vendedor = await credenciais.provarParte('vendedor', carteiraVendedor, placa);
     if (vendedor.erro) return res.status(422).json({ erro: vendedor.erro, etapa: 'vendedor' });
@@ -47,7 +47,7 @@ router.post('/pedidos', async (req, res) => {
       const id = await submit(
         'cc_transferencia', 'SolicitarTransferencia',
         placa, 'ANONCREDS', JSON.stringify(vendedor.prova), JSON.stringify(comprador.prova),
-        String(valorVeiculo), contaXRPLVendedor || 'rVendedor', contaXRPLComprador || 'rComprador',
+        String(valorVeiculo),
       );
       res.json({ ok: true, pedidoID: id, usadas });
     } catch (err) {

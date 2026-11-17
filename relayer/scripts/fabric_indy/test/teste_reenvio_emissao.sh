@@ -116,7 +116,7 @@ chama POST /emitir "$(jq -cn --arg c "$COMPRADOR" '{tipo: "CNH", carteira: $c, v
 cc_invoke cc_veiculo "$(jq -cn --arg p "$PLACA" --arg d "$DID_VENDEDOR" --arg c "$CRLV" \
 	'{function: "CriarVeiculo", Args: [$p, "Gol", "2020", "Prata", $d, $c]}')"
 cc_invoke cc_transferencia "$(jq -cn --arg p "$PLACA" --arg pv "$(prova "$VENDEDOR" vendedor)" --arg pc "$(prova "$COMPRADOR" comprador)" \
-	'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000", "rVendedor", "rComprador"]}')"
+	'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000"]}')"
 PEDIDO="$(cc_query cc_transferencia '{"function":"ListarPedidos","Args":[]}' |
 	jq -r --arg p "$PLACA" '[.[] | select(.placa == $p)][0].id // empty')"
 detail "pedido $PEDIDO (vendedor $DID_VENDEDOR, comprador $DID_COMPRADOR, $CRLV)"

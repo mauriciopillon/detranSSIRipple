@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Registro do pagamento no cc_transferencia, ate a execucao do contrato:
-#   pedido pelo front com valor acima do saldo do bob (comprador; a alice vende)
-#   -> VP enviada -> a XRPLEVM rejeita (sem saldo, nonce intacto) ->
-#   RegistrarPagamento: nao pago, mesma transacao, pedido aguardando o
-#   pagamento -> bob recebe saldo da alice
-#   -> a mesma VP vai de novo -> success -> RegistrarPagamento: pago, hash
+#   pedido pelo front (1 XRP) com a carteira do comprador ainda sem saldo na
+#   XRPLEVM -> VP assinada pela carteira (servico, POST /pagar) e enviada -> a
+#   XRPLEVM rejeita (sem saldo, nonce intacto) -> RegistrarPagamento: nao pago,
+#   mesma transacao, pedido aguardando o pagamento -> comprador financiado ->
+#   a mesma VP vai de novo -> success -> RegistrarPagamento: pago, hash
 #   gravado e pedido de emissao enviado na mesma transacao (AGUARDANDO_CRLV) ->
 #   relayer e oraculo emitem a nova CRLV e o backend do front conclui
 #   (CONCLUIDO) -> registrar de novo e recusado.
@@ -21,8 +21,7 @@ source "$TEST_DIR/../../fabric_indy/test/fabric_utils.sh"
 
 FRONT="${FRONT:-http://127.0.0.1:50000}"
 XRPLEVM_RPC="${XRPLEVM_RPC:-http://127.0.0.1:8545}"
-XRPLEVM_PY="${XRPLEVM_PY:-$PROJETO/xrplevm/.venv/bin/python}"
-SCRIPTS_XRPLEVM="$PROJETO/xrplevm/scripts"
+SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 RELAYER_CONTAINER="${RELAYER_CONTAINER:-relayer_xrpl_fabric}"
 CARTEIRAS_DIR="$PROJETO/credenciais/dados/carteiras"
 LOG="${LOG:-$RLY_HOME/teste_registro_pagamento.log}"
@@ -31,11 +30,9 @@ SUFIXO="$(date +%H%M%S)"
 PLACA="REG${SUFIXO}"
 VENDEDOR="rg-vendedor-$SUFIXO"
 COMPRADOR="rg-comprador-$SUFIXO"
-XRP="1000000000000000000"
-VPS="$(mktemp -d "$SCRIPTS_XRPLEVM/registro_$SUFIXO.XXXX")"
+VALOR="1000000000000000000" # 1 XRP em axrp
 
 limpar() {
-	rm -rf "$VPS"
 	rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json"
 }
 
@@ -89,33 +86,28 @@ if [[ -z "$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}'
 	errorln "Processo sem canalPagamento: rode make channel-pagamento e make configurar-processo"
 	exit 1
 fi
-contas="$XRPLEVM_MODULE/config/user-accounts.json"
-BOB="$(jq -r '.accounts[] | select(.name == "bob") | .evm_address' "$contas")"
-ALICE="$(jq -r '.accounts[] | select(.name == "alice") | .evm_address' "$contas")"
-CHAVE_ALICE="$(jq -r '.accounts[] | select(.name == "alice") | .private_key' "$contas")"
-# valor do veiculo = saldo do bob + 1 XRP: a XRPLEVM rejeita ate ele receber saldo
-VALOR="$(python3 -c "import sys; print(int(sys.argv[1]) + int(sys.argv[2]))" "$(saldo "$BOB")" "$XRP")"
 infoln "Registro do pagamento (log em $LOG)"
 
-infoln "Pedido pelo front: bob paga $VALOR axrp a alice"
+infoln "Pedido pelo front (1 XRP), comprador sem saldo na XRPLEVM"
 DID_VENDEDOR="$(api POST /identidades/carteiras "{\"nome\":\"$VENDEDOR\"}" | jq -r .did)"
 DID_COMPRADOR="$(api POST /identidades/carteiras "{\"nome\":\"$COMPRADOR\"}" | jq -r .did)"
+CONTA_VENDEDOR="${DID_VENDEDOR##*:}"
+CONTA_COMPRADOR="${DID_COMPRADOR##*:}"
 api POST /identidades/emitir "$(jq -cn --arg c "$VENDEDOR" '{tipo: "CNH", carteira: $c, categoria: "B", validade: "2031-01-01"}')" >/dev/null
 CRLV="$(api POST /identidades/emitir "$(jq -cn --arg c "$VENDEDOR" --arg p "$PLACA" '{tipo: "CRLV", carteira: $c, placa: $p, validade: "2027-01-01"}')" | jq -r .id)"
 api POST /identidades/emitir "$(jq -cn --arg c "$COMPRADOR" '{tipo: "CNH", carteira: $c, categoria: "B", validade: "2030-01-01"}')" >/dev/null
 api POST /veiculos "$(jq -cn --arg p "$PLACA" --arg d "$DID_VENDEDOR" --arg c "$CRLV" \
 	'{placa: $p, modelo: "Gol", anoFabricacao: "2020", cor: "Prata", didProprietario: $d, vcCRLVID: $c}')" >>"$LOG"
 PEDIDO="$(api POST /transferencias/pedidos "$(jq -cn --arg p "$PLACA" --arg v "$VENDEDOR" --arg c "$COMPRADOR" \
-	--arg valor "$VALOR" --arg cv "$ALICE" --arg cc "$BOB" \
-	'{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: $valor, contaXRPLVendedor: $cv, contaXRPLComprador: $cc}')" |
+	--arg valor "$VALOR" '{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: $valor}')" |
 	jq -r .pedidoID)"
 confere "pedido $PEDIDO (tentativa 1)" "$(pedido | jq -r '"\(.estado) \(.tentativaPagamento)"')" "AGUARDANDO_PAGAMENTO 1"
 
-infoln "VP do bob sem saldo"
-AMOUNT_XRP="$(python3 -c "import sys; from decimal import Decimal, getcontext; getcontext().prec = 80; print(Decimal(sys.argv[1]) / 10**18)" "$VALOR")"
-(cd "$SCRIPTS_XRPLEVM" && ID_PEDIDO="$PEDIDO" SENDER=bob RECEIVER="$ALICE" AMOUNT_XRP="$AMOUNT_XRP" \
-	OUTPUT_FILE="$(basename "$VPS")/vp.json" "$XRPLEVM_PY" create_vp.py >>"$LOG")
-VP="$(jq -c . "$VPS/vp.json")"
+infoln "VP da carteira do comprador, sem saldo ($CONTA_COMPRADOR: $(saldo "$CONTA_COMPRADOR") axrp)"
+PAGO="$(curl -sf -X POST "$SERVICO/pagar" -H 'Content-Type: application/json' \
+	-d "$(pedido | jq -c --arg c "$COMPRADOR" '{carteira: $c, idPagamento: .idPagamento, destino: .contaXRPLOrigem, valor: .valorVeiculo}')")"
+VP="$(jq -c .vp <<<"$PAGO")"
+confere "assinada pela conta do DID do comprador" "$(jq -r .conta <<<"$PAGO")" "$CONTA_COMPRADOR"
 enviar
 SEQ1="$(pedido | jq -r .seqPagamento)"
 confere "ainda sem ack: registro recusado" "$(registrar >/dev/null; tail -5 "$LOG" | grep -o PAGAMENTO_PENDENTE | tail -1)" "PAGAMENTO_PENDENTE"
@@ -127,16 +119,16 @@ confere "nao pago, reenviar a mesma transacao" "$(jq -r '"\(.pago) \(.status) \(
 confere "pedido aguarda o pagamento, mesma tentativa" "$(pedido | jq -r '"\(.estado) \(.tentativaPagamento) \(.seqPagamento) \(.hashPagamento)"')" \
 	"AGUARDANDO_PAGAMENTO 1 $SEQ1 "
 
-infoln "Bob recebe saldo da alice e a mesma VP vai de novo"
-cast send "$BOB" --value "$((2 * 10 ** 18))" --private-key "$CHAVE_ALICE" --rpc-url "$XRPLEVM_RPC" --legacy >>"$LOG"
-ALICE_ANTES="$(saldo "$ALICE")"
+infoln "Comprador financiado e a mesma VP vai de novo"
+SALDO_XRP=10 "$PROJETO/xrplevm/scripts/financiar_carteiras.sh" "$COMPRADOR" >>"$LOG"
+VENDEDOR_ANTES="$(saldo "$CONTA_VENDEDOR")"
 enviar
 confere "novo pacote" "$(pedido | jq -r '.seqPagamento > '"$SEQ1")" "true"
 relay
 RES="$(consultar)"
-confere "XRPLEVM executou" "$(jq -r .resultado.status <<<"$RES")" "success"
-confere "alice recebeu o valor do veiculo" "$(python3 -c "import sys; print(int(sys.argv[2]) - int(sys.argv[1]))" \
-	"$ALICE_ANTES" "$(saldo "$ALICE")")" "$VALOR"
+confere "XRPLEVM executou a transacao da carteira" "$(jq -r '"\(.resultado.status) \(.resultado.hash)"' <<<"$RES")" "success $(jq -r .hash <<<"$PAGO")"
+confere "vendedor recebeu o valor do veiculo na conta do DID" "$(python3 -c "import sys; print(int(sys.argv[2]) - int(sys.argv[1]))" \
+	"$VENDEDOR_ANTES" "$(saldo "$CONTA_VENDEDOR")")" "$VALOR"
 REG="$(registrar)"
 detail "registro: $REG"
 confere "pago" "$(jq -r '"\(.pago) \(.status)"' <<<"$REG")" "true success"

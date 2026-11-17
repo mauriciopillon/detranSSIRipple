@@ -53,7 +53,7 @@ veiculo() {
 # Uso: solicitar <placa> <prova do vendedor> <prova do comprador>
 solicitar() {
 	cc_invoke cc_transferencia "$(jq -cn --arg p "$1" --arg pv "$2" --arg pc "$3" \
-		'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000", "rVendedor", "rComprador"]}')"
+		'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000"]}')"
 }
 
 # Uso: recusado <descricao> <prova do vendedor> <prova do comprador> <motivo esperado>

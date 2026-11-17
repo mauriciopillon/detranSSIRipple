@@ -120,7 +120,7 @@ transferencia() {
 	api POST /veiculos "$(jq -cn --arg p "$PLACA" --arg d "$did_v" --arg crlv "$CRLV" \
 		'{placa: $p, modelo: "Gol", anoFabricacao: "2020", cor: "Prata", didProprietario: $d, vcCRLVID: $crlv}')" >>"$LOG"
 	PEDIDO="$(api POST /transferencias/pedidos "$(jq -cn --arg p "$PLACA" --arg v "$v" --arg c "$c" \
-		'{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: "50000000000", contaXRPLVendedor: "rVendedor", contaXRPLComprador: "rComprador"}')" |
+		'{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: "50000000000"}')" |
 		jq -r .pedidoID)"
 	detail "pedido $PEDIDO (placa $PLACA, $CRLV do vendedor $did_v)"
 	confere "estado" "$(estado "$PEDIDO")" "AGUARDANDO_PAGAMENTO"

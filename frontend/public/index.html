@@ -142,10 +142,8 @@
                             <div class="form-text">Prova CNH e a CRLV da placa, ambas válidas e não revogadas.</div></div>
                         <div class="col-md-6"><label class="form-label">Carteira do comprador</label><select class="form-select select-carteira" name="carteiraComprador" required></select>
                             <div class="form-text">Prova uma CNH válida e não revogada.</div></div>
-                        <div class="col-md-6"><label class="form-label">Valor (unidades mínimas)</label><input class="form-control" name="valorVeiculo" type="number" min="1" required></div>
-                        <div class="col-md-6"></div>
-                        <div class="col-md-6"><label class="form-label">Conta XRPL do vendedor</label><input class="form-control" name="contaXRPLVendedor" value="rVendedor"></div>
-                        <div class="col-md-6"><label class="form-label">Conta XRPL do comprador</label><input class="form-control" name="contaXRPLComprador" value="rComprador"></div>
+                        <div class="col-md-6"><label class="form-label">Valor (axrp)</label><input class="form-control" name="valorVeiculo" type="number" min="1" required>
+                            <div class="form-text">O comprador paga da conta do seu DID para a conta do DID do vendedor, na XRPLEVM.</div></div>
                     </div>
                     <button class="btn btn-primary">Solicitar</button>
                     <div class="resultado"></div>

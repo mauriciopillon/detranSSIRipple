@@ -87,7 +87,7 @@ confere "situacao" "$(api GET "/veiculos/$PLACA" | jq -r .situacao)" "Regular"
 
 infoln "Solicitar transferencia (provas verificadas pelo cc_transferencia)"
 PEDIDO_REQ="$(jq -cn --arg p "$PLACA" --arg v "$VENDEDOR" --arg c "$COMPRADOR" \
-	'{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: "50000000000", contaXRPLVendedor: "rVendedor", contaXRPLComprador: "rComprador"}')"
+	'{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: "50000000000"}')"
 RESP="$(api POST /transferencias/pedidos "$PEDIDO_REQ")"
 echo "$RESP" >>"$LOG"
 confere "solicitacao" "$(status) $(jq -r .ok <<<"$RESP")" "200 true"
