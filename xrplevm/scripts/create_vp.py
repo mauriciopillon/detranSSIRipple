@@ -3,21 +3,23 @@
 from decimal import Decimal
 from pathlib import Path
 import json
+import os
 import sys
 
 
-# Parametros da transacao: edite aqui antes de executar.
-RPC_URL = "http://127.0.0.1:8545"
+# Parametros da transacao: edite aqui antes de executar, ou troque pelas
+# variaveis de ambiente de mesmo nome (usado pelos testes).
+RPC_URL = os.environ.get("RPC_URL", "http://127.0.0.1:8545")
 CHAIN_ID = 1450001
-SENDER = "alice"                    # Nome ou endereco EVM; chave obtida do JSON de contas.
-RECEIVER = "bob"                    # Nome no JSON ou endereco EVM (0x...) direto.
-AMOUNT_XRP = "1"                    # Valor da transacao em XRP.
-ID_PEDIDO = "TRF-0123456789abcdef"  # Substitua pelo ID do pedido no Fabric.
+SENDER = os.environ.get("SENDER", "alice")            # Nome ou endereco EVM; chave obtida do JSON de contas.
+RECEIVER = os.environ.get("RECEIVER", "bob")          # Nome no JSON ou endereco EVM (0x...) direto.
+AMOUNT_XRP = os.environ.get("AMOUNT_XRP", "1")        # Valor da transacao em XRP.
+ID_PEDIDO = os.environ.get("ID_PEDIDO", "TRF-0123456789abcdef")  # Substitua pelo ID do pedido no Fabric.
 INCLUDE_ID_IN_DATA = True           # Inclui o texto original em UTF-8 no data assinado.
 GAS_LIMIT = 60000
 GAS_PRICE_AXRP = None               # None consulta eth_gasPrice.
 NONCE = None                        # None consulta pending; inteiro usa o valor sem conferir na chain.
-OUTPUT_FILE = "vp.transaction.json"
+OUTPUT_FILE = os.environ.get("OUTPUT_FILE", "vp.transaction.json")
 
 ROOT_DIR = Path(__file__).resolve().parent
 # contas de teste do submodulo xrplevm-module

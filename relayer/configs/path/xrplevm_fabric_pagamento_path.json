@@ -1,0 +1,23 @@
+{
+  "src": {
+    "chain-id": "xrplevm_1450001-1",
+    "client-id": "",
+    "connection-id": "",
+    "channel-id": "",
+    "port-id": "fabric-events",
+    "order": "unordered",
+    "version": "fabric-events-1"
+  },
+  "dst": {
+    "chain-id": "fabric_detran",
+    "client-id": "",
+    "connection-id": "",
+    "channel-id": "",
+    "port-id": "fabric-events",
+    "order": "unordered",
+    "version": "fabric-events-1"
+  },
+  "strategy": {
+    "type": "naive"
+  }
+}

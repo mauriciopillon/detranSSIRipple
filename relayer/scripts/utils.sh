@@ -50,7 +50,8 @@ retry() {
 }
 
 # Registra no home do relayer so os configs das chains do par 
-# Uso: add_pair_chains <pasta dos configs> <chain_id>...
+# Uso: add_pair_chains <pasta dos configs> <nome do config>... (arquivo <nome>.json;
+# o chain-id vem de dentro do arquivo)
 add_pair_chains() {
 	local src="$1" dir id
 	shift

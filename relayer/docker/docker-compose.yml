@@ -1,5 +1,5 @@
 # ==============================================================================
-# Relayer em container Fabric<->Indy-Besu
+# Relayers em container: Fabric<->Indy-Besu (emissao) e Fabric<->XRPLEVM (pagamento)
 # ==============================================================================
 
 name: detran-relayer
@@ -18,6 +18,26 @@ services:
     environment:
       RLY_HOME: ${PROJETO:?PROJETO nao definido}/relayer/home/fabric_indy
       RELAY_PATH: ${RELAY_PATH:-fabric_detran-indy_besu-emissao}
+      RELAY_INTERVAL: ${RELAY_INTERVAL:-5s}
+      RELAY_LOG: ${RELAY_LOG:-summary}
+      RELAY_HEARTBEAT: ${RELAY_HEARTBEAT:-12}
+    volumes:
+      - ${PROJETO}/relayer/home:${PROJETO}/relayer/home
+      - ${PROJETO}/fabric/artifacts:${PROJETO}/fabric/artifacts:ro
+
+  # pagamento FAbric <-> XRPLEVM (porta fabric-events), com home proprio: o
+  # checkpoint do relayer e por chain e seria dividido com o path da emissao
+  relayer_xrpl_fabric:
+    container_name: relayer_xrpl_fabric
+    image: detran-relayer:local
+    pull_policy: never
+    network_mode: host
+    user: "${RELAYER_UID:-1000}:${RELAYER_GID:-1000}"
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      RLY_HOME: ${PROJETO:?PROJETO nao definido}/relayer/home/xrpl_fabric
+      RELAY_PATH: ${RELAY_PATH_PAGAMENTO:-xrplevm-a-fabric-pagamento}
       RELAY_INTERVAL: ${RELAY_INTERVAL:-5s}
       RELAY_LOG: ${RELAY_LOG:-summary}
       RELAY_HEARTBEAT: ${RELAY_HEARTBEAT:-12}

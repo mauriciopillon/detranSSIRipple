@@ -1,6 +1,6 @@
-.PHONY: up down cadastro-inicial xrplevm-deps up-xrplevm down-xrplevm up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
+.PHONY: up down cadastro-inicial xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
-	build-relayer-image up-relayer down-relayer logs-relayer \
+	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
 	up-front down-front \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
@@ -120,14 +120,28 @@ channel-emissao:
 	@MSG_PATH_FILE=$(CURDIR)/$(RELAYER_DIR)/configs/path/fabric_detran_indy_emissao_path.json \
 		MSG_PATH_NAME=fabric_detran-indy_besu-emissao $(FABRIC_SCRIPTS)/mensagens.sh
 
+# pagamento: porta fabric-events do cc_ibc (remetente cc_transferencia), handshake
+# XRPLEVM <-> Fabric (home relayer/home/xrpl_fabric) e autorizacao do client do
+# Fabric na XRPLEVM por governanca (depois do up-xrplevm e do up-fabric)
+channel-pagamento: build-relayer gen-fabric-config
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["fabric-events","$(REMETENTES)"]}'
+	@$(RELAYER_DIR)/scripts/xrpl_fabric/handshake.sh
+	@xrplevm/scripts/autorizar_client_fabric.sh
+
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
 
-# relay continuo (gera a imagem na primeira vez)
+# relay continuo da emissao (gera a imagem na primeira vez)
 up-relayer:
 	@docker image inspect $(RELAYER_IMAGE) >/dev/null 2>&1 || $(MAKE) --no-print-directory build-relayer-image
-	@$(RELAYER_COMPOSE) up --detach
+	@$(RELAYER_COMPOSE) up --detach relayer_fabric_indy
 
+# relay continuo do pagamento (depois do channel-pagamento)
+up-relayer-pagamento:
+	@docker image inspect $(RELAYER_IMAGE) >/dev/null 2>&1 || $(MAKE) --no-print-directory build-relayer-image
+	@$(RELAYER_COMPOSE) up --detach relayer_xrpl_fabric
+
+# derruba os dois relayers
 down-relayer:
 	@$(RELAYER_COMPOSE) down
 
@@ -306,6 +320,12 @@ teste-mensagens:
 	@$(FABRIC_TESTS)/teste_mensagens.sh
 
 # pacotes SolicitaEmissaoCRLV pelo channel-emissao
+# pagamento pelo channel-pagamento direto no cc_ibc: VP da alice paga o bob na XRPLEVM
+teste-canal-pagamento:
+	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["fabric-events","$(REMETENTES),cc_ibc"]}'
+	@$(RELAYER_DIR)/scripts/xrpl_fabric/test/teste_canal_pagamento.sh; status=$$?; \
+		$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["fabric-events","$(REMETENTES)"]}'; exit $$status
+
 teste-canal-emissao:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES),cc_ibc"]}'
 	@$(FABRIC_TESTS)/teste_canal_emissao.sh; status=$$?; \
