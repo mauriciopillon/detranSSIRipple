@@ -87,6 +87,7 @@ O código de terceiros fica em [`src_codes/`](src_codes/), a maior parte como su
 | [`ethereum-ibc-relay-chain`](https://github.com/RianValcanaia/ethereum-ibc-relay-chain) | Chain Ethereum/Besu do relayer |
 | [`besu-ibc-relay-prover`](https://github.com/RianValcanaia/besu-ibc-relay-prover) | Prover do light client da Besu |
 | [`ibc-hd-signer`](https://github.com/datachainlab/ibc-hd-signer) | Assinatura das transações do relayer na Besu |
+| [`xrplevm-module`](https://github.com/brunolima2696/xrplevm-module) | XRPL EVM sidechains locais com o módulo `fabric-events` (pagamento) |
 | [`openzeppelin-contracts`](https://github.com/OpenZeppelin/openzeppelin-contracts) / [`forge-std`](https://github.com/foundry-rs/forge-std) | Dependências dos contratos Solidity |
 
 Bibliotecas principais: `indy-credx 1.1.1` (AnonCreds), `@hyperledger/fabric-gateway 1.7.1` (front), `fabric-contract-api-go v2` (chaincodes).

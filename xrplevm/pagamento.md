@@ -69,7 +69,7 @@ a janela de votacao da chain local e curta:
 
 ```bash
 MSYS_NO_PATHCONV=1 docker compose \
-  -f xrplevm/app/docker/docker-compose.yaml exec -T \
+  -f src_codes/xrplevm-module/docker/docker-compose.yaml exec -T \
   -e CLIENT_FABRIC="${CLIENT_FABRIC:?}" xrplevm-a bash -s <<'BASH'
 set -euo pipefail
 tx() {
@@ -109,7 +109,7 @@ exit 1
 BASH
 
 MSYS_NO_PATHCONV=1 docker compose \
-  -f xrplevm/app/docker/docker-compose.yaml exec -T xrplevm-a \
+  -f src_codes/xrplevm-module/docker/docker-compose.yaml exec -T xrplevm-a \
   /app/bin/exrpd query fabric-events config --node tcp://localhost:26657
 ```
 
@@ -127,11 +127,11 @@ Mantenha o processo ativo durante o envio e o retorno do ack.
 
 ### 5. Criar a VP e enviar ao Fabric
 
-No terminal original, ajuste os parametros no inicio de `xrplevm/create_vp.py`
+No terminal original, ajuste os parametros no inicio de `xrplevm/scripts/create_vp.py`
 e crie a VP depois da autorizacao, pois a governanca pode consumir o nonce da Alice:
 
 ```bash
-(cd xrplevm && python create_vp.py)
+(cd xrplevm/scripts && python create_vp.py)
 ```
 
 Confira os parametros do script: ID textual do pedido, sender, receiver, valor
@@ -142,13 +142,13 @@ Para o exemplo padrao com Bob como destinatario, registre seu saldo inicial:
 
 ```bash
 BOB=$(jq -er '.accounts[] | select(.name == "bob") | .evm_address' \
-  xrplevm/app/config/user-accounts.json)
+  src_codes/xrplevm-module/config/user-accounts.json)
 BOB_ANTES=$(cast balance "$BOB" --rpc-url http://127.0.0.1:8545)
 
 PAYLOAD=$(jq -c --arg canal "${CANAL_IBC:?}" \
   --arg timeout "$((($(date +%s) + 3600) * 1000000000))" \
   '{function:"EnviarPagamento",Args:[$canal,(.|tojson),$timeout]}' \
-  xrplevm/vp.transaction.json)
+  xrplevm/scripts/vp.transaction.json)
 
 ./fabric/identidades/invocar.sh svc-detran cc_ibc "$PAYLOAD"
 ```
@@ -162,13 +162,13 @@ Se alterou o receiver no script, consulte esse endereco em vez de Bob.
 Aguarde o retorno do ack e consulte no Fabric:
 
 ```bash
-ID_PEDIDO=$(jq -er '.payment.id_pedido' xrplevm/vp.transaction.json)
+ID_PEDIDO=$(jq -er '.payment.id_pedido' xrplevm/scripts/vp.transaction.json)
 PAYLOAD=$(jq -cn --arg id "$ID_PEDIDO" \
   '{function:"ConsultarPagamento",Args:[$id]}')
 
 ./fabric/identidades/invocar.sh svc-detran cc_ibc "$PAYLOAD" query \
-  > xrplevm/payment.result.local.json
-jq . xrplevm/payment.result.local.json
+  > xrplevm/scripts/payment.result.local.json
+jq . xrplevm/scripts/payment.result.local.json
 ```
 
 `estado` indica `PENDENTE`, `ACK` ou `TIMEOUT`. Em `ACK`, `erro_ibc` sinaliza falha
@@ -183,7 +183,7 @@ Somente depois de confirmar `ACK` e `success`, consulte a XRPLEVM:
 ```bash
 EVM_HASH=$(jq -er \
   'select(.estado == "ACK" and .resultado.status == "success") | .resultado.hash' \
-  xrplevm/payment.result.local.json)
+  xrplevm/scripts/payment.result.local.json)
 
 cast rpc fabric_getTransactionByHash "${EVM_HASH:?}" \
   --rpc-url http://127.0.0.1:8545

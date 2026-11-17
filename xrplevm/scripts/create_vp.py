@@ -20,7 +20,8 @@ NONCE = None                        # None consulta pending; inteiro usa o valor
 OUTPUT_FILE = "vp.transaction.json"
 
 ROOT_DIR = Path(__file__).resolve().parent
-ACCOUNTS_FILE = ROOT_DIR / "app" / "config" / "user-accounts.json"
+# contas de teste do submodulo xrplevm-module
+ACCOUNTS_FILE = ROOT_DIR.parents[1] / "src_codes" / "xrplevm-module" / "config" / "user-accounts.json"
 
 
 def create_vp() -> dict:
