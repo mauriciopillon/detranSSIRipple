@@ -1,4 +1,4 @@
-.PHONY: up down cadastro-inicial up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
+.PHONY: up down cadastro-inicial xrplevm-deps up-xrplevm down-xrplevm up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
@@ -23,6 +23,19 @@ INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=http://127.0.0.1:8645 MNEMONIC_INDEX=0 D
 # contratos e scripts de deploy da indy_besu
 CONTRATOS_DIR=contratos
 YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
+
+# ---------------------------- XRPLEVM ----------------------------
+# chain do pagamento: so a xrplevm-a do modulo do colega (src_codes/xrplevm-module)
+XRPLEVM_MODULE=src_codes/xrplevm-module
+XRPLEVM_COMPOSE=docker compose -f $(XRPLEVM_MODULE)/docker/docker-compose.yaml
+XRPLEVM_CHAIN=xrplevm-a
+XRPLEVM_RPC=http://127.0.0.1:8545
+XRPLEVM_REDE=interoperability_network
+# imagem gerada pelo init na primeira vez; depois o init so sobe (--no-build)
+XRPLEVM_IMAGE=xrplevm-local:dev
+# venv com as dependencias do src/main.py do modulo e do xrplevm/scripts/create_vp.py
+XRPLEVM_VENV=xrplevm/.venv
+XRPLEVM_PY=$(CURDIR)/$(XRPLEVM_VENV)/bin/python
 
 # ---------------------------- Relayer ----------------------------
 RELAYER_DIR=relayer
@@ -60,7 +73,7 @@ up:
 		up-servico cadastro-inicial up-oraculo up-relayer up-front
 
 down:
-	@$(MAKE) --no-print-directory down-front down-relayer down-oraculo down-servico down-fabric down-indy
+	@$(MAKE) --no-print-directory down-front down-relayer down-oraculo down-servico down-fabric down-indy down-xrplevm
 
 # ========================== Fabric =========================
 up-fabric:
@@ -153,6 +166,28 @@ indy-deploy-fabric-msp:
 # deploy do DetranEmissor na porta emissao   
 indy-deploy-emissor:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_detran_emissor.sh
+
+# ========================== XRPLEVM =========================
+# venv, .env do modulo (do .env.example) e o no da XRPL (submodulo app, compilado na imagem)
+xrplevm-deps:
+	@test -x $(XRPLEVM_PY) || python3 -m venv $(XRPLEVM_VENV)
+	@$(XRPLEVM_PY) -m pip install -q --disable-pip-version-check \
+		-r $(XRPLEVM_MODULE)/requirements.txt -r xrplevm/scripts/requirements.txt
+	@test -f $(XRPLEVM_MODULE)/.env || cp $(XRPLEVM_MODULE)/.env.example $(XRPLEVM_MODULE)/.env
+	@test -n "$$(ls -A $(XRPLEVM_MODULE)/app 2>/dev/null)" || git submodule update --init --recursive $(XRPLEVM_MODULE)
+
+# rede docker, imagem (compila o exrpd na primeira vez) e a xrplevm-a, ate o RPC EVM responder
+up-xrplevm: xrplevm-deps
+	@echo "Subindo a $(XRPLEVM_CHAIN)..."
+	@cd $(XRPLEVM_MODULE) && $(XRPLEVM_PY) src/main.py init --chain $(XRPLEVM_CHAIN) \
+		$$(docker image inspect $(XRPLEVM_IMAGE) >/dev/null 2>&1 && echo --no-build)
+	@echo "$(XRPLEVM_CHAIN) no ar: RPC EVM em $(XRPLEVM_RPC), bloco $$(cast block-number --rpc-url $(XRPLEVM_RPC))"
+
+# derruba e apaga o estado (a proxima subida comeca do genesis, como a indy_besu)
+down-xrplevm:
+	@echo "Parando a XRPLEVM..."
+	@$(XRPLEVM_COMPOSE) down -v --remove-orphans
+	@docker network rm $(XRPLEVM_REDE) >/dev/null 2>&1 || true
 
 # ========================== Credenciais =========================
 build-credenciais:
