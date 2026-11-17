@@ -22,3 +22,6 @@
 [submodule "src_codes/indy-besu"]
 	path = src_codes/indy-besu
 	url = https://github.com/hyperledger/indy-besu.git
+[submodule "xrplevm/app"]
+	path = xrplevm/app
+	url = https://github.com/brunolima2696/xrplevm-module.git

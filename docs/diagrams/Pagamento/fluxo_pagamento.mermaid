@@ -1,0 +1,21 @@
+sequenceDiagram
+    autonumber
+    actor U as Alice
+    participant F as Fabric / cc_ibc
+    participant I as XRPL<br/>fabric-events
+    participant V as XRPL<br/>Processamento EVM
+    participant A as XRPL<br/>Conta Alice
+    participant B as XRPL<br/>Conta Bob
+    U->>U: Gerar e Assinar a transação EVM<br/>(chainId, nonce, to, value, data, gas)
+    U->>F: VP contendo id_pedido e transação assinada
+    F->>I: Pacote IBC<br/>(id_pedido, VP com transação assinada)
+    I->>V: Encaminha a transação assinada
+    V->>V: Verificar assinatura, chainId, nonce,<br/>saldo e gas e impedir replay pelo nonce
+    alt Transação válida e execução bem-sucedida
+        V->>A: Debitar valor e gas
+        V->>B: Creditar pagamento
+        V-->>I: Sucesso + hash da transação
+    else Transação rejeitada ou execução revertida
+        V-->>I: Rejeição ou revert + hash + motivo
+    end
+    I-->>F: ACK IBC com id_pedido, resultado e hash
