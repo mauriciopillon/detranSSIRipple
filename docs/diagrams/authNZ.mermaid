@@ -17,10 +17,10 @@ sequenceDiagram
     end
 
     rect rgb(219, 229, 241)
-    Note over ven,reg: AuthN/Z </br> Dados necessário já estão registrados na Indy-Besu
+    Note over ven,reg: AuthN/Z <br/> Dados necessário já estão registrados na Indy-Besu
         comp->>front: solicita transferência <br/> (placa, valor, contas XRPL)
         front->>svc: emite os pedidos de prova (nonce novo)
-        front->>ven: pedido de prova </br> (CNH e CRLV da placa)
+        front->>ven: pedido de prova <br/> (CNH e CRLV da placa)
         ven-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
         front->>comp: pedido de prova (CNH)
         comp-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
