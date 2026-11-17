@@ -2,7 +2,8 @@
 # Fluxo da execucao do contrato de ponta a ponta, com o relayer em container e o
 # oraculo emissor no ar:
 #   AuthN/Z (carteiras, CriarVeiculo, provas, SolicitarTransferencia) ->
-#   SimularPagamento (pacote SolicitaEmissaoCRLV pelo channel da emissao) ->
+#   pagamento na XRPLEVM pela carteira do comprador e registrado (pacote
+#   SolicitaEmissaoCRLV pelo channel da emissao) ->
 #   relayer entrega -> oraculo revoga a CRLV anterior, emite a nova e grava o
 #   ack -> relayer traz o ack (AckRecebido) -> ConcluirTransferencia (novo dono
 #   e nova CRLV no cc_veiculo, pedido CONCLUIDO)
@@ -11,8 +12,8 @@
 # novo dono abre outra transferencia como vendedor.
 # Auditoria: validades das credenciais e ids das CNHs fora das duas chains; DIDs,
 # placa e ids das CRLVs aparecem nos pacotes por desenho.
-# Uso: ./fluxo_execucao.sh   (make channel-emissao, configurar-processo,
-#      up-servico, up-oraculo e up-relayer)
+# Uso: ./fluxo_execucao.sh   (make channel-emissao, up-xrplevm, channel-pagamento,
+#      configurar-processo, up-servico, up-oraculo, up-relayer e up-relayer-pagamento)
 
 set -euo pipefail
 
@@ -136,8 +137,8 @@ PEDIDO="$(pedido_da_placa_em "$PLACA" AGUARDANDO_PAGAMENTO)"
 detail "pedido $PEDIDO"
 confere "CRLV anterior no pedido" "$(pedido "$PEDIDO" | jq -r .crlvAnterior)" "$CRLV"
 
-infoln "SimularPagamento: pacote SolicitaEmissaoCRLV ao DetranEmissor"
-cc_invoke cc_transferencia "{\"function\":\"SimularPagamento\",\"Args\":[\"$PEDIDO\"]}"
+infoln "Pagamento na XRPLEVM: pacote SolicitaEmissaoCRLV ao DetranEmissor"
+pagar_pedido "$PEDIDO" "$COMPRADOR"
 PEDIDO_JSON="$(pedido "$PEDIDO")"
 SEQ="$(jq -r .seqEmissao <<<"$PEDIDO_JSON")"
 confere "estado" "$(jq -r .estado <<<"$PEDIDO_JSON")" "AGUARDANDO_CRLV"

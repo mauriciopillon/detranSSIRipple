@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
 # Reenvio do pedido de emissao expirado: o pagamento ja foi feito, entao a nova
 # CRLV tem de sair mesmo que o pacote expire.
-#   AuthN/Z -> relayer parado -> SimularPagamento com timeout curto -> prazo
+#   AuthN/Z -> relayer parado -> pagamento com timeout curto da emissao -> prazo
 #   passa -> relayer volta e leva o MsgTimeout ao Fabric (TIMEOUT, PacoteTimeout;
 #   o DetranEmissor nunca recebeu o pedido) -> ReenviarEmissao manda o mesmo
 #   pedido com outra sequencia (timeout longo) -> relayer e oraculo emitem ->
 #   ConcluirTransferencia com o ack do novo pacote.
 # Confere tambem que um segundo reenvio e recusado e que a nova CRLV saiu uma
 # vez so. Com o front no ar, o backend pode reenviar e concluir antes do script.
-# Uso: ./teste_reenvio_emissao.sh   (make channel-emissao, configurar-processo,
-#      up-servico, up-oraculo e up-relayer)
+# Uso: ./teste_reenvio_emissao.sh   (make channel-emissao, up-xrplevm,
+#      channel-pagamento, configurar-processo, up-servico, up-oraculo, up-relayer e
+#      up-relayer-pagamento)
 
 set -euo pipefail
 
@@ -124,7 +125,7 @@ detail "pedido $PEDIDO (vendedor $DID_VENDEDOR, comprador $DID_COMPRADOR, $CRLV)
 infoln "Relayer parado e pagamento com timeout curto"
 docker stop "$RELAYER_CONTAINER" >/dev/null
 TIMEOUT_PACOTE_SEG="$TIMEOUT_CURTO" "$CONFIGURAR" >>"$LOG" 2>&1
-cc_invoke cc_transferencia "{\"function\":\"SimularPagamento\",\"Args\":[\"$PEDIDO\"]}"
+pagar_pedido "$PEDIDO" "$COMPRADOR"
 ENVIO=$SECONDS
 SEQ1="$(pedido "$PEDIDO" | jq -r .seqEmissao)"
 # o reenvio (do script ou do backend) usa o timeout longo

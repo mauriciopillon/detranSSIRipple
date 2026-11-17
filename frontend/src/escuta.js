@@ -1,19 +1,22 @@
 // Copyright (c) 2026 Rian Carlos Valcanaia - Licensed under MIT License
 //
-// Escuta do pacote da emissao da nova CRLV: o cc_ibc emite AckRecebido quando o
-// relayer entrega o ack do DetranEmissor e PacoteTimeout quando o pacote expira
-// sem chegar. O backend acha o pedido pela sequencia (PedidoPorSequencia) e
-// chama o ConcluirTransferencia ou, no timeout, o ReenviarEmissao (o pagamento
-// ja foi feito: a CRLV tem de sair).
+// Escuta dos pacotes do cc_ibc: AckRecebido quando o relayer entrega o ack e
+// PacoteTimeout quando o pacote expira sem chegar. O backend acha o pedido pela
+// sequencia (PedidoPorSequencia) e, conforme a porta:
+//   pagamento (fabric-events): RegistrarPagamento; pago, o cc_transferencia ja
+//     pede a nova CRLV; timeout ou erro IBC reenviam a mesma VP (o comprador ja
+//     autorizou); rejected e reverted ficam para o comprador (front)
+//   emissao: ConcluirTransferencia ou, no timeout, ReenviarEmissao (o pagamento
+//     ja foi feito: a CRLV tem de sair)
 //
-// A cada conexao trata tambem os pedidos que ja estavam em AGUARDANDO_CRLV,
-// para nao perder um ack ou timeout entregue com o front fora do ar. Sem rede,
-// tenta de novo depois de INTERVALO_MS.
+// A cada conexao trata tambem os pedidos com pagamento enviado e os em
+// AGUARDANDO_CRLV, para nao perder um ack ou timeout entregue com o front fora
+// do ar. Sem rede, tenta de novo depois de INTERVALO_MS.
 
 const { submit, consulta, eventos, reiniciar } = require('./fabric');
 
 const INTERVALO_MS = 5000;
-const situacao = { conectada: false, ultimo: null, reenvio: null, erro: null };
+const situacao = { conectada: false, ultimo: null, reenvio: null, pagamento: null, erro: null };
 
 const log = (msg) => console.log(`[escuta] ${msg}`);
 
@@ -41,35 +44,57 @@ async function reenviar(pedidoID, origem) {
   }
 }
 
+// PAGAMENTO_PENDENTE: o ack ainda nao chegou; ESTADO_INVALIDO: ja registrado
+async function registrar(pedidoID, origem) {
+  try {
+    const reg = JSON.parse(await submit('cc_transferencia', 'RegistrarPagamento', pedidoID));
+    situacao.pagamento = { pedidoID, origem, ...reg, em: new Date().toISOString() };
+    log(`${pedidoID}: pagamento ${reg.status}${reg.motivo ? ` (${reg.motivo})` : ''} (${origem})`);
+    if (reg.status === 'TIMEOUT' || reg.status === 'ERRO_IBC') {
+      await submit('cc_transferencia', 'ReenviarPagamento', pedidoID);
+      log(`${pedidoID}: VP do pagamento reenviada`);
+    }
+  } catch (err) {
+    if (!/PAGAMENTO_PENDENTE|ESTADO_INVALIDO/.test(err.message)) log(`${pedidoID}: ${err.message}`);
+  }
+}
+
 async function pendentes() {
   const pedidos = await consulta('cc_transferencia', 'ListarPedidos');
+  for (const p of pedidos.filter((x) => x.estado === 'AGUARDANDO_PAGAMENTO' && x.seqPagamento > 0)) {
+    await registrar(p.id, 'pendente');
+  }
   for (const p of pedidos.filter((x) => x.estado === 'AGUARDANDO_CRLV')) {
     await concluir(p.id, 'pendente');
   }
 }
 
-const ACOES = { AckRecebido: concluir, PacoteTimeout: reenviar };
+const ACOES = {
+  emissao: { AckRecebido: concluir, PacoteTimeout: reenviar },
+  pagamento: { AckRecebido: registrar, PacoteTimeout: registrar },
+};
 
-async function tratar(evento, portaEmissao) {
-  const acao = ACOES[evento.eventName];
-  if (!acao) return;
+async function tratar(evento, portas) {
   const { porta, canal, sequencia } = JSON.parse(new TextDecoder().decode(evento.payload));
-  if (porta !== portaEmissao) return;
+  const tipo = Object.keys(portas).find((t) => portas[t] === porta);
+  const acao = tipo && ACOES[tipo][evento.eventName];
+  if (!acao) return;
   const pedidoID = await consulta('cc_transferencia', 'PedidoPorSequencia', canal, String(sequencia));
   await acao(pedidoID, `${evento.eventName} ${canal}/${sequencia}`);
 }
 
 async function escutar() {
-  const { portaEmissao } = await consulta('cc_transferencia', 'ConsultarConfig');
+  const { portaEmissao, portaPagamento } = await consulta('cc_transferencia', 'ConsultarConfig');
+  const portas = { emissao: portaEmissao, pagamento: portaPagamento };
   const iter = await eventos('cc_ibc');
   situacao.conectada = true;
   situacao.erro = null;
-  log(`escutando o AckRecebido e o PacoteTimeout do cc_ibc (porta ${portaEmissao})`);
+  log(`escutando o AckRecebido e o PacoteTimeout do cc_ibc (portas ${portaPagamento} e ${portaEmissao})`);
   try {
     await pendentes();
     for await (const evento of iter) {
       try {
-        await tratar(evento, portaEmissao);
+        await tratar(evento, portas);
       } catch (err) {
         log(`evento ${evento.eventName}: ${err.message}`);
       }

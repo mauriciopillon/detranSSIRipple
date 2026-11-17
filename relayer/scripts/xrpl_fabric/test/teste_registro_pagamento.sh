@@ -6,8 +6,8 @@
 #   mesma transacao, pedido aguardando o pagamento -> comprador financiado ->
 #   a mesma VP vai de novo -> success -> RegistrarPagamento: pago, hash
 #   gravado e pedido de emissao enviado na mesma transacao (AGUARDANDO_CRLV) ->
-#   relayer e oraculo emitem a nova CRLV e o backend do front conclui
-#   (CONCLUIDO) -> registrar de novo e recusado.
+#   relayer e oraculo emitem a nova CRLV e o backend do front, de volta, conclui
+#   (CONCLUIDO). O front fica parado no registro: o backend registraria antes. -> registrar de novo e recusado.
 # O reverted (transacao nova com o id da nova tentativa) so tem teste unitario:
 # uma transferencia simples a uma conta sem codigo nao reverte.
 # Uso: ./teste_registro_pagamento.sh   (make up, up-xrplevm, channel-pagamento e
@@ -23,6 +23,7 @@ FRONT="${FRONT:-http://127.0.0.1:50000}"
 XRPLEVM_RPC="${XRPLEVM_RPC:-http://127.0.0.1:8545}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 RELAYER_CONTAINER="${RELAYER_CONTAINER:-relayer_xrpl_fabric}"
+FRONT_CONTAINER="${FRONT_CONTAINER:-detran_front}"
 CARTEIRAS_DIR="$PROJETO/credenciais/dados/carteiras"
 LOG="${LOG:-$RLY_HOME/teste_registro_pagamento.log}"
 PRAZO_CONCLUSAO_SEG="${PRAZO_CONCLUSAO_SEG:-180}"
@@ -33,7 +34,16 @@ COMPRADOR="rg-comprador-$SUFIXO"
 VALOR="1000000000000000000" # 1 XRP em axrp
 
 limpar() {
+	docker start "$FRONT_CONTAINER" >/dev/null
 	rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json"
+}
+
+# espera o front responder (religado por outro teste ou por este)
+esperar_front() {
+	for _ in $(seq 1 30); do
+		curl -sf "$FRONT/api/transferencias/escuta" >/dev/null && return
+		sleep 2
+	done
 }
 
 api() {
@@ -74,6 +84,7 @@ saldo() {
 }
 
 : >"$LOG"
+esperar_front
 if [[ "$(docker inspect -f '{{.State.Running}}' "$RELAYER_CONTAINER" 2>/dev/null)" == "true" ]]; then
 	detail "Parando o relayer do pagamento durante o teste..."
 	docker stop "$RELAYER_CONTAINER" >/dev/null
@@ -102,6 +113,8 @@ PEDIDO="$(api POST /transferencias/pedidos "$(jq -cn --arg p "$PLACA" --arg v "$
 	--arg valor "$VALOR" '{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: $valor}')" |
 	jq -r .pedidoID)"
 confere "pedido $PEDIDO (tentativa 1)" "$(pedido | jq -r '"\(.estado) \(.tentativaPagamento)"')" "AGUARDANDO_PAGAMENTO 1"
+# sem o front: o backend registraria o pagamento antes do teste
+docker stop "$FRONT_CONTAINER" >/dev/null
 
 infoln "VP da carteira do comprador, sem saldo ($CONTA_COMPRADOR: $(saldo "$CONTA_COMPRADOR") axrp)"
 PAGO="$(curl -sf -X POST "$SERVICO/pagar" -H 'Content-Type: application/json' \
@@ -136,6 +149,8 @@ confere "hash gravado e emissao pedida" "$(pedido | jq -r '"\(.estado) \(.hashPa
 	"AGUARDANDO_CRLV $(jq -r .resultado.hash <<<"$RES") true"
 
 infoln "Execucao: nova CRLV e conclusao pelo backend (ate ${PRAZO_CONCLUSAO_SEG}s)"
+docker start "$FRONT_CONTAINER" >/dev/null
+esperar_front
 FIM=$((SECONDS + PRAZO_CONCLUSAO_SEG))
 while [[ "$(pedido | jq -r .estado)" != "CONCLUIDO" ]] && ((SECONDS < FIM)); do
 	sleep 3

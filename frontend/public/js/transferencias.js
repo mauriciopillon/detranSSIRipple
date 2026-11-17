@@ -1,20 +1,25 @@
 // Transferencias: solicitacao e pedidos (a configuracao do processo e feita na
-// subida, make configurar-processo). Execucao: pagamento simulado, emissao da
-// nova CRLV pelo Indy-Besu (IBC) e conclusao pelo backend quando o ack chega.
+// subida, make configurar-processo). Execucao: pagamento na XRPLEVM pela
+// carteira do comprador, emissao da nova CRLV pelo Indy-Besu (IBC) e conclusao
+// pelo backend quando os acks chegam.
 const Transferencias = (() => {
     const CORES = {
         AGUARDANDO_PAGAMENTO: 'success',
         AGUARDANDO_CRLV: 'warning',
         CONCLUIDO: 'primary',
     };
-    // enquanto houver pedido aguardando a CRLV, a lista se atualiza sozinha
+    // enquanto houver pagamento enviado ou pedido aguardando a CRLV, a lista se
+    // atualiza sozinha
     const ATUALIZAR_MS = 5000;
     let temporizador = null;
 
     // acao de cada estado na tabela
     function acao(p) {
+        if (p.estado === 'AGUARDANDO_PAGAMENTO' && !p.seqPagamento) {
+            return `<button class="btn btn-sm btn-outline-success" data-pagar="${esc(p.id)}" title="A carteira do comprador paga o vendedor na XRPLEVM">Pagar</button>`;
+        }
         if (p.estado === 'AGUARDANDO_PAGAMENTO') {
-            return `<button class="btn btn-sm btn-outline-success" data-pagar="${esc(p.id)}" title="Temporário: substitui o pagamento na XRPL">Simular pagamento</button>`;
+            return `<button class="btn btn-sm btn-outline-success" data-reenviar="${esc(p.id)}" title="Mesma transação de novo (timeout, erro IBC ou rejeitada); veja o resultado em Detalhes">Reenviar pagamento</button>`;
         }
         if (p.estado === 'AGUARDANDO_CRLV') {
             return `<button class="btn btn-sm btn-outline-warning" data-concluir="${esc(p.id)}" title="O backend conclui sozinho quando o ack chega">Concluir</button>`;
@@ -23,10 +28,14 @@ const Transferencias = (() => {
     }
 
     function estado(p) {
+        const pago = p.hashPagamento
+            ? `<div class="small text-secondary" title="${esc(p.hashPagamento)}">pago: <span class="mono">${esc(p.hashPagamento.slice(0, 10))}…</span></div>`
+            : '';
         const extra = p.estado === 'CONCLUIDO' && p.crlvNova
             ? `<div class="small text-secondary">${esc(p.crlvAnterior)} → <span class="mono">${esc(p.crlvNova)}</span></div>`
-            : p.estado === 'AGUARDANDO_CRLV' ? '<div class="small text-secondary">emissão no Indy-Besu</div>' : '';
-        return badge(p.estado, CORES[p.estado] || 'secondary') + extra;
+            : p.estado === 'AGUARDANDO_CRLV' ? '<div class="small text-secondary">emissão no Indy-Besu</div>'
+                : p.seqPagamento ? '<div class="small text-secondary">pagamento enviado à XRPLEVM</div>' : '';
+        return badge(p.estado, CORES[p.estado] || 'secondary') + pago + extra;
     }
 
     async function executar(botao, url, sucesso) {
@@ -85,7 +94,8 @@ const Transferencias = (() => {
         if (!ok) return linhaVazia(tbody, 5, 'Falha ao ler os pedidos (rede no ar?)');
         if (dados.length === 0) return linhaVazia(tbody, 5, 'Nenhum pedido.');
         const aberto = document.getElementById('pedido-listar').classList.contains('ativo');
-        if (aberto && dados.some((p) => p.estado === 'AGUARDANDO_CRLV')) temporizador = setTimeout(listar, ATUALIZAR_MS);
+        const andamento = (p) => p.estado === 'AGUARDANDO_CRLV' || (p.estado === 'AGUARDANDO_PAGAMENTO' && p.seqPagamento);
+        if (aberto && dados.some(andamento)) temporizador = setTimeout(listar, ATUALIZAR_MS);
         tbody.innerHTML = dados.map((p) => `
             <tr>
                 <td class="mono">${esc(p.id)}</td>
@@ -116,8 +126,12 @@ const Transferencias = (() => {
             const b = e.target.closest('button');
             if (b?.dataset.detalhes) detalhes(b.dataset.detalhes);
             if (b?.dataset.pagar) {
-                executar(b, `/api/transferencias/pedidos/${encodeURIComponent(b.dataset.pagar)}/simular-pagamento`,
-                    'Pagamento simulado: a nova CRLV foi pedida ao Indy-Besu por IBC. O pedido conclui sozinho quando o ack chegar.');
+                executar(b, `/api/transferencias/pedidos/${encodeURIComponent(b.dataset.pagar)}/pagar`,
+                    'Pagamento enviado: a carteira do comprador assinou a transação e o Detran a enviou à XRPLEVM. Pago, a nova CRLV é pedida e o pedido conclui sozinho.');
+            }
+            if (b?.dataset.reenviar) {
+                executar(b, `/api/transferencias/pedidos/${encodeURIComponent(b.dataset.reenviar)}/reenviar-pagamento`,
+                    'Mesma transação reenviada à XRPLEVM.');
             }
             if (b?.dataset.concluir) {
                 executar(b, `/api/transferencias/pedidos/${encodeURIComponent(b.dataset.concluir)}/concluir`,

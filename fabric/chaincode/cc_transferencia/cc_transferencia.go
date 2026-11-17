@@ -22,7 +22,8 @@ import (
 //	SolicitarTransferencia -> AGUARDANDO_PAGAMENTO
 //	EnviarPagamento        -> AGUARDANDO_PAGAMENTO (VP ao cc_ibc, aguarda o ack)
 //	RegistrarPagamento     -> AGUARDANDO_CRLV (pago: pacote ao DetranEmissor; nao pago: a
-//	                          VP vai de novo; SimularPagamento ate o front pagar)
+//	                          VP vai de novo pelo ReenviarPagamento ou, depois de reverted,
+//	                          uma VP nova)
 //	ReenviarEmissao        -> AGUARDANDO_CRLV (mesmo pedido de emissao, depois de um timeout)
 //	ConcluirTransferencia  -> CONCLUIDO (ack com a nova CRLV)
 //

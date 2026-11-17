@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Garantias da execucao simplificada pelo front: o pagamento ja foi feito, entao
 # a nova CRLV tem de sair e a transferencia concluir mesmo com uma parte fora do
-# ar. Cada cenario faz a AuthN/Z pelo front e paga (SimularPagamento):
+# ar. Cada cenario faz a AuthN/Z pelo front e paga na XRPLEVM pela carteira do
+# comprador:
 #   1. oraculo fora do ar no pagamento -> pedido parado em AGUARDANDO_CRLV, sem
 #      ack; o oraculo volta, emite, e o backend conclui pelo AckRecebido
 #   2. front fora do ar quando o ack chega -> o pedido espera em AGUARDANDO_CRLV
@@ -11,8 +12,9 @@
 # Em todos: novo dono e nova CRLV no cc_veiculo, uma nova CRLV so, na carteira
 # do comprador, e a anterior revogada.
 # Auditoria (como na execucao): validades e ids das CNHs fora das duas chains.
-# Uso: ./fluxo_garantias.sh   (make channel-emissao, configurar-processo,
-#      up-servico, up-oraculo, up-relayer e up-front)
+# Uso: ./fluxo_garantias.sh   (make channel-emissao, up-xrplevm, channel-pagamento,
+#      configurar-processo, up-servico, up-oraculo, up-relayer, up-relayer-pagamento
+#      e up-front)
 
 set -euo pipefail
 
@@ -160,7 +162,7 @@ INDY_INICIO="$(cast block-number --rpc-url "$INDY_RPC")"
 infoln "Cenario 1: oraculo fora do ar no pagamento"
 transferencia 1 04
 make -s -C "$PROJETO" down-oraculo
-api POST "/transferencias/pedidos/$PEDIDO/simular-pagamento" >>"$LOG"
+pagar_pedido "$PEDIDO" "$COMPRADOR" front
 SEQ="$(pedido "$PEDIDO" | jq -r .seqEmissao)"
 esperar 60 no_emissor "$PEDIDO" || true
 # tempo de sobra para um oraculo no ar ter emitido
@@ -177,7 +179,7 @@ confere "concluido pelo backend (AckRecebido)" "$(api GET /transferencias/escuta
 infoln "Cenario 2: front fora do ar quando o ack chega"
 transferencia 2 05
 docker stop "$FRONT_CONTAINER" >/dev/null
-cc_invoke cc_transferencia "{\"function\":\"SimularPagamento\",\"Args\":[\"$PEDIDO\"]}"
+pagar_pedido "$PEDIDO" "$COMPRADOR"
 SEQ="$(cc_query cc_transferencia "{\"function\":\"ConsultarPedido\",\"Args\":[\"$PEDIDO\"]}" | jq -r .seqEmissao)"
 esperar "$PRAZO_SEG" pacote_com_ack "$SEQ" || true
 confere "sem front: ack do pacote $SEQ no cc_ibc" "$(pacote_com_ack "$SEQ" && echo ack || echo pendente)" "ack"
@@ -194,7 +196,7 @@ infoln "Cenario 3: pacote da emissao expirado (relayer parado, timeout de ${TIME
 transferencia 3 06
 docker stop "$RELAYER_CONTAINER" >/dev/null
 TIMEOUT_PACOTE_SEG="$TIMEOUT_CURTO" "$CONFIGURAR" >>"$LOG" 2>&1
-api POST "/transferencias/pedidos/$PEDIDO/simular-pagamento" >>"$LOG"
+pagar_pedido "$PEDIDO" "$COMPRADOR" front
 ENVIO=$SECONDS
 SEQ1="$(pedido "$PEDIDO" | jq -r .seqEmissao)"
 # o reenvio do backend usa o timeout longo

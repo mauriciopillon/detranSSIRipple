@@ -19,6 +19,34 @@ cc_invoke() {
 	FABRIC_LOGGING_SPEC=ERROR "$INVOCAR" "$USUARIO" "$1" "$2" >>"$LOG" 2>&1
 }
 
+# Paga o pedido na XRPLEVM pela carteira do comprador e espera o pagamento
+# registrado (pedido fora de AGUARDANDO_PAGAMENTO). Com "front", paga pela rota do
+# front e o backend registra; sem, a VP sai do servico (POST /pagar), vai pelo
+# EnviarPagamento e o proprio teste chama o RegistrarPagamento ate o ack chegar.
+# Precisa da XRPLEVM, do channel-pagamento e do relayer do pagamento no ar.
+# Uso: pagar_pedido <pedido> <carteira do comprador> [front]
+pagar_pedido() {
+	local pedido="$1" carteira="$2" via="${3:-}" p vp fim
+	SALDO_XRP="${SALDO_XRP_TESTE:-10}" "$FABRIC_DIR/../xrplevm/scripts/financiar_carteiras.sh" "$carteira" >>"$LOG" 2>&1 || return 1
+	if [[ "$via" == front ]]; then
+		curl -sf -X POST "${FRONT:-http://127.0.0.1:50000}/api/transferencias/pedidos/$pedido/pagar" >>"$LOG" || return 1
+	else
+		p="$(cc_query cc_transferencia "$(jq -cn --arg p "$pedido" '{function: "ConsultarPedido", Args: [$p]}')")"
+		vp="$(curl -sf -X POST "${SERVICO:-http://127.0.0.1:8080}/pagar" -H 'Content-Type: application/json' \
+			-d "$(jq -c --arg c "$carteira" '{carteira: $c, idPagamento: .idPagamento, destino: .contaXRPLOrigem, valor: .valorVeiculo}' <<<"$p")" |
+			jq -c .vp)" || return 1
+		cc_invoke cc_transferencia "$(jq -cn --arg p "$pedido" --arg vp "$vp" '{function: "EnviarPagamento", Args: [$p, $vp]}')" || return 1
+	fi
+	fim=$((SECONDS + ${PRAZO_PAGAMENTO_SEG:-120}))
+	while [[ "$(cc_query cc_transferencia "{\"function\":\"ConsultarPedido\",\"Args\":[\"$pedido\"]}" | jq -r .estado)" == "AGUARDANDO_PAGAMENTO" ]]; do
+		((SECONDS < fim)) || return 1
+		if [[ "$via" != front ]]; then
+			cc_invoke cc_transferencia "{\"function\":\"RegistrarPagamento\",\"Args\":[\"$pedido\"]}" || true
+		fi
+		sleep 3
+	done
+}
+
 # eventos de chaincode dos ultimos N blocos do detran-channel, um por linha:
 # "<nome> <payload>"
 eventos_recentes() {

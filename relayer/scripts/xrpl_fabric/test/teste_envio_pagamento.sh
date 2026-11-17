@@ -7,7 +7,8 @@
 #   guarda a sequencia, ainda em AGUARDANDO_PAGAMENTO -> segundo envio com o ack
 #   pendente recusado -> relay -> a XRPLEVM executa (conta do vendedor +1 XRP)
 #   -> novo envio recusado (ja executado). O registro fica com o
-#   teste-registro-pagamento.
+#   teste-registro-pagamento; o front fica parado depois do pedido (o backend
+#   registraria o pagamento) e volta no fim.
 # Uso: ./teste_envio_pagamento.sh   (make up, up-xrplevm, channel-pagamento e
 #      configurar-processo)
 
@@ -21,6 +22,7 @@ FRONT="${FRONT:-http://127.0.0.1:50000}"
 XRPLEVM_RPC="${XRPLEVM_RPC:-http://127.0.0.1:8545}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 RELAYER_CONTAINER="${RELAYER_CONTAINER:-relayer_xrpl_fabric}"
+FRONT_CONTAINER="${FRONT_CONTAINER:-detran_front}"
 CARTEIRAS_DIR="$PROJETO/credenciais/dados/carteiras"
 LOG="${LOG:-$RLY_HOME/teste_envio_pagamento.log}"
 SUFIXO="$(date +%H%M%S)"
@@ -30,7 +32,16 @@ COMPRADOR="pg-comprador-$SUFIXO"
 VALOR="1000000000000000000" # 1 XRP em axrp
 
 limpar() {
+	docker start "$FRONT_CONTAINER" >/dev/null
 	rm -f "$CARTEIRAS_DIR/$VENDEDOR.json" "$CARTEIRAS_DIR/$COMPRADOR.json"
+}
+
+# espera o front responder (religado por outro teste ou por este)
+esperar_front() {
+	for _ in $(seq 1 30); do
+		curl -sf "$FRONT/api/transferencias/escuta" >/dev/null && return
+		sleep 2
+	done
 }
 
 api() {
@@ -70,6 +81,7 @@ consultar() {
 }
 
 : >"$LOG"
+esperar_front
 if [[ "$(docker inspect -f '{{.State.Running}}' "$RELAYER_CONTAINER" 2>/dev/null)" == "true" ]]; then
 	detail "Parando o relayer em container durante o teste..."
 	docker stop "$RELAYER_CONTAINER" >/dev/null
@@ -100,6 +112,8 @@ PEDIDO="$(api POST /transferencias/pedidos "$(jq -cn --arg p "$PLACA" --arg v "$
 	jq -r .pedidoID)"
 ID_PAG="$(pedido | jq -r .idPagamento)"
 confere "pedido $PEDIDO" "$(pedido | jq -r .estado)" "AGUARDANDO_PAGAMENTO"
+# sem o front: o backend registraria o pagamento antes do teste
+docker stop "$FRONT_CONTAINER" >/dev/null
 confere "contas = enderecos dos DIDs" "$(pedido | jq -r '"\(.contaXRPLOrigem) \(.contaXRPLComprador)"' | tr A-F a-f)" \
 	"$CONTA_VENDEDOR ${DID_COMPRADOR##*:}"
 

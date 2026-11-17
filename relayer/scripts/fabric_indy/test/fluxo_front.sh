@@ -4,16 +4,18 @@
 #   config da subida -> carteiras e emissao -> CriarVeiculo -> Solicitar (o
 #   front coleta as provas, o cc_transferencia as verifica pelo servico) ->
 #   pedido ja em AGUARDANDO_PAGAMENTO; segunda solicitacao da placa recusada ->
-#   simular pagamento (AGUARDANDO_CRLV) -> relayer e oraculo emitem a nova CRLV
-#   -> o backend escuta o AckRecebido e conclui sozinho (CONCLUIDO, novo dono,
-#   nova CRLV na carteira do comprador).
+#   Pagar (a carteira do comprador paga o vendedor na XRPLEVM) -> o backend
+#   registra o pagamento (AGUARDANDO_CRLV) -> relayer e oraculo emitem a nova
+#   CRLV -> o backend escuta o AckRecebido e conclui sozinho (CONCLUIDO, novo
+#   dono, nova CRLV na carteira do comprador).
 # Auditoria: os valores das credenciais (validades unicas deste teste) e os ids
 # das CNHs nao podem aparecer em nenhum bloco do Fabric (que guarda as provas
 # nos argumentos da transacao) nem em nenhuma transacao ou evento da indy_besu
 # gerados durante o teste. O DID do vendedor (publico por desenho) aparece no
 # Fabric e, com a execucao, tambem na indy_besu (pacote da emissao).
-# Uso: ./fluxo_front.sh   (make channel-emissao, configurar-processo,
-#      up-servico, up-oraculo, up-relayer e up-front)
+# Uso: ./fluxo_front.sh   (make channel-emissao, up-xrplevm, channel-pagamento,
+#      configurar-processo, up-servico, up-oraculo, up-relayer, up-relayer-pagamento
+#      e up-front)
 
 set -euo pipefail
 
@@ -108,17 +110,27 @@ confere "campos do pedido" "$(jq -r 'keys_unsorted | join(",")' <<<"$PEDIDO_JSON
 confere "CRLV anterior no pedido" "$(jq -r .crlvAnterior <<<"$PEDIDO_JSON")" "$CRLV"
 confere "id do pagamento = keccak256 do pedido" "$(jq -r .idPagamento <<<"$PEDIDO_JSON")" "$(cast keccak "$PEDIDO")"
 
-infoln "Execucao: simular pagamento e conclusao pelo backend (ate ${PRAZO_ACK_SEG}s)"
+infoln "Execucao: pagamento na XRPLEVM e conclusao pelo backend (ate ${PRAZO_ACK_SEG}s)"
 confere "escuta do AckRecebido" "$(api GET /transferencias/escuta | jq -r .conectada)" "true"
-RESP="$(api POST "/transferencias/pedidos/$PEDIDO/simular-pagamento")"
-confere "pagamento simulado" "$(status) $(jq -r .pedido.estado <<<"$RESP")" "200 AGUARDANDO_CRLV"
+XRPLEVM_RPC="${XRPLEVM_RPC:-http://127.0.0.1:8545}"
+CONTA_VENDEDOR="$(jq -r .contaXRPLOrigem <<<"$PEDIDO_JSON")"
+SALDO_XRP=10 "$TEST_DIR/../../../../xrplevm/scripts/financiar_carteiras.sh" "$COMPRADOR" >>"$LOG" 2>&1
+VENDEDOR_ANTES="$(cast balance "$CONTA_VENDEDOR" --rpc-url "$XRPLEVM_RPC")"
+RESP="$(api POST "/transferencias/pedidos/$PEDIDO/pagar")"
+HASH="$(jq -r .hash <<<"$RESP")"
+confere "pagamento enviado pela carteira do comprador" "$(status) $(jq -r '"\(.pedido.estado) \(.pedido.seqPagamento > 0)"' <<<"$RESP")" "200 AGUARDANDO_PAGAMENTO true"
 FIM=$((SECONDS + PRAZO_ACK_SEG))
 while [[ "$(api GET "/transferencias/pedidos/$PEDIDO" | jq -r .pedido.estado)" != "CONCLUIDO" ]] && ((SECONDS < FIM)); do
 	sleep 3
 done
-PEDIDO_JSON="$(api GET "/transferencias/pedidos/$PEDIDO" | jq -c .pedido)"
+DETALHE="$(api GET "/transferencias/pedidos/$PEDIDO")"
+PEDIDO_JSON="$(jq -c .pedido <<<"$DETALHE")"
 CRLV_NOVA="$(jq -r .crlvNova <<<"$PEDIDO_JSON")"
 confere "estado (concluido pelo backend)" "$(jq -r .estado <<<"$PEDIDO_JSON")" "CONCLUIDO"
+confere "pagamento registrado pelo backend" "$(api GET /transferencias/escuta | jq -r '"\(.pagamento.pedidoID) \(.pagamento.status)"')" "$PEDIDO success"
+confere "hash do pagamento no pedido e no cc_ibc" "$(jq -r '"\(.pedido.hashPagamento) \(.pagamento.resultado.hash)"' <<<"$DETALHE")" "$HASH $HASH"
+confere "vendedor recebeu o valor" "$(python3 -c "import sys; print(int(sys.argv[2]) - int(sys.argv[1]))" \
+	"$VENDEDOR_ANTES" "$(cast balance "$CONTA_VENDEDOR" --rpc-url "$XRPLEVM_RPC")")" "$(jq -r .valorVeiculo <<<"$PEDIDO_JSON")"
 confere "escuta: ultimo pedido concluido" "$(api GET /transferencias/escuta | jq -r .ultimo.pedidoID)" "$PEDIDO"
 confere "veiculo (dono, CRLV, situacao)" "$(api GET "/veiculos/$PLACA" | jq -r '"\(.didProprietario) \(.vcCRLVID) \(.situacao)"')" \
 	"$DID_COMPRADOR $CRLV_NOVA Regular"

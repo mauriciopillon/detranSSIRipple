@@ -79,8 +79,41 @@ func (s *SmartContract) EnviarPagamento(
 		return fmt.Errorf("cc_ibc registrou o pagamento %s, esperado %s", res.IDPedido, pedido.IDPagamento)
 	}
 
+	// o backend acha o pedido pelo evento do pacote (PedidoPorSequencia) e a VP
+	// fica guardada para o reenvio da mesma transacao
+	if err := registrarEnvio(ctx, cfg.CanalPagamento, res.Sequencia, pedido.ID); err != nil {
+		return err
+	}
+	if err := ctx.GetStub().PutState(chaveVP(pedido.ID), []byte(vp)); err != nil {
+		return fmt.Errorf("erro ao guardar a VP do pagamento: %v", err)
+	}
+
 	pedido.SeqPagamento = res.Sequencia
 	return salvarPedido(ctx, pedido)
+}
+
+// Reenvia a ultima VP do pedido (a mesma transacao assinada), depois de timeout,
+// erro IBC ou rejected. Chamada pelo backend no timeout do pacote e pelo front
+// quando o comprador resolve um rejected (por exemplo, saldo).
+func (s *SmartContract) ReenviarPagamento(
+	ctx contractapi.TransactionContextInterface,
+	pedidoID string,
+) error {
+	if err := processo.ExigirDetran(ctx); err != nil {
+		return err
+	}
+	vp, err := ctx.GetStub().GetState(chaveVP(pedidoID))
+	if err != nil {
+		return fmt.Errorf("erro ao ler a VP do pagamento: %v", err)
+	}
+	if vp == nil {
+		return fmt.Errorf("SEM_VP: o pedido %s não tem pagamento para reenviar", pedidoID)
+	}
+	return s.EnviarPagamento(ctx, pedidoID, string(vp))
+}
+
+func chaveVP(pedidoID string) string {
+	return "VP_PAGAMENTO:" + pedidoID
 }
 
 // Resultado do registro do pagamento: pago (pedido em AGUARDANDO_CRLV) ou o
@@ -162,6 +195,9 @@ func (s *SmartContract) RegistrarPagamento(
 		pedido.TentativaPagamento++
 		pedido.IDPagamento = idPagamento(pedido.ID, pedido.TentativaPagamento)
 		pedido.SeqPagamento = 0
+		if err := ctx.GetStub().DelState(chaveVP(pedido.ID)); err != nil {
+			return nil, err
+		}
 		if err := salvarPedido(ctx, pedido); err != nil {
 			return nil, err
 		}

@@ -15,27 +15,6 @@ import (
 // cc_veiculo. Depois do pago a nova CRLV tem de sair: nada aqui recusa por regra
 // de negocio.
 
-// Substitui o pagamento na XRPLEVM enquanto o front nao paga: sem comprovante,
-// pede a emissao da nova CRLV como o RegistrarPagamento faz.
-func (s *SmartContract) SimularPagamento(
-	ctx contractapi.TransactionContextInterface,
-	pedidoID string,
-) error {
-	if err := processo.ExigirDetran(ctx); err != nil {
-		return err
-	}
-	pedido, err := lerPedido(ctx, pedidoID)
-	if err != nil {
-		return err
-	}
-	cfg, err := lerConfig(ctx)
-	if err != nil {
-		return err
-	}
-
-	return solicitarEmissao(ctx, cfg, pedido)
-}
-
 // Chamada pelo backend ao receber o AckRecebido do pacote de emissao: confere o
 // ack do DetranEmissor e transfere a propriedade. O pagamento ja foi ao
 // vendedor, entao nao ha escrow a liberar.
