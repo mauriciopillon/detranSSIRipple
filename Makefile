@@ -66,11 +66,14 @@ CREDENCIAIS_TESTS=$(CREDENCIAIS_DIR)/scripts/test
 
 
 # ========================== Aplicacao inteira =========================
-# sobe tudo, na ordem, com o front em http://localhost:$(FRONT_PORT)
+# sobe tudo, na ordem, com o front em http://localhost:$(FRONT_PORT); a XRPLEVM e o
+# channel do pagamento vem antes do configurar-processo (canal na config) e do
+# cadastro-inicial (saldo das carteiras dos clientes)
 up:
 	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-fabric-msp \
-		handshake-fabric-indy indy-deploy-emissor channel-emissao configurar-processo \
-		up-servico cadastro-inicial up-oraculo up-relayer up-front
+		handshake-fabric-indy indy-deploy-emissor channel-emissao up-xrplevm channel-pagamento \
+		configurar-processo up-servico cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
+		up-front
 
 down:
 	@$(MAKE) --no-print-directory down-front down-relayer down-oraculo down-servico down-fabric down-indy down-xrplevm
