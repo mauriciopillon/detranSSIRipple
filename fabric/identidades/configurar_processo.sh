@@ -22,10 +22,9 @@ ARTEFATOS="${ARTEFATOS:-$PROJETO/credenciais/dados/detran.json}"
 CONTA_XRPL_DETRAN="${CONTA_XRPL_DETRAN:-rDetranTaxa}"
 TAXA_DETRAN="${TAXA_DETRAN:-1000000}"
 PRAZO_PAGAMENTO_SEG="${PRAZO_PAGAMENTO_SEG:-86400}"
-# os chaincodes rodam em containers na rede do Fabric e alcancam o servico do
-# host pelo gateway dessa rede  
-REDE_FABRIC="${REDE_FABRIC:-DetranNetwork_net}"
-PORTA_SERVICO="${PORTA_SERVICO:-8080}"
+# os chaincodes e o servico (make up-servico) rodam em containers na rede do
+# Fabric: o servico e chamado pelo nome do container
+URL_SERVICO="${URL_SERVICO:-http://detran_servico:8080}"
 # emissao da nova CRLV: o canal so existe depois do handshake (fica vazio ate la)
 PORTA_EMISSAO="${PORTA_EMISSAO:-emissao}"
 EMISSAO_PATH_NAME="${EMISSAO_PATH_NAME:-fabric_detran-indy_besu-emissao}"
@@ -64,15 +63,6 @@ CRED_DEF_CRLV="$(jq -r '.credenciais[] | select(.nome == "CRLV") | .cred_def_id'
 if [[ -z "$CRED_DEF_CRLV" ]]; then
 	errorln "CredDef da CRLV nao encontrada em $ARTEFATOS: rode make detran-artefatos"
 	exit 1
-fi
-
-if [[ -z "${URL_SERVICO:-}" ]]; then
-	GATEWAY="$(docker network inspect "$REDE_FABRIC" -f '{{range .IPAM.Config}}{{.Gateway}}{{end}}' 2>/dev/null || true)"
-	if [[ -z "$GATEWAY" ]]; then
-		errorln "Rede $REDE_FABRIC nao encontrada: rode make up-fabric (ou informe URL_SERVICO)"
-		exit 1
-	fi
-	URL_SERVICO="http://$GATEWAY:$PORTA_SERVICO"
 fi
 
 CONFIG="$(jq -cn --arg did "$DID_DETRAN" --arg conta "$CONTA_XRPL_DETRAN" --arg taxa "$TAXA_DETRAN" \

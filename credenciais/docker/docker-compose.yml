@@ -1,0 +1,43 @@
+# ==============================================================================
+# Servico de credenciais do Detran
+# =============================================================================
+
+name: detran-servico
+
+services:
+  servico:
+    container_name: detran_servico
+    build:
+      context: ${PROJETO:?PROJETO nao definido}
+      dockerfile: credenciais/docker/Dockerfile
+    image: detran-servico:local
+    # usuario do host: os arquivos em credenciais/dados ficam com o dono do projeto
+    user: "${SERVICO_UID:-1000}:${SERVICO_GID:-1000}"
+    restart: unless-stopped
+    environment:
+      SERVICO_ADDR: 0.0.0.0:8080
+      DETRAN_DADOS: ${PROJETO}/credenciais/dados
+      INDY_CONFIG: ${PROJETO}/credenciais/config/indy_besu.json
+      INDY_BESU_DIR: ${PROJETO}/src_codes/indy-besu
+      INDY_RPC: ${INDY_RPC:-http://host.docker.internal:8645}
+      XRPLEVM_RPC: ${XRPLEVM_RPC:-http://host.docker.internal:8545}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    ports:
+      - "127.0.0.1:${SERVICO_PORTA:-8080}:8080"
+    volumes:
+      - ${PROJETO}/credenciais/dados:${PROJETO}/credenciais/dados
+      - ${PROJETO}/credenciais/config:${PROJETO}/credenciais/config:ro
+      - ${PROJETO}/src_codes/indy-besu/smart_contracts/artifacts:${PROJETO}/src_codes/indy-besu/smart_contracts/artifacts:ro
+    networks:
+      - fabric
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/saude"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+networks:
+  fabric:
+    external: true
+    name: ${REDE_FABRIC:-DetranNetwork_net}

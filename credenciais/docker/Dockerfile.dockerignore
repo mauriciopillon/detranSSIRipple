@@ -1,0 +1,16 @@
+# contexto = raiz do repositorio; so entra o que o build usa
+*
+
+# VDR do indy-besu (dependencia por caminho)
+!src_codes/indy-besu/vdr
+
+# codigo do servico
+!credenciais/Cargo.toml
+!credenciais/Cargo.lock
+!credenciais/rust-toolchain.toml
+!credenciais/src
+!credenciais/config
+
+# dentro do que foi liberado, deixa de fora o que nao serve ao build
+**/.git
+**/target

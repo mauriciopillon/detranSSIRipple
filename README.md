@@ -128,9 +128,10 @@ make up
 ```
 
 Sobe, nesta ordem, a Indy-Besu, a rede Fabric, os contratos IBC e o `DetranEmissor` na
-Indy-Besu, o channel da emissão entre as duas chains, o serviço de credenciais, o cadastro
-inicial, o oráculo emissor do Detran, o relayer e o front. Na primeira vez demora mais: compila o serviço em
-Rust e gera as imagens do relayer e do front.
+Indy-Besu, o channel da emissão entre as duas chains, a XRPLEVM e o channel do pagamento, o
+serviço de credenciais, o cadastro inicial (com saldo na XRPLEVM para os clientes), o
+oráculo emissor do Detran, os relayers da emissão e do pagamento e o front. Na primeira vez
+demora mais: compila o serviço em Rust e a XRPLEVM e gera as imagens do relayer e do front.
 
 Com tudo no ar, o front fica em **http://localhost:50000**.
 
@@ -148,7 +149,7 @@ make down
 
 O `make up` já deixa clientes e veículos cadastrados, lidos de
 [`fabric/dados_iniciais/`](fabric/dados_iniciais/): 10 clientes com carteira e CNH
-(`clientes.csv`) e 10 veículos com a CRLV na carteira do proprietário (`veiculos.csv`).
+(`clientes.csv`), cada um com 100000 XRP na XRPLEVM, e 10 veículos com a CRLV na carteira do proprietário (`veiculos.csv`).
 Os clientes `henrique`, `isabela` e `joao` não têm veículo e servem de compradores. Para
 cadastrar de novo (ou depois de editar os CSVs): `make cadastro-inicial`.
 
@@ -158,14 +159,13 @@ Em http://localhost:50000:
    proprietário como vendedor e outra como comprador (ex.: `RIO2A18`, `ana` → `henrique`). As
    provas das carteiras são verificadas e o pedido aparece em **Listar pedidos** como
    `AGUARDANDO_PAGAMENTO`.
-2. **Listar pedidos → Simular pagamento**: o pedido vai a `AGUARDANDO_CRLV`. O Detran revoga a
-   CRLV antiga e emite a nova na carteira do comprador; o pedido passa sozinho a `CONCLUIDO`
-   e o veículo muda de dono.
+2. **Listar pedidos → Pagar**: a carteira do comprador paga o vendedor na XRPLEVM (o valor do
+   pedido é em axrp, 18 casas). Com o ack, o pagamento é registrado e o pedido vai a
+   `AGUARDANDO_CRLV`; o Detran revoga a CRLV antiga e emite a nova na carteira do comprador,
+   o pedido passa sozinho a `CONCLUIDO` e o veículo muda de dono.
 
 Novos clientes e veículos podem ser criados em **Identidades** (carteira e credenciais) e
 **Veículos → Cadastrar veículo**.
-
-> O pagamento simulado substitui, por enquanto, o pagamento na XRPL.
 
 [⬆ Voltar ao topo](#topo)
 
@@ -176,6 +176,7 @@ Novos clientes e veículos podem ser criados em **Identidades** (carteira e cred
 Subida parte por parte, uso pelo terminal e testes de cada fluxo:
 
 - [Autenticação (AuthN/Z)](docs/handson/autenticacao/README.md)
+- [Pagamento](docs/handson/pagamento/README.md)
 - [Execução do contrato](docs/handson/execucao-contrato/README.md)
 
 [⬆ Voltar ao topo](#topo)

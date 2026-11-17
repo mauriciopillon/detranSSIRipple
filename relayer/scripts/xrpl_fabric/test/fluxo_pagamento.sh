@@ -93,7 +93,16 @@ delegar() {
 		--auth "$1" "$DEAD" >>"$LOG" 2>&1
 }
 
+# espera o front responder (religado por outro teste)
+esperar_front() {
+	for _ in $(seq 1 30); do
+		curl -sf "$FRONT/api/transferencias/escuta" >/dev/null && return
+		sleep 2
+	done
+}
+
 : >"$LOG"
+esperar_front
 if [[ -z "$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}' | jq -r .canalPagamento)" ]]; then
 	errorln "Processo sem canalPagamento: rode make channel-pagamento e make configurar-processo"
 	exit 1

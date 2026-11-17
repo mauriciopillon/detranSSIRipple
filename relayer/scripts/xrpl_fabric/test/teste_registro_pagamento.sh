@@ -62,11 +62,18 @@ enviar() {
 	cc_invoke cc_transferencia "$(jq -cn --arg p "$PEDIDO" --arg vp "$VP" '{function: "EnviarPagamento", Args: [$p, $vp]}')"
 }
 
-# RegistrarPagamento; imprime o resultado (o payload vem no log INFO do chaincodeCmd)
+# RegistrarPagamento; imprime o resultado (o payload vem no log INFO do chaincodeCmd).
+# Repete no MVCC_READ_CONFLICT (o relayer escreve no mesmo bloco)
 registrar() {
-	FABRIC_LOGGING_SPEC='chaincodeCmd=info:error' "$INVOCAR" "$USUARIO" cc_transferencia \
-		"$(jq -cn --arg p "$PEDIDO" '{function: "RegistrarPagamento", Args: [$p]}')" 2>&1 |
-		tee -a "$LOG" | grep -o 'payload:".*"' | sed 's/^payload:"//; s/"$//; s/\\"/"/g'
+	local saida
+	for _ in 1 2 3; do
+		saida="$(FABRIC_LOGGING_SPEC='chaincodeCmd=info:error' "$INVOCAR" "$USUARIO" cc_transferencia \
+			"$(jq -cn --arg p "$PEDIDO" '{function: "RegistrarPagamento", Args: [$p]}')" 2>&1 || true)"
+		echo "$saida" >>"$LOG"
+		grep -q MVCC_READ_CONFLICT <<<"$saida" || break
+		sleep 2
+	done
+	grep -o 'payload:".*"' <<<"$saida" | sed 's/^payload:"//; s/"$//; s/\\"/"/g' || true
 }
 
 # relay do pacote e do ack do pagamento atual
