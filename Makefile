@@ -104,9 +104,10 @@ configurar-processo: detran-artefatos
 	@$(FABRIC_DIR)/identidades/configurar_processo.sh
 
 # clientes e veiculos ja cadastrados antes da AuthN/Z (fabric/dados_iniciais/*.csv):
-# carteiras com CNH, CRLV ao proprietario e CriarVeiculo (depois do up-servico)
+# carteiras com CNH e saldo na XRPLEVM, CRLV ao proprietario e CriarVeiculo
+# (depois do up-servico e do up-xrplevm)
 cadastro-inicial:
-	@$(FABRIC_DIR)/identidades/cadastro_inicial.sh
+	@XRPLEVM_RPC=$(XRPLEVM_RPC) $(FABRIC_DIR)/identidades/cadastro_inicial.sh
 
 
 # ========================== Relayer =========================
@@ -200,11 +201,12 @@ up-xrplevm: xrplevm-deps
 		$$(docker image inspect $(XRPLEVM_IMAGE) >/dev/null 2>&1 && echo --no-build)
 	@echo "$(XRPLEVM_CHAIN) no ar: RPC EVM em $(XRPLEVM_RPC), bloco $$(cast block-number --rpc-url $(XRPLEVM_RPC))"
 
-# derruba e apaga o estado
-# saldo na XRPLEVM para as carteiras (conta = endereco do DID); CARTEIRAS=nomes ou todas
+# saldo na XRPLEVM para carteiras criadas depois do cadastro-inicial (que ja
+# financia os clientes); conta = endereco do DID; CARTEIRAS=nomes ou todas
 financiar-carteiras:
 	@XRPLEVM_RPC=$(XRPLEVM_RPC) xrplevm/scripts/financiar_carteiras.sh $(CARTEIRAS)
 
+# derruba e apaga o estado
 down-xrplevm:
 	@echo "Parando a XRPLEVM..."
 	@$(XRPLEVM_COMPOSE) down -v --remove-orphans

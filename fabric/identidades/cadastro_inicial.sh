@@ -4,11 +4,13 @@
 # Cadastro inicial: clientes e veiculos que ja existem antes da AuthN/Z.
 #   clientes.csv -> carteira no servico de credenciais e CNH emitida pelo Detran
 #   veiculos.csv -> CRLV emitida ao proprietario e CriarVeiculo no cc_veiculo
-#   XRPLEVM no ar -> os clientes recebem saldo na conta dos seus DIDs
-# Pode rodar de novo: pula o veiculo ja cadastrado e a credencial ja emitida.
-# A carteira de um cliente que existe mas nao tem CNH nesta rede (sobrou de uma
-# rede anterior) e recriada, porque as credenciais antigas nao provam mais.
-# Uso (depois de make configurar-processo e make up-servico):
+#   clientes.csv -> saldo na XRPLEVM na conta do DID (a AuthN/Z parte de clientes
+#                   ja cadastrados e com valor em conta)
+# Pode rodar de novo: pula o veiculo ja cadastrado, a credencial ja emitida e a
+# conta que ja tem o saldo. A carteira de um cliente que existe mas nao tem CNH
+# nesta rede (sobrou de uma rede anterior) e recriada, porque as credenciais
+# antigas nao provam mais.
+# Uso (depois de make configurar-processo, up-servico e up-xrplevm):
 #   ./cadastro_inicial.sh [clientes.csv] [veiculos.csv]
 
 set -euo pipefail
@@ -22,6 +24,7 @@ DADOS="$PROJETO/fabric/dados_iniciais"
 CLIENTES="${1:-$DADOS/clientes.csv}"
 VEICULOS="${2:-$DADOS/veiculos.csv}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
+XRPLEVM_RPC="${XRPLEVM_RPC:-http://127.0.0.1:8545}"
 CARTEIRAS_DIR="$PROJETO/credenciais/dados/carteiras"
 export FABRIC_LOGGING_SPEC=ERROR
 
@@ -43,6 +46,10 @@ svc GET /artefatos >/dev/null || {
 	errorln "Artefatos do Detran nao publicados nesta rede: rode make configurar-processo"
 	exit 1
 }
+if ! cast chain-id --rpc-url "$XRPLEVM_RPC" >/dev/null 2>&1; then
+	errorln "XRPLEVM fora do ar em $XRPLEVM_RPC: rode make up-xrplevm (os clientes recebem saldo no cadastro)"
+	exit 1
+fi
 
 infoln "Clientes ($CLIENTES)"
 while IFS=, read -r nome categoria validade; do
@@ -66,6 +73,8 @@ while IFS=, read -r nome categoria validade; do
 		detail "$nome ($did): CNH ja emitida"
 	fi
 done < <(tail -n +2 "$CLIENTES")
+# a conta de cada cliente na XRPLEVM e o endereco do DID
+XRPLEVM_RPC="$XRPLEVM_RPC" "$PROJETO/xrplevm/scripts/financiar_carteiras.sh" $(tail -n +2 "$CLIENTES" | cut -d, -f1)
 
 infoln "Veiculos ($VEICULOS)"
 while IFS=, read -r placa modelo ano cor proprietario validade; do
@@ -90,13 +99,5 @@ while IFS=, read -r placa modelo ano cor proprietario validade; do
 		--arg d "$did" --arg crlv "$crlv" '{function: "CriarVeiculo", Args: [$p, $m, $a, $c, $d, $crlv]}')" >/dev/null
 	detail "$placa ($modelo $ano $cor): $proprietario com $crlv"
 done < <(tail -n +2 "$VEICULOS")
-
-# a conta de cada cliente na XRPLEVM e o endereco do DID; sem a XRPLEVM no ar,
-# o saldo fica para o make financiar-carteiras
-if cast chain-id --rpc-url "${XRPLEVM_RPC:-http://127.0.0.1:8545}" >/dev/null 2>&1; then
-	"$PROJETO/xrplevm/scripts/financiar_carteiras.sh" $(tail -n +2 "$CLIENTES" | cut -d, -f1)
-else
-	detail "XRPLEVM fora do ar: clientes sem saldo (make up-xrplevm financiar-carteiras)"
-fi
 
 successln "Cadastro inicial feito: $(($(wc -l <"$CLIENTES") - 1)) clientes e $(($(wc -l <"$VEICULOS") - 1)) veiculos."
