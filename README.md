@@ -28,7 +28,8 @@
 - [🧬 Dependências de Terceiros](#-dependências-de-terceiros)
 - [🚀 Instalação](#-instalação)
 - [▶ Como Executar](#-como-executar)
-- [🧪 Exemplos de Uso](#-exemplos-de-uso)
+- [🖥 Transferência pela interface](#-transferência-pela-interface)
+- [🔧 Hands-on](#-hands-on)
 - [📄 Código-fonte](#-código-fonte)
 
 ---
@@ -41,26 +42,32 @@ IC_Detran/
 │   ├── main.py / src/         # Sobe/derruba a rede a partir de YAML
 │   ├── project_config/        # detran_BFT.yaml
 │   ├── chaincode/
-│   │   ├── cc_veiculo/        # Registro de veículos e reserva
-│   │   ├── cc_transferencia/  # Pedido de transferência e verificação das provas
-│   │   ├── cc_ibc/            # Módulo IBC do Fabric (pagamento)
+│   │   ├── cc_veiculo/        # Registro de veículos, reserva e troca de dono
+│   │   ├── cc_transferencia/  # Pedido de transferência, provas e execução do contrato
+│   │   ├── cc_ibc/            # Módulo IBC do Fabric (emissão da CRLV e pagamento)
 │   │   └── processo/          # Tipos e funções comuns aos chaincodes
-│   ├── identidades/           # svc-detran, invocar.sh, configurar_processo.sh
+│   ├── identidades/           # svc-detran, invocar.sh, configurar_processo.sh, cadastro_inicial.sh
+│   ├── dados_iniciais/        # Clientes e veículos já cadastrados (CSV)
 │   ├── cmd/gen-fabric-config/ # Artefatos do Fabric para o relayer
 │   └── scripts/               # Scripts .sh da rede (set_env, ledger_cli, ...)
 ├── indy-besu/                 # Docker do nó Besu com os contratos Indy
-├── credenciais/               # Serviço AnonCreds em Rust (indy-credx + indy-besu-vdr)
-│   ├── src/bin/               # servico, detran, carteira, did
+├── credenciais/               # Serviço AnonCreds e oráculo emissor em Rust
+│   ├── src/bin/               # servico, oraculo, detran, carteira, did
 │   ├── scripts/test/          # teste_servico.sh, teste_emissao.sh
 │   └── dados/                 # Artefatos do Detran e carteiras de teste (runtime)
 ├── frontend/                  # UI web (:50000)
-├── contratos/                 # fabric-msp-client e scripts de deploy na Indy-Besu
+├── contratos/
+│   ├── detran-emissor/        # DetranEmissor: app IBC da emissão da CRLV na Indy-Besu
+│   └── scripts/               # Deploy dos contratos na Indy-Besu
 ├── relayer/                   # yui-relayer (yrly) com as chains Fabric e Indy-Besu
-│   ├── configs/path/          # Paths Fabric ⇄ Indy (e o mock em test/)
+│   ├── configs/path/          # Paths Fabric ⇄ Indy (emissão e o mock em test/)
 │   ├── docker/                # Relayer em container
-│   └── scripts/fabric_indy/   # Handshake, channel e testes (test/)
+│   └── scripts/fabric_indy/   # Handshake, channels e testes (test/)
 ├── src_codes/                 # Submódulos de terceiros (ver abaixo)
-├── docs/diagrams/             # Diagramas (AuthN-Z e pagamento)
+├── docs/
+│   ├── diagrams/              # Diagramas em mermaid
+│   ├── svgs/                  # Diagramas renderizados
+│   └── handson/               # Execução parte por parte e testes
 └── Makefile                   # Orquestra subida, testes e limpeza
 ```
 
@@ -96,8 +103,8 @@ Bibliotecas principais: `indy-credx 1.1.1` (AnonCreds), `@hyperledger/fabric-gat
 - Python 3.12+
 - Go 1.26+
 - Rust (a versão é fixada em `credenciais/rust-toolchain.toml`)
-- Node.js 20 (para os contratos do `yui-ibc-solidity`; o front roda em container)
-- `jq` e Foundry (`cast`, usado na auditoria do `fluxo-front`)
+- Node.js 20 (dependências dos contratos do `yui-ibc-solidity`; o front roda em container)
+- `jq` e Foundry (`forge` e `cast`, usados no deploy dos contratos na Indy-Besu)
 
 ### Clonar
 
@@ -113,63 +120,62 @@ git clone --recurse-submodules https://github.com/cosmosYUI/detran
 
 Antes de subir, confira com `docker ps` que nenhum ambiente anterior está no ar.
 
-## Subir tudo
+## Subir
 
 ```bash
-make up-indy up-fabric configurar-processo up-servico up-front
+make up
 ```
 
-| Alvo | O que faz |
-|---|---|
-| `up-indy` | Sobe o nó Indy-Besu (gera os contratos do genesis na primeira vez) |
-| `up-fabric` | Sobe a DetranNetwork e registra a identidade `svc-detran` |
-| `configurar-processo` | Publica os artefatos do Detran na Indy-Besu e grava a config do `cc_transferencia` (DID do Detran, taxa, prazo e URL do serviço pelo gateway da rede do Fabric) |
-| `up-servico` | Sobe o serviço de credenciais em `0.0.0.0:8080` |
-| `up-front` | Sobe a interface em http://localhost:50000 |
+Sobe, nesta ordem, a Indy-Besu, a rede Fabric, os contratos IBC e o `DetranEmissor` na
+Indy-Besu, o channel da emissão entre as duas chains, o serviço de credenciais, o cadastro
+inicial, o oráculo emissor do Detran, o relayer e o front. Na primeira vez demora mais: compila o serviço em
+Rust e gera as imagens do relayer e do front.
+
+Com tudo no ar, o front fica em **http://localhost:50000**.
 
 ## Derrubar
 
 ```bash
-make down-front down-fabric down-indy down-servico
+make down
 ```
 
 [⬆ Voltar ao topo](#topo)
 
+---
 
-# 🧪 Exemplos de Uso
+# 🖥 Transferência pela interface
 
-## 1. Transferência pela interface
+O `make up` já deixa clientes e veículos cadastrados, lidos de
+[`fabric/dados_iniciais/`](fabric/dados_iniciais/): 10 clientes com carteira e CNH
+(`clientes.csv`) e 10 veículos com a CRLV na carteira do proprietário (`veiculos.csv`).
+Os clientes `henrique`, `isabela` e `joao` não têm veículo e servem de compradores. Para
+cadastrar de novo (ou depois de editar os CSVs): `make cadastro-inicial`.
 
 Em http://localhost:50000:
 
-1. **Identidades** → crie as carteiras do vendedor e do comprador.
-2. Emita CNH para as duas e a CRLV da placa para o vendedor.
-3. **Veículos** → cadastre o veículo com o DID do vendedor e o id da CRLV.
-4. **Transferências** → escolha o veículo e as carteiras e solicite. O pedido aparece em *Listar pedidos* como `AGUARDANDO_PAGAMENTO`.
+1. **Transferências → Solicitar transferência**: escolha o veículo, a carteira do
+   proprietário como vendedor e outra como comprador (ex.: `RIO2A18`, `ana` → `henrique`). As
+   provas das carteiras são verificadas e o pedido aparece em **Listar pedidos** como
+   `AGUARDANDO_PAGAMENTO`.
+2. **Listar pedidos → Simular pagamento**: o pedido vai a `AGUARDANDO_CRLV`. O Detran revoga a
+   CRLV antiga e emite a nova na carteira do comprador; o pedido passa sozinho a `CONCLUIDO`
+   e o veículo muda de dono.
 
-## 2. Consultas pela CLI
+Novos clientes e veículos podem ser criados em **Identidades** (carteira e credenciais) e
+**Veículos → Cadastrar veículo**.
 
-```bash
-./fabric/identidades/invocar.sh svc-detran cc_veiculo \
-'{"function":"GetVeiculo","Args":["ABC1D23"]}' query | jq .
+> O pagamento simulado substitui, por enquanto, o pagamento na XRPL.
 
-./fabric/identidades/invocar.sh svc-detran cc_transferencia \
-'{"function":"ListarPedidos","Args":[]}' query | jq .
+[⬆ Voltar ao topo](#topo)
 
-./fabric/identidades/invocar.sh svc-detran cc_transferencia \
-'{"function":"ConsultarConfig","Args":[]}' query | jq .
-```
+---
 
-## 3. Credenciais pela CLI
+# 🔧 Hands-on
 
-```bash
-make carteira-nova NOME=ana
-make detran-emitir TIPO=CNH CARTEIRA=ana ATRIBUTOS="categoria=B validade=20310101"
-make detran-emitidas
-make detran-revogar TIPO=CNH INDICE=1
-```
+Subida parte por parte, uso pelo terminal e testes de cada fluxo:
 
-> As carteiras de teste ficam em `credenciais/dados/carteiras/`. 
+- [Autenticação (AuthN/Z)](docs/handson/autenticacao/README.md)
+- [Execução do contrato](docs/handson/execucao-contrato/README.md)
 
 [⬆ Voltar ao topo](#topo)
 

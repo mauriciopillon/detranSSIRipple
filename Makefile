@@ -1,4 +1,4 @@
-.PHONY: up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
+.PHONY: up down cadastro-inicial up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer down-relayer logs-relayer \
 	up-front down-front \
@@ -52,6 +52,16 @@ FABRIC_TESTS=$(FABRIC_SCRIPTS)/test
 CREDENCIAIS_TESTS=$(CREDENCIAIS_DIR)/scripts/test
 
 
+# ========================== Aplicacao inteira =========================
+# sobe tudo, na ordem, com o front em http://localhost:$(FRONT_PORT)
+up:
+	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-fabric-msp \
+		handshake-fabric-indy indy-deploy-emissor channel-emissao configurar-processo \
+		up-servico cadastro-inicial up-oraculo up-relayer up-front
+
+down:
+	@$(MAKE) --no-print-directory down-front down-relayer down-oraculo down-servico down-fabric down-indy
+
 # ========================== Fabric =========================
 up-fabric:
 	@echo "Iniciando a rede Hyperledger Fabric..."
@@ -77,6 +87,11 @@ gen-fabric-config:
 configurar-processo: detran-artefatos
 	@$(FABRIC_DIR)/identidades/configurar_processo.sh
 
+# clientes e veiculos ja cadastrados antes da AuthN/Z (fabric/dados_iniciais/*.csv):
+# carteiras com CNH, CRLV ao proprietario e CriarVeiculo (depois do up-servico)
+cadastro-inicial:
+	@$(FABRIC_DIR)/identidades/cadastro_inicial.sh
+
 
 # ========================== Relayer =========================
 build-relayer:
@@ -95,8 +110,9 @@ channel-emissao:
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
 
-# relay continuo
+# relay continuo (gera a imagem na primeira vez)
 up-relayer:
+	@docker image inspect $(RELAYER_IMAGE) >/dev/null 2>&1 || $(MAKE) --no-print-directory build-relayer-image
 	@$(RELAYER_COMPOSE) up --detach
 
 down-relayer:
@@ -261,7 +277,8 @@ teste-canal-emissao:
 		$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES)"]}'; exit $$status
 
 # oraculo pelo channel-emissao: CRLV anterior revogada, nova na carteira do
-# comprador e ack gravado; CRLV inexistente recusada (up-servico e up-oraculo)
+# comprador e ack gravado; oraculo fora do ar e comprador sem carteira emitidos
+# depois, sem recusa (up-servico e up-oraculo)
 teste-oraculo:
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["emissao","$(REMETENTES),cc_ibc"]}'
 	@$(FABRIC_TESTS)/teste_oraculo.sh; status=$$?; \
