@@ -107,6 +107,16 @@ relayer_em_container() {
 	[[ "$(docker inspect -f '{{.State.Running}}' relayer_fabric_indy 2>/dev/null)" == "true" ]]
 }
 
+# true se o oraculo em container (make up-oraculo) esta rodando
+oraculo_no_ar() {
+	[[ "$(docker inspect -f '{{.State.Status}}' detran_oraculo 2>/dev/null)" == "running" ]]
+}
+
+# saida do oraculo desde que o container subiu
+log_oraculo() {
+	docker logs detran_oraculo 2>&1
+}
+
 # ============== Auditoria de privacidade ==============
 # usam INDY_RPC, XRPLEVM_COMET e a pasta AUDITORIA (fabric/ com os blocos,
 # indy.txt e xrplevm/ com as transacoes e os resultados dos blocos)

@@ -25,8 +25,6 @@ MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-emissao}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
 DEPLOY_FILE="${DEPLOY_FILE:-$PROJETO/indy-besu/deployments/indy_besu.json}"
-ORACULO_PID="${ORACULO_PID:-$PROJETO/credenciais/dados/oraculo.pid}"
-ORACULO_LOG="${ORACULO_LOG:-$PROJETO/credenciais/dados/oraculo.log}"
 CARTEIRAS_DIR="$PROJETO/credenciais/dados/carteiras"
 LOG="${LOG:-$RLY_HOME/teste_oraculo.log}"
 SUFIXO="$(date +%H%M%S)"
@@ -50,7 +48,7 @@ if [[ -z "$EMISSOR" ]]; then
 	errorln "DetranEmissor fora de $DEPLOY_FILE: rode make indy-deploy-emissor"
 	exit 1
 fi
-if ! { [[ -f "$ORACULO_PID" ]] && kill -0 "$(cat "$ORACULO_PID")" 2>/dev/null; }; then
+if ! oraculo_no_ar; then
 	errorln "Oraculo fora do ar: rode make up-oraculo"
 	exit 1
 fi
@@ -105,7 +103,7 @@ estado_ack() {
 
 # tentativas do oraculo para o pedido com AVISO no log
 avisos() {
-	grep -c "AVISO ao Detran: $1:" "$ORACULO_LOG" || true
+	log_oraculo | grep -c "AVISO ao Detran: $1:" || true
 }
 
 ack_de() {
@@ -216,7 +214,7 @@ while (($(avisos "$PEDIDO3") < 2)) && ((SECONDS < FIM)); do
 	sleep 2
 done
 confere "tentativas com AVISO no log (2 ou mais)" "$(($(avisos "$PEDIDO3") >= 2 ? 1 : 0))" "1"
-detail "$(grep "AVISO ao Detran: $PEDIDO3:" "$ORACULO_LOG" | tail -1)"
+detail "$(log_oraculo | grep "AVISO ao Detran: $PEDIDO3:" | tail -1)"
 PEDIDO4="TRF-T35D-$SUFIXO"
 SEQ4="$(enviar "$(pacote "$PEDIDO4" "$DID_VENDEDOR3" "$DID_COMPRADOR3" "$CRLV3" "$PLACA3")")"
 entregar "$PEDIDO4"

@@ -48,11 +48,9 @@ RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell
 # ------------------------ Credenciais (AnonCreds) ------------------------
 CREDENCIAIS_DIR=credenciais
 CARGO=$(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
-# servico em container (a imagem e gerada no up-servico e recompila so o que mudou)
+# servico e oraculo em container (mesma imagem: recompila so o que mudou)
 SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell id -g) \
 	docker compose -f $(CREDENCIAIS_DIR)/docker/docker-compose.yml
-ORACULO_PID=$(CREDENCIAIS_DIR)/dados/oraculo.pid
-ORACULO_LOG=$(CREDENCIAIS_DIR)/dados/oraculo.log
 
 # ----------------------------- Front -----------------------------
 FRONT_PORT=50000
@@ -253,30 +251,30 @@ up-servico:
 	@$(SERVICO_COMPOSE) up --detach --build --wait servico
 	@echo "Servico de credenciais em http://127.0.0.1:8080 (make logs-servico)"
 
+# so o container do servico: o oraculo usa o mesmo compose
 down-servico:
-	@$(SERVICO_COMPOSE) down
+	@$(SERVICO_COMPOSE) rm --stop --force servico
 
 logs-servico:
-	@$(SERVICO_COMPOSE) logs --follow
+	@$(SERVICO_COMPOSE) logs --follow servico
 
-# oraculo emissor: escuta o EmissaoSolicitada do DetranEmissor, revoga a CRLV
-# anterior, emite a nova e grava o ack (depois do indy-deploy-emissor)
-up-oraculo: build-credenciais
-	@if [ -f $(ORACULO_PID) ] && kill -0 $$(cat $(ORACULO_PID)) 2>/dev/null; then \
-		echo "Oraculo ja no ar (pid $$(cat $(ORACULO_PID)))"; \
-	else \
-		mkdir -p $(CREDENCIAIS_DIR)/dados; \
-		nohup $(CREDENCIAIS_DIR)/target/release/oraculo > $(ORACULO_LOG) 2>&1 & echo $$! > $(ORACULO_PID); \
-		sleep 2; \
-		kill -0 $$(cat $(ORACULO_PID)) 2>/dev/null || { echo "Oraculo nao subiu:"; tail -5 $(ORACULO_LOG); exit 1; }; \
-		echo "Oraculo no ar (log em $(ORACULO_LOG))"; \
-	fi
+# oraculo emissor em container (mesma imagem do servico): escuta o
+# EmissaoSolicitada do DetranEmissor, revoga a CRLV anterior, emite a nova e
+# grava o ack (depois do indy-deploy-emissor)
+up-oraculo:
+	@mkdir -p $(CREDENCIAIS_DIR)/dados
+	@$(SERVICO_COMPOSE) build --quiet servico
+	@$(SERVICO_COMPOSE) up --detach --wait oraculo
+	@sleep 2
+	@[ "$$(docker inspect -f '{{.State.Status}}' detran_oraculo 2>/dev/null)" = running ] \
+		|| { echo "Oraculo nao subiu:"; docker logs --tail 5 detran_oraculo; exit 1; }
+	@echo "Oraculo no ar (make logs-oraculo)"
 
 down-oraculo:
-	@if [ -f $(ORACULO_PID) ]; then kill $$(cat $(ORACULO_PID)) 2>/dev/null || true; rm -f $(ORACULO_PID); fi
+	@$(SERVICO_COMPOSE) rm --stop --force oraculo
 
 logs-oraculo:
-	@tail -f $(ORACULO_LOG)
+	@$(SERVICO_COMPOSE) logs --follow oraculo
 
 
 # ========================== Front =========================

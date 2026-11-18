@@ -7,6 +7,7 @@
 //
 //   INDY_RPC               no da indy_besu (padrao http://127.0.0.1:8645)
 //   DETRAN_EMISSOR         endereco do DetranEmissor (padrao: deployments da indy_besu)
+//   INDY_DEPLOYMENTS       arquivo de deployments da indy_besu (padrao indy-besu/deployments/indy_besu.json)
 //   ORACULO_INTERVALO_SEG  intervalo entre as leituras e espera da 1a nova tentativa (padrao 3)
 //   ORACULO_ESPERA_MAX_SEG espera maxima entre tentativas do mesmo pedido (padrao 60)
 //
@@ -67,7 +68,9 @@ fn env_seg(nome: &str, padrao: u64) -> u64 {
 }
 
 fn deployments() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../indy-besu/deployments/indy_besu.json")
+    env::var("INDY_DEPLOYMENTS").map(PathBuf::from).unwrap_or_else(|_| {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../indy-besu/deployments/indy_besu.json")
+    })
 }
 
 fn endereco_emissor() -> Result<Address, String> {

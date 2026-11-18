@@ -1,5 +1,5 @@
 # ==============================================================================
-# Imagem do servico de credenciais (AnonCreds do Detran)
+# Imagem do servico de credenciais e do oraculo emissor (AnonCreds do Detran)
 # ==============================================================================
 # contexto = raiz do repositorio 
 
@@ -20,8 +20,8 @@ WORKDIR /workspace/credenciais
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	--mount=type=cache,target=/usr/local/cargo/git \
 	--mount=type=cache,target=/workspace/credenciais/target \
-	cargo build --release --bin servico \
-	&& cp target/release/servico /servico
+	cargo build --release --bin servico --bin oraculo \
+	&& cp target/release/servico target/release/oraculo /
 
 # ==============================================================================
 # Runtime
@@ -32,7 +32,8 @@ RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates libssl3 curl \
 	&& rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /servico /usr/local/bin/servico
+COPY --from=builder /servico /oraculo /usr/local/bin/
 
+# o oraculo usa a mesma imagem com outro entrypoint (docker-compose.yml)
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/servico"]

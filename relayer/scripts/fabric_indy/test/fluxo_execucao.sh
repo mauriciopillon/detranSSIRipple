@@ -26,7 +26,6 @@ SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
 LOG="${LOG:-${TMPDIR:-/tmp}/fluxo_execucao.log}"
 CARTEIRAS_DIR="$TEST_DIR/../../../../credenciais/dados/carteiras"
-ORACULO_PID="${ORACULO_PID:-$TEST_DIR/../../../../credenciais/dados/oraculo.pid}"
 PRAZO_ACK_SEG="${PRAZO_ACK_SEG:-180}"
 
 # dados do teste: as validades sao o "dado pessoal" procurado nas chains
@@ -111,7 +110,7 @@ esperar_ack() {
 infoln "Fluxo da execucao (placa $PLACA, log em $LOG)"
 
 confere "servico no ar" "$(chama GET /saude | jq -r .ok)" "true"
-confere "oraculo no ar" "$([[ -f "$ORACULO_PID" ]] && kill -0 "$(cat "$ORACULO_PID")" 2>/dev/null && echo sim || echo nao)" "sim"
+confere "oraculo no ar" "$(oraculo_no_ar && echo sim || echo nao)" "sim"
 confere "relayer em container" "$(relayer_em_container && echo sim || echo nao)" "sim"
 CONFIG="$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}')"
 PORTA="$(jq -r .portaEmissao <<<"$CONFIG")"

@@ -1,5 +1,5 @@
 # ==============================================================================
-# Servico de credenciais do Detran
+# Servico de credenciais e oraculo emissor do Detran
 # =============================================================================
 
 name: detran-servico
@@ -36,6 +36,30 @@ services:
       interval: 2s
       timeout: 2s
       retries: 30
+
+  # oraculo emissor: escuta o EmissaoSolicitada do DetranEmissor pelo RPC da
+  # indy_besu, emite a nova CRLV nas carteiras e grava o ack no contrato
+  oraculo:
+    container_name: detran_oraculo
+    image: detran-servico:local
+    entrypoint: ["/usr/local/bin/oraculo"]
+    user: "${SERVICO_UID:-1000}:${SERVICO_GID:-1000}"
+    restart: unless-stopped
+    environment:
+      DETRAN_DADOS: ${PROJETO}/credenciais/dados
+      INDY_CONFIG: ${PROJETO}/credenciais/config/indy_besu.json
+      INDY_BESU_DIR: ${PROJETO}/src_codes/indy-besu
+      INDY_DEPLOYMENTS: ${PROJETO}/indy-besu/deployments/indy_besu.json
+      INDY_RPC: ${INDY_RPC:-http://host.docker.internal:8645}
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    volumes:
+      - ${PROJETO}/credenciais/dados:${PROJETO}/credenciais/dados
+      - ${PROJETO}/credenciais/config:${PROJETO}/credenciais/config:ro
+      - ${PROJETO}/src_codes/indy-besu/smart_contracts/artifacts:${PROJETO}/src_codes/indy-besu/smart_contracts/artifacts:ro
+      - ${PROJETO}/indy-besu/deployments:${PROJETO}/indy-besu/deployments:ro
+    networks:
+      - fabric
 
 networks:
   fabric:
