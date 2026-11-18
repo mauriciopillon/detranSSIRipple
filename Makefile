@@ -66,17 +66,17 @@ CREDENCIAIS_TESTS=$(CREDENCIAIS_DIR)/scripts/test
 
 
 # ========================== Aplicacao inteira =========================
-# sobe tudo, na ordem, com o front em http://localhost:$(FRONT_PORT); a XRPLEVM e o
-# channel do pagamento vem antes do configurar-processo (canal na config) e do
-# cadastro-inicial (saldo das carteiras dos clientes)
+# sobe tudo, na ordem com cadastro inicial
 up:
 	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-fabric-msp \
 		handshake-fabric-indy indy-deploy-emissor channel-emissao up-xrplevm channel-pagamento \
 		configurar-processo up-servico cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
 		up-front
 
+# derruba tudo
 down:
 	@$(MAKE) --no-print-directory down-front down-relayer down-oraculo down-servico down-fabric down-indy down-xrplevm
+
 
 # ========================== Fabric =========================
 up-fabric:
@@ -87,7 +87,9 @@ up-fabric:
 
 down-fabric:
 	@echo "Parando a rede Hyperledger Fabric..."
-	@cd $(FABRIC_DIR) && python3 main.py -n $(YAML_FILE) --clean net 
+	@cd $(FABRIC_DIR) && python3 main.py -n $(YAML_FILE) --clean net
+	@# os clients, connections e channels do relayer da emissao morrem com a rede
+	@rm -rf $(RELAYER_DIR)/home/fabric_indy
 
 gen-fabric-config:
 	@echo "Gerando os artefatos do Fabric para o relayer..."
@@ -97,15 +99,11 @@ gen-fabric-config:
 		-msp-id DetranMSP \
 		-endorsement-policy "OR('DetranMSP.member')"
 
-# artefatos do Detran na indy_besu e Configurar do cc_transferencia (com a URL do
-# servico pelo gateway da rede do Fabric: depois do up-fabric; o channel da
-# emissao entra se o channel-emissao ja rodou)
+# artefatos do Detran na indy_besu e Configurar do cc_transferencia  
 configurar-processo: detran-artefatos
 	@$(FABRIC_DIR)/identidades/configurar_processo.sh
 
-# clientes e veiculos ja cadastrados antes da AuthN/Z (fabric/dados_iniciais/*.csv):
-# carteiras com CNH e saldo na XRPLEVM, CRLV ao proprietario e CriarVeiculo
-# (depois do up-servico e do up-xrplevm)
+# clientes e veiculos ja cadastrados antes da AuthN/Z 
 cadastro-inicial:
 	@XRPLEVM_RPC=$(XRPLEVM_RPC) $(FABRIC_DIR)/identidades/cadastro_inicial.sh
 

@@ -13,8 +13,21 @@ MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-mock}"
 PATH_ATUAL="$("${RLY[@]}" paths list --json 2>/dev/null | jq -c --arg p "$MSG_PATH_NAME" '.[$p] // empty')"
 
 if [[ -z "$PATH_ATUAL" ]]; then
-	infoln "Registrando path de mensagens ($MSG_PATH_NAME)..."
-	"${RLY[@]}" paths add "$FABRIC_CHAIN_ID" "$INDY_CHAIN_ID" "$MSG_PATH_NAME" --file="$MSG_PATH_FILE"
+	# client e connection vem do path do handshake: no cc_ibc os ids sao contadores
+	# globais e mudam se outro handshake (o do pagamento) vier antes
+	BASE="$("${RLY[@]}" paths list --json 2>/dev/null | jq -c --arg p "$PATH_NAME" '.[$p] // empty')"
+	if [[ -z "$BASE" || -z "$(jq -r '.src["connection-id"] // empty' <<<"$BASE")" ]]; then
+		errorln "Path $PATH_NAME sem connection: rode make handshake-fabric-indy"
+		exit 1
+	fi
+	ARQ_PATH="$(mktemp)"
+	trap 'rm -f "$ARQ_PATH"' EXIT
+	jq --argjson b "$BASE" '
+		.src["client-id"] = $b.src["client-id"] | .src["connection-id"] = $b.src["connection-id"] |
+		.dst["client-id"] = $b.dst["client-id"] | .dst["connection-id"] = $b.dst["connection-id"]' \
+		"$MSG_PATH_FILE" >"$ARQ_PATH"
+	infoln "Registrando path de mensagens ($MSG_PATH_NAME, $(jq -r '"\(.src["client-id"])/\(.src["connection-id"]) <-> \(.dst["client-id"])/\(.dst["connection-id"])"' "$ARQ_PATH"))..."
+	"${RLY[@]}" paths add "$FABRIC_CHAIN_ID" "$INDY_CHAIN_ID" "$MSG_PATH_NAME" --file="$ARQ_PATH"
 	successln "Path registrado."
 fi
 
