@@ -39,6 +39,8 @@ use web3::{
 
 const PENDENTE: u64 = 1;
 const GAS: u64 = 3_000_000;
+// o Besu limita o intervalo do eth_getLogs (padrao 5000 blocos): le em janelas
+const JANELA: u64 = 1000;
 const EVENTO: &str = "EmissaoSolicitada(bytes32,string,string,string,string,string,string,uint64)";
 
 struct Oraculo {
@@ -305,10 +307,14 @@ async fn rodar() -> Result<(), String> {
         match oraculo.web3.eth().block_number().await {
             Ok(topo) => {
                 let topo = topo.as_u64();
-                if topo >= proximo {
-                    match oraculo.ler(proximo, topo, &mut fila).await {
-                        Ok(()) => proximo = topo + 1,
-                        Err(e) => log(&format!("eventos nao lidos, tenta de novo: {e}")),
+                while proximo <= topo {
+                    let ate = topo.min(proximo + JANELA - 1);
+                    match oraculo.ler(proximo, ate, &mut fila).await {
+                        Ok(()) => proximo = ate + 1,
+                        Err(e) => {
+                            log(&format!("eventos nao lidos, tenta de novo: {e}"));
+                            break;
+                        }
                     }
                 }
             }
