@@ -56,13 +56,12 @@ sequenceDiagram
         evm->>evm: valida e executa <br/> (debita o comprador, credita o vendedor)
         xev-->>fab: ack (cc_ibc) <br/> (id_pedido, resultado, hash)
         fab-->>front: evento AckRecebido (cc_ibc)
-        front->>fab: RegistrarPagamento (cc_transferencia) <br/> (id_pedido)
-        fab->>fab: confere o ack e grava o hash do pagamento <br/> (se rejeitado, continua AGUARDANDO_PAGAMENTO)
     end
 
     rect rgb(255, 242, 204)
     Note over ven,evm: Execução do contrato (pago: a nova CRLV tem que ser emitida)
-        fab->>fab: pedido AGUARDANDO_CRLV (cc_transferencia)
+        front->>fab: RegistrarPagamento (cc_transferencia) <br/> (id_pedido)
+        fab->>fab: confere o ack, grava o hash do pagamento <br/> e pedido AGUARDANDO_CRLV (cc_transferencia) <br/> (se rejeitado, continua AGUARDANDO_PAGAMENTO)
         fab->>indy: pacote IBC (cc_ibc → DetranEmissor) <br/> (SolicitaEmissaoCRLV: id_pedido, placa, DIDs)
         indy->>indy: guarda como PENDENTE e adia o ack (DetranEmissor)
         indy-->>ora: evento EmissaoSolicitada (DetranEmissor)

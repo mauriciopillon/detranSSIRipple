@@ -19,7 +19,8 @@ sequenceDiagram
 
     rect rgb(255, 242, 204)
     Note over ven,indy: Execução do contrato (pago: a nova CRLV tem que ser emitida)
-        fab->>fab: pedido AGUARDANDO_CRLV (cc_transferencia)
+        front->>fab: RegistrarPagamento (cc_transferencia) <br/> (id_pedido)
+        fab->>fab: grava o hash do pagamento <br/> e pedido AGUARDANDO_CRLV (cc_transferencia)
         fab->>indy: pacote IBC (cc_ibc → DetranEmissor) <br/> (SolicitaEmissaoCRLV: id_pedido, placa, DIDs)
         indy->>indy: guarda como PENDENTE e adia o ack (DetranEmissor)
         indy-->>ora: evento EmissaoSolicitada (DetranEmissor)

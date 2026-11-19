@@ -51,6 +51,8 @@ IC_Detran/
 │   ├── cmd/gen-fabric-config/ # Artefatos do Fabric para o relayer
 │   └── scripts/               # Scripts .sh da rede (set_env, ledger_cli, ...)
 ├── indy-besu/                 # Docker do nó Besu com os contratos Indy
+├── xrplevm/                   # Pagamento na XRPLEVM (nó do submódulo xrplevm-module)
+│   └── scripts/               # create_vp.py, financiar_carteiras.sh, autorizar_client_fabric.sh
 ├── credenciais/               # Serviço AnonCreds e oráculo emissor em Rust
 │   ├── src/bin/               # servico, oraculo, detran, carteira, did
 │   ├── scripts/test/          # teste_servico.sh, teste_emissao.sh
@@ -59,11 +61,13 @@ IC_Detran/
 ├── contratos/
 │   ├── detran-emissor/        # DetranEmissor: app IBC da emissão da CRLV na Indy-Besu
 │   └── scripts/               # Deploy dos contratos na Indy-Besu
-├── relayer/                   # yui-relayer (yrly) com as chains Fabric e Indy-Besu
-│   ├── configs/path/          # Paths Fabric ⇄ Indy (emissão e o mock em test/)
-│   ├── docker/                # Relayer em container
-│   └── scripts/fabric_indy/   # Handshake, channels e testes (test/)
-├── src_codes/                 # Submódulos de terceiros (ver abaixo)
+├── relayer/                   # yui-relayer com as chains Fabric, Indy-Besu e XRPLEVM
+│   ├── configs/path/          # Paths Fabric <-> Indy e XRPLEVM <-> Fabric 
+│   ├── docker/                # Relayers em container
+│   └── scripts/
+│       ├── fabric_indy/       # Handshake, channels 
+│       └── xrpl_fabric/       # Handshake, channel 
+├── src_codes/                 # Submódulos de terceiros
 ├── docs/
 │   ├── diagrams/              # Diagramas em mermaid
 │   ├── svgs/                  # Diagramas renderizados

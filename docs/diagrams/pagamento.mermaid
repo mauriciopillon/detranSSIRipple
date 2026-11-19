@@ -33,4 +33,5 @@ sequenceDiagram
         end
 
         xev-->>fab: ack IBC (cc_ibc) <br/> (id_pedido, resultado, hash)
+        fab-->>front: evento AckRecebido (cc_ibc)
     end
