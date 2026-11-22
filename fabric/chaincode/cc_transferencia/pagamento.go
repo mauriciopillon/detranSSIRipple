@@ -267,6 +267,16 @@ func validarVPPagamento(
 		return fmt.Sprintf("chainId %s, esperado %d", tx.ChainId(), cfg.ChainIDPagamento)
 	}
 
+	// quem paga e o comprador autenticado, nao um terceiro (sem laranja!!)
+	if !common.IsHexAddress(pedido.ContaXRPLComprador) {
+		return fmt.Sprintf("conta do comprador %q não é um endereço EVM", pedido.ContaXRPLComprador)
+	}
+
+	de, err := types.Sender(types.LatestSignerForChainID(tx.ChainId()), &tx)
+	if err != nil || de != common.HexToAddress(pedido.ContaXRPLComprador) {
+		return fmt.Sprintf("tx assinada por %v, esperado o comprador %s", de, pedido.ContaXRPLComprador)
+	}
+
 	if !common.IsHexAddress(pedido.ContaXRPLOrigem) {
 		return fmt.Sprintf("conta do vendedor %q não é um endereço EVM", pedido.ContaXRPLOrigem)
 	}
