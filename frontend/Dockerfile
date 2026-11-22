@@ -2,12 +2,13 @@
 #
 # Build (pela pasta frontend/):
 #   docker build -t detran-front:local .
-FROM node:20-bookworm-slim
+FROM node:20.20.2-bookworm-slim
 
 WORKDIR /app
 
-COPY package.json ./
-RUN npm install --omit=dev
+# package-lock.json fixa tambem as dependencias transitivas
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
 
 COPY server.js ./
 COPY src src

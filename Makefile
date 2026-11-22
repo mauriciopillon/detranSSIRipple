@@ -192,10 +192,10 @@ indy-deploy-emissor:
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_detran_emissor.sh
 
 # ========================== XRPLEVM =========================
-# venv, .env do modulo (do .env.example) e o no da XRPL (submodulo app, compilado na imagem)
+# venv (versoes do xrplevm/constraints.txt), .env do modulo (do .env.example) e o no da XRPL 
 xrplevm-deps:
 	@test -x $(XRPLEVM_PY) || python3 -m venv $(XRPLEVM_VENV)
-	@$(XRPLEVM_PY) -m pip install -q --disable-pip-version-check \
+	@$(XRPLEVM_PY) -m pip install -q --disable-pip-version-check -c xrplevm/constraints.txt \
 		-r $(XRPLEVM_MODULE)/requirements.txt -r xrplevm/scripts/requirements.txt
 	@test -f $(XRPLEVM_MODULE)/.env || cp $(XRPLEVM_MODULE)/.env.example $(XRPLEVM_MODULE)/.env
 	@test -n "$$(ls -A $(XRPLEVM_MODULE)/app 2>/dev/null)" || git submodule update --init --recursive $(XRPLEVM_MODULE)

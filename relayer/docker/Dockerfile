@@ -2,7 +2,7 @@
 # Imagem do relayer
 # ==============================================================================
 #
-FROM golang:1.26-bookworm AS builder
+FROM golang:1.26.11-bookworm AS builder
 
 WORKDIR /workspace
 
@@ -26,7 +26,7 @@ RUN go build -o /out/yrly .
 # ==============================================================================
 # Runtime
 # ==============================================================================
-FROM debian:bookworm-slim
+FROM debian:12.15-slim
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends bash ca-certificates jq \

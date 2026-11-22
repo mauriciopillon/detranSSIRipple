@@ -3,13 +3,13 @@
 # ==============================================================================
 
 # binario cast usado para interagir com os contratos IBC 
-FROM ghcr.io/foundry-rs/foundry:stable AS foundry
+FROM ghcr.io/foundry-rs/foundry:v1.5.1 AS foundry
 
 # binario solc nativo exigido pelo gerador de genesis do Indy-Besu.
 FROM ethereum/solc:0.8.20 AS solidity
 
 # target auxiliar executado apenas pelo servico indy-contracts-builder.
-FROM node:20-bookworm AS indy-contracts-builder
+FROM node:20.20.2-bookworm AS indy-contracts-builder
 
 COPY --from=solidity /usr/bin/solc /usr/local/bin/solc
 

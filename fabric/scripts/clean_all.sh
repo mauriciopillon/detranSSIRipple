@@ -79,7 +79,7 @@ if [ -d "$PROJECT_ROOT/network" ]; then
     fix_permissions "$PROJECT_ROOT/network"
 
     # container Alpine temporario para apagar os arquivos.
-    docker run --rm -v "$PROJECT_ROOT/network":/data alpine sh -c 'rm -rf /data/*'
+    docker run --rm -v "$PROJECT_ROOT/network":/data alpine:3.24.0 sh -c 'rm -rf /data/*'
 
     # se caso falhar o anterior, tenta apagar diretamente
     rm -rf "$PROJECT_ROOT/network"/* 2>/dev/null || true

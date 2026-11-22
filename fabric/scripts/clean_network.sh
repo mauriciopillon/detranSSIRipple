@@ -43,7 +43,7 @@ fi
 if [ -d "$NET_DIR" ]; then
     infoln "Limpando diretório $NET_DIR..."
     fix_permissions "$NET_DIR"
-    docker run --rm -v "$NET_DIR":/data alpine sh -c 'rm -rf /data/*'
+    docker run --rm -v "$NET_DIR":/data alpine:3.24.0 sh -c 'rm -rf /data/*'
     rm -rf "$NET_DIR" 2>/dev/null || true
 fi
 

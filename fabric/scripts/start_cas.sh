@@ -69,7 +69,7 @@ USER_ID=$(id -u)
 GROUP_ID=$(id -g)
 
 # roda um container Alpine que monta a pasta network e muda o dono
-docker run --rm -v "$NETWORK_DIR":/data alpine chown -R $USER_ID:$GROUP_ID /data
+docker run --rm -v "$NETWORK_DIR":/data alpine:3.24.0 chown -R $USER_ID:$GROUP_ID /data
 if [ $? -eq 0 ]; then
     successln "Permissões corrigidas com sucesso."
 else

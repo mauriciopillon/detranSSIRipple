@@ -45,5 +45,5 @@ fix_permissions() {
     USER_ID=$(id -u)
     GROUP_ID=$(id -g)
     infoln "Corrigindo permissões em: $target_dir"
-    docker run --rm -v "$target_dir":/data alpine chown -R $USER_ID:$GROUP_ID /data
+    docker run --rm -v "$target_dir":/data alpine:3.24.0 chown -R $USER_ID:$GROUP_ID /data
 }

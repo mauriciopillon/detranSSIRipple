@@ -71,7 +71,7 @@ if [ "$NEED_INSTALL" = true ]; then
     infoln "Baixando Fabric $FABRIC_VERSION e CA $CA_VERSION..."
     
     pushd "$PROJECT_ROOT" > /dev/null
-    curl -sSL https://raw.githubusercontent.com/hyperledger/fabric/main/scripts/install-fabric.sh -o install-fabric.sh
+    curl -sSL https://raw.githubusercontent.com/hyperledger/fabric/v$FABRIC_VERSION/scripts/install-fabric.sh -o install-fabric.sh
     chmod +x install-fabric.sh
     
     # baixa binários para a pasta ./bin

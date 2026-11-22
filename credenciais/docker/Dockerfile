@@ -20,13 +20,13 @@ WORKDIR /workspace/credenciais
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	--mount=type=cache,target=/usr/local/cargo/git \
 	--mount=type=cache,target=/workspace/credenciais/target \
-	cargo build --release --bin servico --bin oraculo \
+	cargo build --locked --release --bin servico --bin oraculo \
 	&& cp target/release/servico target/release/oraculo /
 
 # ==============================================================================
 # Runtime
 # ==============================================================================
-FROM debian:bookworm-slim
+FROM debian:12.15-slim
 
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates libssl3 curl \
