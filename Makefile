@@ -1,4 +1,4 @@
-.PHONY: up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
+.PHONY: env up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
 	up-front down-front \
@@ -6,6 +6,12 @@
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
+
+# ---------------------------- Python ----------------------------
+# venv dos scripts do host (fabric/main.py, indy-besu/scripts/gerar_compose.py)
+VENV=.venv
+PY=$(CURDIR)/$(VENV)/bin/python
+VENV_OK=$(VENV)/.instalado
 
 # ---------------------------- Fabric ----------------------------
 FABRIC_DIR=fabric
@@ -67,6 +73,16 @@ FABRIC_TESTS=$(FABRIC_SCRIPTS)/test
 CREDENCIAIS_TESTS=$(CREDENCIAIS_DIR)/scripts/test
 
 
+# ============================ Python ============================
+# cria o .venv com o requirements.txt; refaz so quando o requirements muda
+env: $(VENV_OK)
+
+$(VENV_OK): requirements.txt
+	@echo "Criando o $(VENV) com o requirements.txt..."
+	@test -x $(PY) || python3 -m venv $(VENV)
+	@$(PY) -m pip install -q --disable-pip-version-check -r requirements.txt
+	@touch $@
+
 # ========================== Aplicacao inteira =========================
 # sobe tudo, na ordem com cadastro inicial
 up:
@@ -81,15 +97,15 @@ down:
 
 
 # ========================== Fabric =========================
-up-fabric:
+up-fabric: $(VENV_OK)
 	@echo "Iniciando a rede Hyperledger Fabric..."
-	@cd $(FABRIC_DIR) && python3 main.py -n $(YAML_FILE) --up
+	@cd $(FABRIC_DIR) && $(PY) main.py -n $(YAML_FILE) --up
 	@echo "Registrando a identidade do servico do Detran..."
 	@$(FABRIC_DIR)/identidades/svc_detran.sh
 
-down-fabric:
+down-fabric: $(VENV_OK)
 	@echo "Parando a rede Hyperledger Fabric..."
-	@cd $(FABRIC_DIR) && python3 main.py -n $(YAML_FILE) --clean net
+	@cd $(FABRIC_DIR) && $(PY) main.py -n $(YAML_FILE) --clean net
 	@# os clients, connections e channels do relayer da emissao morrem com a rede
 	@rm -rf $(RELAYER_DIR)/home/fabric_indy
 
@@ -160,8 +176,8 @@ build-indy-contracts: $(INDY_NOS)
 	@$(INDY_COMPOSE) --profile tools run --rm indy-contracts-builder
 
 # compose dos validadores a partir do rede.yaml
-$(INDY_NOS): $(INDY_REDE) $(INDY_DIR)/scripts/gerar_compose.py
-	@python3 $(INDY_DIR)/scripts/gerar_compose.py
+$(INDY_NOS): $(INDY_REDE) $(INDY_DIR)/scripts/gerar_compose.py | $(VENV_OK)
+	@$(PY) $(INDY_DIR)/scripts/gerar_compose.py
 
 # sobe o init e os N validadores; espera todos com bloco produzido
 up-indy: $(INDY_NOS)
@@ -372,6 +388,6 @@ teste-emissao: build-credenciais
 test-credenciais:
 	@cd $(CREDENCIAIS_DIR) && $(CARGO) test
 
-clean:
+clean: $(VENV_OK)
 	@echo "Limpando arquivos"
-	@cd $(FABRIC_DIR) && python3 main.py -n $(YAML_FILE) --clean all
+	@cd $(FABRIC_DIR) && $(PY) main.py -n $(YAML_FILE) --clean all
