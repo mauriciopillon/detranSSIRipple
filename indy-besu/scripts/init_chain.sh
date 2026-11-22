@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
-# Bootstrap da chain Indy-Besu com os contratos Indy (registros de DID, 
-# schema, CredDef e revogacao) no genesis.
+# Bootstrap da chain Indy-Besu com os contratos Indy (registros de DID,
+# schema, CredDef e revogacao) no genesis e N validadores QBFT.
+#
+# Saida em HOME_DIR:
+#   networkFiles/genesis.json  genesis com os validadores no extraData
+#   nos/<i>/key, key.pub       chave do validador i
+#   static-nodes.json          enodes dos validadores pelos hosts dados
 #
 # Como usar:
 #   NETWORK_NAME=indy_besu \
 #   CHAIN_ID=700002 \
+#   VALIDADORES_HOSTS="validador-0 validador-1 validador-2 validador-3" \
 #   RELAYER_ADDRESS=0x627306090abaB3A6e1400e9345bC60c78a8BEf57 \
 #   RELAYER_PRIVATE_KEY=c87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3 \
 #   ./init_chain.sh
@@ -28,7 +34,11 @@ HOME_DIR="${HOME_DIR:-$SCRIPT_DIR/../testdata/$NETWORK_NAME}"
 
 CHAIN_ID="${CHAIN_ID:-700001}"
 
-# Consenso QBFT, irrelevantes com 1 validador 
+# hosts dos validadores, um por no (a quantidade define o count do genesis)
+read -r -a VALIDADORES <<<"${VALIDADORES_HOSTS:-$NETWORK_NAME}"
+NUM_VALIDADORES="${#VALIDADORES[@]}"
+
+# Consenso QBFT
 BLOCK_PERIOD_SECONDS="${BLOCK_PERIOD_SECONDS:-1}"
 EPOCH_LENGTH="${EPOCH_LENGTH:-30000}"
 REQUEST_TIMEOUT_SECONDS="${REQUEST_TIMEOUT_SECONDS:-4}"
@@ -40,7 +50,7 @@ INITIAL_BALANCE="${INITIAL_BALANCE:-90000000000000000000000}"
 INDY_CONTRACTS_GENESIS="${INDY_CONTRACTS_GENESIS:-/opt/besu/indy/ContractsGenesis.json}"
 
 NETWORK_FILES_DIR="$HOME_DIR/networkFiles"
-DATA_DIR="$HOME_DIR/data"
+NOS_DIR="$HOME_DIR/nos"
 
 
 # ==============================================================================
@@ -79,7 +89,7 @@ detail "Removendo dados antigos..."
 rm -rf "$HOME_DIR"
 
 detail "Criando diretórios da chain..."
-mkdir -p "$DATA_DIR"
+mkdir -p "$NOS_DIR"
 
 successln "Dados antigos removidos."
 
@@ -127,7 +137,7 @@ cat >"$HOME_DIR/qbftConfigFile.json" <<EOF
   "blockchain": {
     "nodes": {
       "generate": true,
-      "count": 1
+      "count": $NUM_VALIDADORES
     }
   }
 }
@@ -135,7 +145,7 @@ EOF
 
 successln "Configuração do genesis gerada."
 
-infoln "Gerando genesis e chave do validador (1 nó)..."
+infoln "Gerando genesis e chaves dos validadores ($NUM_VALIDADORES nós)..."
 
 detail "Executando besu operator generate-blockchain-config..."
 "$BINARY" operator generate-blockchain-config \
@@ -160,9 +170,22 @@ mv "$MERGED_GENESIS" "$NETWORK_FILES_DIR/genesis.json"
 
 successln "$INDY_CONTRACT_COUNT entradas de contratos Indy adicionadas ao genesis."
 
-detail "Copiando chave do validador para o data-path do node..."
-cp "$NETWORK_FILES_DIR"/keys/*/key* "$DATA_DIR/"
+infoln "Distribuindo chaves e montando static-nodes..."
+
+# cada diretorio de keys/ eh um validador (nome = endereco); o i-esimo vai
+# para o host i
+mapfile -t CHAVES < <(find "$NETWORK_FILES_DIR/keys" -mindepth 1 -maxdepth 1 -type d | sort)
+ENODES=()
+for i in "${!VALIDADORES[@]}"; do
+	mkdir -p "$NOS_DIR/$i"
+	cp "${CHAVES[$i]}/key" "${CHAVES[$i]}/key.pub" "$NOS_DIR/$i/"
+	PUB="$(cat "${CHAVES[$i]}/key.pub")"
+	ENODES+=("enode://${PUB#0x}@${VALIDADORES[$i]}:30303")
+	detail "no $i: ${VALIDADORES[$i]} ($(basename "${CHAVES[$i]}"))"
+done
+
+printf '%s\n' "${ENODES[@]}" | jq -R . | jq -s . >"$HOME_DIR/static-nodes.json"
 
 successln "Chain $NETWORK_NAME configurada."
 detail "Genesis: $NETWORK_FILES_DIR/genesis.json"
-detail "Data:    $DATA_DIR"
+detail "Nos:     $NOS_DIR"

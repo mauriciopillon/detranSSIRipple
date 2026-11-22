@@ -17,7 +17,11 @@ REMETENTES=cc_transferencia
 
 # --------------------------- Indy-Besu ---------------------------
 INDY_DIR=indy-besu
-INDY_COMPOSE=INDY_UID=$(shell id -u) INDY_GID=$(shell id -g) docker compose -f $(INDY_DIR)/docker/docker-compose.yml
+# validadores: config/rede.yaml -> docker-compose.nos.yml (gerado)
+INDY_REDE=$(INDY_DIR)/config/rede.yaml
+INDY_NOS=$(INDY_DIR)/docker/docker-compose.nos.yml
+INDY_COMPOSE=INDY_UID=$(shell id -u) INDY_GID=$(shell id -g) docker compose \
+	-f $(INDY_DIR)/docker/docker-compose.yml -f $(INDY_NOS)
 INDY_GENESIS=src_codes/indy-besu/smart_contracts/ContractsGenesis.json
 INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=http://127.0.0.1:8645 MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(INDY_DIR)/deployments
 # contratos e scripts de deploy da indy_besu
@@ -151,18 +155,24 @@ logs-relayer:
 
 # ========================== Indy-Besu =========================
 # gera o ContractsGenesis.json (contratos Indy do genesis) no submodulo
-build-indy-contracts:
+build-indy-contracts: $(INDY_NOS)
 	@echo "Gerando os contratos Indy do genesis..."
 	@$(INDY_COMPOSE) --profile tools run --rm indy-contracts-builder
 
-up-indy:
+# compose dos validadores a partir do rede.yaml
+$(INDY_NOS): $(INDY_REDE) $(INDY_DIR)/scripts/gerar_compose.py
+	@python3 $(INDY_DIR)/scripts/gerar_compose.py
+
+# sobe o init e os N validadores; espera todos com bloco produzido
+up-indy: $(INDY_NOS)
 	@test -f $(INDY_GENESIS) || $(MAKE) --no-print-directory build-indy-contracts
 	@echo "Subindo a indy_besu..."
-	@$(INDY_COMPOSE) up --build --detach --wait indy_besu
+	@$(INDY_COMPOSE) up --build --detach --wait
 
-down-indy:
+# -v apaga o volume com genesis e chaves: o proximo up gera uma chain nova
+down-indy: $(INDY_NOS)
 	@echo "Parando a indy_besu..."
-	@$(INDY_COMPOSE) down
+	@$(INDY_COMPOSE) down -v --remove-orphans
 
 # instala as dependencias do yui-ibc-solidity 
 yui-ibc-deps:

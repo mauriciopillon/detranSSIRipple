@@ -1,0 +1,22 @@
+# Rede Indy-Besu (QBFT).
+# O make up-indy gera o docker/docker-compose.nos.yml a partir deste arquivo
+rede:
+  nome: indy_besu
+  chain_id: 700002
+  # BFT pede n >= 3f+1: 4 validadores toleram 1 falha, 7 toleram 2
+  validadores: 4
+  # segundos entre blocos e timeout de rodada do QBFT
+  block_period: 1
+  request_timeout: 4
+  epoch: 30000
+
+# portas no host do no 0 (os demais so na rede interna do compose)
+portas:
+  rpc_http: 8645
+  rpc_ws: 8646
+  p2p: 30304
+
+# conta pre-fundada no genesis, chave fixa de desenvolvimento
+relayer:
+  endereco: "0x627306090abaB3A6e1400e9345bC60c78a8BEf57"
+  chave_privada: "c87509a1c067bbde78beb793e6fa76530b6382a4c0241e5e4a9ec0a0f44dc0d3"
