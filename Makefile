@@ -1,4 +1,4 @@
-.PHONY: env up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
+.PHONY: env ferramentas up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
 	up-front down-front \
@@ -6,6 +6,13 @@
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
+
+# -------------------------- Ferramentas --------------------------
+# forge/cast, go, node, jq e yq em versoes fixas no .tools (make env); na frente
+# do PATH de todas as receitas. Sem o .tools, valem as do sistema.
+TOOLS=$(CURDIR)/.tools
+export PATH := $(TOOLS)/bin:$(TOOLS)/go/bin:$(TOOLS)/node/bin:$(PATH)
+export GOTOOLCHAIN := local
 
 # ---------------------------- Python ----------------------------
 # venv dos scripts do host (fabric/main.py, indy-besu/scripts/gerar_compose.py)
@@ -73,9 +80,13 @@ FABRIC_TESTS=$(FABRIC_SCRIPTS)/test
 CREDENCIAIS_TESTS=$(CREDENCIAIS_DIR)/scripts/test
 
 
-# ============================ Python ============================
-# cria o .venv com o requirements.txt; refaz so quando o requirements muda
-env: $(VENV_OK)
+# ========================= Ambiente do host =========================
+# ferramentas do host (.tools) e .venv com o requirements.txt; so baixa ou
+# reinstala o que mudou. Fora do make: source .tools/ativar
+env: ferramentas $(VENV_OK)
+
+ferramentas:
+	@scripts/instalar_ferramentas.sh
 
 $(VENV_OK): requirements.txt
 	@echo "Criando o $(VENV) com o requirements.txt..."
