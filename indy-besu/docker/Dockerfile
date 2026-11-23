@@ -13,8 +13,14 @@ FROM node:20.20.2-bookworm AS indy-contracts-builder
 
 COPY --from=solidity /usr/bin/solc /usr/local/bin/solc
 
+# yarn baixado no build num cache legivel por qualquer uid: o container roda com
+# o uid do host e nao deve baixar (nem perguntar) de novo
+ENV COREPACK_HOME=/opt/corepack \
+	COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+
 RUN corepack enable \
 	&& corepack prepare yarn@1.22.22 --activate \
+	&& chmod -R a+rX "$COREPACK_HOME" \
 	&& solc --version \
 	&& yarn --version
 

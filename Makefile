@@ -172,8 +172,10 @@ logs-relayer:
 # ========================== Indy-Besu =========================
 # gera o ContractsGenesis.json (contratos Indy do genesis) no submodulo
 build-indy-contracts: $(INDY_NOS)
+	@test -f src_codes/indy-besu/smart_contracts/package.json || { \
+		echo "Submodulo src_codes/indy-besu vazio: rode git submodule update --init --recursive"; exit 1; }
 	@echo "Gerando os contratos Indy do genesis..."
-	@$(INDY_COMPOSE) --profile tools run --rm indy-contracts-builder
+	@$(INDY_COMPOSE) --profile tools run --rm --build indy-contracts-builder
 
 # compose dos validadores a partir do rede.yaml
 $(INDY_NOS): $(INDY_REDE) $(INDY_DIR)/scripts/gerar_compose.py | $(VENV_OK)
