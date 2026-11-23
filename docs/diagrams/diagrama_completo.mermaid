@@ -29,7 +29,7 @@ sequenceDiagram
         ven-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
         front->>comp: pedido de prova (CNH)
         comp-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
-        front->>fab: SolicitarTransferencia (cc_transferencia) <br/> (placa, ANONCREDS, provas, contas)
+        front->>fab: SolicitarTransferencia (cc_transferencia) <br/> (placa, ANONCREDS, provas, valor)
         loop para cada prova
             fab->>svc: POST /verificar (prova, nonce assinado)
             svc->>indy: resolveSchema(schemaId) (Registros)

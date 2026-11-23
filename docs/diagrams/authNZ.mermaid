@@ -25,7 +25,7 @@ sequenceDiagram
         front->>comp: pedido de prova (CNH)
         comp-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
 
-        front->>cc_transf: SolicitarTransferencia <br/> (placa, ANONCREDS, provas, contas)
+        front->>cc_transf: SolicitarTransferencia <br/> (placa, ANONCREDS, provas, valor)
         
         loop para cada prova
             cc_transf->>svc: POST /verificar (prova, nonce assinado)
