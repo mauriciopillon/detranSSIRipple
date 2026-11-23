@@ -13,7 +13,9 @@ credenciais e o `cc_veiculo` reserva o veículo. O pedido termina em `AGUARDANDO
 Confira antes com `docker ps` que nada está no ar.
 
 ```bash
-make up-indy               # nó Indy-Besu com os contratos Indy no genesis
+make env                   # ferramentas em versoes fixas (.tools) e .venv
+source .tools/ativar       # forge, cast, go, node, jq e yq do .tools neste terminal
+make up-indy               # 4 validadores Indy-Besu com os contratos Indy no genesis
 make up-fabric             # DetranNetwork Fabric
 make up-servico            # serviço de credenciais em container (127.0.0.1:8080)
 make configurar-processo   # artefatos do Detran na Indy-Besu e config do cc_transferencia

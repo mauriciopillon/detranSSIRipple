@@ -96,7 +96,7 @@ $(VENV_OK): requirements.txt
 
 # ========================== Aplicacao inteira =========================
 # sobe tudo, na ordem com cadastro inicial
-up:
+up: env
 	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-fabric-msp \
 		handshake-fabric-indy indy-deploy-emissor channel-emissao up-xrplevm channel-pagamento \
 		configurar-processo up-servico cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \

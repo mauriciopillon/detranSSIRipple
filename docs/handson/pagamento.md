@@ -35,8 +35,7 @@ export FABRIC_LOGGING_SPEC=ERROR
 cast chain-id --rpc-url http://127.0.0.1:8545   # 1450001
 
 # configuracao do pagamento no cc_transferencia
-./fabric/identidades/invocar.sh svc-detran cc_transferencia '{"function":"ConsultarConfig","Args":[]}' query |
-	jq '{portaPagamento, canalPagamento, timeoutPagamentoSeg, chainIdPagamento}'
+./fabric/identidades/invocar.sh svc-detran cc_transferencia '{"function":"ConsultarConfig","Args":[]}' query | jq '{portaPagamento, canalPagamento, timeoutPagamentoSeg, chainIdPagamento}'
 ```
 
 ## Fluxo pelo terminal
@@ -59,6 +58,7 @@ PEDIDO="$($INVOCAR svc-detran cc_transferencia '{"function":"ListarPedidos","Arg
 
 # consulta do pedido no cc_transferencia
 pedido() { $INVOCAR svc-detran cc_transferencia "{\"function\":\"ConsultarPedido\",\"Args\":[\"$PEDIDO\"]}" query; }
+
 pedido | jq '{estado, valorVeiculo, contaXRPLOrigem, contaXRPLComprador, idPagamento}'
 ```
 
@@ -74,14 +74,13 @@ printf 'Saldo Comprador: %s\nSaldo Vendedor: %s\n' \
 	"$(cast balance "$(pedido | jq -r .contaXRPLOrigem)" --ether --rpc-url "$XRPLEVM_RPC")"
 ```
 
-**3. Comprador assina a transação e monta a VP (passos 1 e 2 do diagrama)**
+**3. Comprador assina a ordem de pagamento (passos 1 e 2 do diagrama)**
 
 ```bash
 # a carteira do comprador assina a transferencia ao vendedor
-PAGO="$(curl -s -X POST http://127.0.0.1:8080/pagar -H 'Content-Type: application/json' \
-	-d "$(pedido | jq -c --arg c comprador '{carteira: $c, idPagamento, destino: .contaXRPLOrigem, valor: .valorVeiculo}')")"
-    
-# monta a vp com o id do pagamento 
+PAGO="$(svc POST /pagar "$(pedido | jq -c '{carteira: "comprador", idPagamento, destino: .contaXRPLOrigem, valor: .valorVeiculo}')")"
+
+# ordem de pagamento assinada (formato de VP do create_vp.py)
 VP="$(jq -c .vp <<<"$PAGO")"
 
 # hash da tx assinada
