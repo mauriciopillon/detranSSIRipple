@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Ferramentas do host em versoes fixas, baixadas para .tools/
+# Ferramentas do host em versoes fixas: .tools/ e Rust no CARGO_HOME.
 # O Makefile poe .tools na frente do PATH; fora do make:
 #   source .tools/ativar
 # Cada download confere o sha256; so baixa de novo quando a versao muda.
@@ -9,6 +9,8 @@ set -euo pipefail
 RAIZ="$(cd "$(dirname "$0")/.." && pwd)"
 DIR="${TOOLS_DIR:-$RAIZ/.tools}"
 BIN="$DIR/bin"
+CARGO_BIN="${CARGO_HOME:-$HOME/.cargo}/bin"
+export PATH="$CARGO_BIN:$PATH"
 
 FOUNDRY=v1.5.1 # forge e cast (mesma versao da imagem da indy-besu)
 GO=1.26.11     # gen-fabric-config e compilacao dos chaincodes
@@ -83,16 +85,52 @@ yq_bin() {
 	chmod +x "$BIN/yq"
 }
 
+instalar_rustup() (
+	local url sha instalador
+	url="https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
+	instalador="$(mktemp "$DIR/.rustup-init.XXXXXX")"
+	trap 'rm -f "$instalador"' EXIT
+	sha="$(curl --proto '=https' --tlsv1.2 -fsSL "$url.sha256")"
+	sha="${sha%% *}"
+	[[ "$sha" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Checksum rustup invalido." >&2; exit 1; }
+	baixar "$url" "$sha" "$instalador"
+	chmod +x "$instalador"
+	"$instalador" -y --no-modify-path --default-toolchain none
+)
+
+rust() {
+	local versao
+	versao="$("$BIN/yq" -p toml -oy -r '.toolchain.channel' "$RAIZ/credenciais/rust-toolchain.toml")"
+	[[ "$versao" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+		echo "Versao Rust nao fixada corretamente em credenciais/rust-toolchain.toml." >&2
+		exit 1
+	}
+	# Garante os proxies rustup/cargo/rustc, inclusive quando ha Rust do sistema.
+	if [[ ! -x "$CARGO_BIN/rustup" || ! -x "$CARGO_BIN/cargo" || ! -x "$CARGO_BIN/rustc" ]]; then
+		echo "Instalando rustup em $CARGO_BIN..."
+		instalar_rustup
+	fi
+	# Confere a instalacao real; um marcador em .tools nao comprova a toolchain.
+	if ! "$CARGO_BIN/rustup" run "$versao" rustc --version >/dev/null 2>&1 ||
+	   ! "$CARGO_BIN/rustup" run "$versao" cargo --version >/dev/null 2>&1; then
+		echo "Instalando Rust/Cargo $versao..."
+		"$CARGO_BIN/rustup" toolchain install "$versao" --profile minimal --no-self-update
+	fi
+	"$CARGO_BIN/rustup" run "$versao" rustc --version
+	"$CARGO_BIN/rustup" run "$versao" cargo --version
+}
+
 instalar foundry "$FOUNDRY" foundry
 instalar go "$GO" golang
 instalar node "$NODE" nodejs
 instalar jq "$JQ" jq_bin
 instalar yq "$YQ" yq_bin
+rust
 
 # PATH para usar as ferramentas fora do make (hands-on no terminal)
 cat >"$DIR/ativar" <<EOF
 # source .tools/ativar
-export PATH="$BIN:$DIR/go/bin:$DIR/node/bin:\$PATH"
+export PATH="$BIN:$DIR/go/bin:$DIR/node/bin:$CARGO_BIN:\$PATH"
 export GOTOOLCHAIN=local
 EOF
 
