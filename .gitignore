@@ -1,0 +1,42 @@
+.tools
+*.tools
+.venv
+*.venv
+.vscode
+*.vscode
+
+# Cache e dependencias locais
+__pycache__/
+*.py[cod]
+/frontend/node_modules/
+/xrplevm/.venv/
+
+# Fabric: rede, identidades, ferramentas e pacotes gerados
+/fabric/network/*
+!/fabric/network/.gitkeep
+/fabric/artifacts/
+/fabric/bin/
+/fabric/chaincode/*.tar.gz
+/fabric/chaincode/*/chaincode
+/fabric/scripts/create_artifacts.sh
+/fabric/scripts/create_channel.sh
+/fabric/scripts/deploy_chaincode.sh
+/fabric/scripts/redeploy_chaincode.sh
+/fabric/scripts/register_enroll.sh
+
+# Foundry: compilacao, cache e registros de deploy
+/contratos/*/out/
+/contratos/*/cache/
+/contratos/*/broadcast/
+
+# Credenciais: compilacao, carteiras e dados de execucao
+/credenciais/target/
+/credenciais/dados/
+
+# Indy-Besu: deployments locais e Compose gerado
+/indy-besu/deployments/
+/indy-besu/docker/docker-compose.nos.yml
+
+# Relayer: executavel e estado local (inclui chaves e bancos)
+/relayer/build/
+/relayer/home/
