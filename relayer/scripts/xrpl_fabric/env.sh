@@ -18,9 +18,10 @@ XRPLEVM_CONFIG="${XRPLEVM_CONFIG:-xrplevm}"
 FABRIC_CHAIN_ID="${FABRIC_CHAIN_ID:-fabric_detran}"
 PATH_NAME="${PATH_NAME:-xrplevm-a-fabric-pagamento}"
 
-# modulo XRPLEVM do colega: compose da xrplevm-a e contas de teste
+# Contas do modulo XRPLEVM; topologia e observador definidos pelo DETRAN.
 XRPLEVM_MODULE="${XRPLEVM_MODULE:-$PROJETO/src_codes/xrplevm-module}"
 XRPLEVM_SERVICO="${XRPLEVM_SERVICO:-xrplevm-a}"
+XRPLEVM_COMPOSE_FILE="${XRPLEVM_COMPOSE_FILE:-$PROJETO/xrplevm/docker/docker-compose.yml}"
 RELAYER_CONTA="${RELAYER_CONTA:-relayer-xrplevm-a}"
 RELAYER_KEY="${RELAYER_KEY:-relayer}"
 # saldo do relayer na XRPLEVM (taxas das transacoes IBC): 1000 XRP
@@ -35,6 +36,15 @@ fi
 
 # exrpd dentro do container da xrplevm-a (chaves de teste no keyring test)
 exrpd() {
-	docker compose -f "$XRPLEVM_MODULE/docker/docker-compose.yaml" exec -T "$XRPLEVM_SERVICO" \
+	docker compose -f "$XRPLEVM_COMPOSE_FILE" exec -T "$XRPLEVM_SERVICO" \
+		/app/bin/exrpd "$@" --home /app/.exrpd --node tcp://localhost:26657
+}
+
+# Governanca assinada pelas contas dos quatro validadores, em seus proprios homes.
+exrpd_validador() {
+	local indice="$1"
+	shift
+	[[ "$indice" =~ ^[0-3]$ ]] || { errorln "Indice de validador invalido"; return 1; }
+	docker compose -f "$XRPLEVM_COMPOSE_FILE" exec -T "xrplevm-a-validador-$indice" \
 		/app/bin/exrpd "$@" --home /app/.exrpd --node tcp://localhost:26657
 }

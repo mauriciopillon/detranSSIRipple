@@ -11,7 +11,8 @@
 # forge/cast, go, node, jq e yq em versoes fixas no .tools (make env); na frente
 # do PATH de todas as receitas. Sem o .tools, valem as do sistema.
 TOOLS=$(CURDIR)/.tools
-export PATH := $(TOOLS)/bin:$(TOOLS)/go/bin:$(TOOLS)/node/bin:$(PATH)
+CARGO_BIN=$(if $(CARGO_HOME),$(CARGO_HOME),$(HOME)/.cargo)/bin
+export PATH := $(TOOLS)/bin:$(TOOLS)/go/bin:$(TOOLS)/node/bin:$(CARGO_BIN):$(PATH)
 export GOTOOLCHAIN := local
 
 # ---------------------------- Python ----------------------------
@@ -42,9 +43,8 @@ CONTRATOS_DIR=contratos
 YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
 
 # ---------------------------- XRPLEVM ----------------------------
-# chain do pagamento: so a xrplevm-a do modulo do colega (src_codes/xrplevm-module)
+# chain do pagamento: quatro validadores e um observador RPC da xrplevm-a
 XRPLEVM_MODULE=src_codes/xrplevm-module
-XRPLEVM_COMPOSE=docker compose -f $(XRPLEVM_MODULE)/docker/docker-compose.yaml
 XRPLEVM_CHAIN=xrplevm-a
 XRPLEVM_RPC=http://127.0.0.1:8545
 XRPLEVM_REDE=interoperability_network
@@ -64,7 +64,7 @@ RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell
 
 # ------------------------ Credenciais (AnonCreds) ------------------------
 CREDENCIAIS_DIR=credenciais
-CARGO=$(shell command -v cargo || echo $(HOME)/.cargo/bin/cargo)
+CARGO=cargo
 # servico e oraculo em container (mesma imagem: recompila so o que mudou)
 SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell id -g) \
 	docker compose -f $(CREDENCIAIS_DIR)/docker/docker-compose.yml
@@ -229,11 +229,10 @@ xrplevm-deps:
 	@test -f $(XRPLEVM_MODULE)/.env || cp $(XRPLEVM_MODULE)/.env.example $(XRPLEVM_MODULE)/.env
 	@test -n "$$(ls -A $(XRPLEVM_MODULE)/app 2>/dev/null)" || git submodule update --init --recursive $(XRPLEVM_MODULE)
 
-# rede docker, imagem (compila o exrpd na primeira vez) e a xrplevm-a, ate o RPC EVM responder
+# Inicializa a topologia DETRAN e valida consenso, observador e RPC EVM.
 up-xrplevm: xrplevm-deps
 	@echo "Subindo a $(XRPLEVM_CHAIN)..."
-	@cd $(XRPLEVM_MODULE) && $(XRPLEVM_PY) src/main.py init --chain $(XRPLEVM_CHAIN) \
-		$$(docker image inspect $(XRPLEVM_IMAGE) >/dev/null 2>&1 && echo --no-build)
+	@XRPLEVM_IMAGE=$(XRPLEVM_IMAGE) $(XRPLEVM_PY) xrplevm/scripts/rede.py up
 	@echo "$(XRPLEVM_CHAIN) no ar: RPC EVM em $(XRPLEVM_RPC), bloco $$(cast block-number --rpc-url $(XRPLEVM_RPC))"
 
 # saldo na XRPLEVM para carteiras criadas depois do cadastro-inicial (que ja
@@ -244,7 +243,7 @@ financiar-carteiras:
 # derruba e apaga o estado
 down-xrplevm:
 	@echo "Parando a XRPLEVM..."
-	@$(XRPLEVM_COMPOSE) down -v --remove-orphans
+	@python3 xrplevm/scripts/rede.py down
 	@docker network rm $(XRPLEVM_REDE) >/dev/null 2>&1 || true
 	@rm -rf $(RELAYER_DIR)/home/xrpl_fabric
 

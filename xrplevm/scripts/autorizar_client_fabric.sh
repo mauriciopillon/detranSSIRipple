@@ -44,8 +44,16 @@ if [[ -z "$proposta" || "$proposta" == "null" ]]; then
 	errorln "Proposta da tx $hash nao encontrada"
 	exit 1
 fi
-detail "Proposta $proposta: votando sim"
-tx gov vote "$proposta" yes >/dev/null
+detail "Proposta $proposta: coletando votos dos quatro validadores"
+for i in 0 1 2 3; do
+	voto="$(exrpd_validador "$i" tx gov vote "$proposta" yes --from validator \
+		--chain-id "$XRPLEVM_CHAIN_ID" --keyring-backend test --gas 600000 \
+		--fees 20000000000000000axrp --output json -y)"
+	if [[ "$(jq -r .code <<<"$voto")" != 0 ]]; then
+		errorln "Voto do validador $i recusado na proposta $proposta"
+		exit 1
+	fi
+done
 
 for _ in $(seq 1 60); do
 	status="$(exrpd query gov proposal "$proposta" --output json | jq -r .proposal.status)"

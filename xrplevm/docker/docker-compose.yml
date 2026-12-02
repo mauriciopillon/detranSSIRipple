@@ -1,0 +1,103 @@
+name: detran-xrplevm
+
+x-no: &no
+  image: ${XRPLEVM_IMAGE:-xrplevm-local:dev}
+  pull_policy: never
+  entrypoint: ["bash", "/detran/scripts/iniciar_no.sh"]
+  environment: &ambiente
+    CHAIN_ID: ${XRPLEVM_CHAIN_ID:-xrplevm_1450001-1}
+    HOMEDIR: /app/.exrpd
+  networks:
+    - xrplevm_net
+  depends_on:
+    xrplevm-init:
+      condition: service_completed_successfully
+  healthcheck:
+    test: ["CMD-SHELL", "curl -fsS http://localhost:26657/status | jq -e --arg chain \"$$CHAIN_ID\" '.result.node_info.network == $$chain and .result.sync_info.catching_up == false and (.result.sync_info.latest_block_height | tonumber) > 0' >/dev/null"]
+    interval: 3s
+    timeout: 3s
+    retries: 60
+    start_period: 15s
+
+services:
+  xrplevm-init:
+    image: ${XRPLEVM_IMAGE:-xrplevm-local:dev}
+    pull_policy: never
+    build:
+      context: ../../src_codes/xrplevm-module
+      dockerfile: docker/Dockerfile
+    entrypoint: ["bash", "/detran/scripts/inicializar_rede.sh"]
+    environment:
+      <<: *ambiente
+    network_mode: none
+    volumes:
+      - ../scripts:/detran/scripts:ro
+      - ../../src_codes/xrplevm-module/config/user-accounts.json:/detran/user-accounts.json:ro
+      - observador:/rede/observador
+      - validador-0:/rede/validador-0
+      - validador-1:/rede/validador-1
+      - validador-2:/rede/validador-2
+      - validador-3:/rede/validador-3
+
+  xrplevm-a:
+    <<: *no
+    environment:
+      <<: *ambiente
+      PAPEL: observador
+    ports:
+      - "${XRPLEVM_RPC_PORT:-26657}:26657"
+      - "${XRPLEVM_REST_PORT:-1317}:1317"
+      - "${XRPLEVM_GRPC_PORT:-9091}:9090"
+      - "${XRPLEVM_EVM_PORT:-8545}:8545"
+      - "${XRPLEVM_WS_PORT:-8546}:8546"
+    volumes:
+      - ../scripts:/detran/scripts:ro
+      - observador:/app/.exrpd
+
+  xrplevm-a-validador-0:
+    <<: *no
+    environment:
+      <<: *ambiente
+      PAPEL: validador-0
+    volumes:
+      - ../scripts:/detran/scripts:ro
+      - validador-0:/app/.exrpd
+
+  xrplevm-a-validador-1:
+    <<: *no
+    environment:
+      <<: *ambiente
+      PAPEL: validador-1
+    volumes:
+      - ../scripts:/detran/scripts:ro
+      - validador-1:/app/.exrpd
+
+  xrplevm-a-validador-2:
+    <<: *no
+    environment:
+      <<: *ambiente
+      PAPEL: validador-2
+    volumes:
+      - ../scripts:/detran/scripts:ro
+      - validador-2:/app/.exrpd
+
+  xrplevm-a-validador-3:
+    <<: *no
+    environment:
+      <<: *ambiente
+      PAPEL: validador-3
+    volumes:
+      - ../scripts:/detran/scripts:ro
+      - validador-3:/app/.exrpd
+
+networks:
+  xrplevm_net:
+    name: ${XRPLEVM_NETWORK:-interoperability_network}
+    external: true
+
+volumes:
+  observador:
+  validador-0:
+  validador-1:
+  validador-2:
+  validador-3:
