@@ -63,6 +63,9 @@ add_pair_chains() {
 	if [[ -n "${FABRIC_ARTIFACTS:-}" ]]; then
 		sed -i "s|\${FABRIC_ARTIFACTS}|$FABRIC_ARTIFACTS|g" "$dir"/*.json
 	fi
+	# RPCs das outras chains: esta maquina por padrao, o IP da outra na baia
+	sed -i -e "s|\${INDY_RPC}|${INDY_RPC:-http://localhost:8645}|g" \
+		-e "s|\${XRPLEVM_COMET}|${XRPLEVM_COMET:-http://localhost:26657}|g" "$dir"/*.json
 	"${RLY[@]}" chains add-dir "$dir"
 	rm -rf "$dir"
 }

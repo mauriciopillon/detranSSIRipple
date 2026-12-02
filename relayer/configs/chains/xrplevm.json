@@ -3,7 +3,7 @@
     "@type": "/relayer.chains.tendermint.config.ChainConfig",
     "key": "relayer",
     "chain_id": "xrplevm_1450001-1",
-    "rpc_addr": "http://localhost:26657",
+    "rpc_addr": "${XRPLEVM_COMET}",
     "account_prefix": "ethm",
     "gas_adjustment": 2.0,
     "gas_prices": "1axrp",

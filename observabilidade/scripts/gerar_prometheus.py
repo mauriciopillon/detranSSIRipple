@@ -6,7 +6,9 @@ cada rede, para os alvos acompanharem as portas:
   indy_besu  portas.metricas + indice do validador (indy-besu/config/rede.yaml)
   XRPLEVM    XRPLEVM_METRICAS_PORT e XRPLEVM_V<i>_METRICAS_PORT (padrao 26660..26664)
   Pushgateway e recursos (CPU e memoria por container) pelas variaveis do compose.
-Todos em 127.0.0.1 (Prometheus na rede do host).
+Os alvos da indy_besu ficam em HOST_INDY e os da XRPLEVM em HOST_XRPLEVM (padrao
+127.0.0.1; na baia, o IP de cada maquina); Fabric, Pushgateway e o proprio
+Prometheus nesta maquina. O recursos roda em cada maquina distinta.
 
 Uso: python3 gerar_prometheus.py [saida]
 """
@@ -26,8 +28,15 @@ def porta_env(nome, padrao):
     return int(os.environ.get(nome) or padrao)
 
 
-def alvo(porta, **rotulos):
-    return {"targets": [f"127.0.0.1:{porta}"], "labels": rotulos}
+LOCAL = "127.0.0.1"
+
+
+def host_env(nome):
+    return os.environ.get(nome) or LOCAL
+
+
+def alvo(porta, host=LOCAL, **rotulos):
+    return {"targets": [f"{host}:{porta}"], "labels": {"maquina": host, **rotulos}}
 
 
 def alvos_fabric():
@@ -46,13 +55,15 @@ def alvos_indy():
     if not base:
         return []
     nome = cfg["rede"]["nome"]
-    return [alvo(int(base) + i, rede="indy_besu", no=nome if i == 0 else f"{nome}_{i}", papel="validador")
+    host = host_env("HOST_INDY")
+    return [alvo(int(base) + i, host, rede="indy_besu", no=nome if i == 0 else f"{nome}_{i}", papel="validador")
             for i in range(int(cfg["rede"]["validadores"]))]
 
 
 def alvos_xrplevm():
-    alvos = [alvo(porta_env("XRPLEVM_METRICAS_PORT", 26660), rede="xrplevm", no="xrplevm-a", papel="observador")]
-    alvos += [alvo(porta_env(f"XRPLEVM_V{i}_METRICAS_PORT", 26661 + i), rede="xrplevm",
+    host = host_env("HOST_XRPLEVM")
+    alvos = [alvo(porta_env("XRPLEVM_METRICAS_PORT", 26660), host, rede="xrplevm", no="xrplevm-a", papel="observador")]
+    alvos += [alvo(porta_env(f"XRPLEVM_V{i}_METRICAS_PORT", 26661 + i), host, rede="xrplevm",
                    no=f"xrplevm-a-validador-{i}", papel="validador") for i in range(4)]
     return alvos
 
@@ -65,7 +76,10 @@ def gerar():
         # a cada 2 s para o TPS na janela de 10 s (Q20)
         {"job_name": "pushgateway", "honor_labels": True, "scrape_interval": "2s",
          "static_configs": [alvo(porta_env("PUSHGATEWAY_PORT", 9191))]},
-        {"job_name": "recursos", "static_configs": [alvo(porta_env("RECURSOS_PORT", 8180))]},
+        # um recursos por maquina (a mesma, nesta maquina so)
+        {"job_name": "recursos", "static_configs": [
+            alvo(porta_env("RECURSOS_PORT", 8180), h)
+            for h in dict.fromkeys([LOCAL, host_env("HOST_INDY"), host_env("HOST_XRPLEVM")])]},
         {"job_name": "fabric", "static_configs": alvos_fabric()},
         {"job_name": "indy_besu", "static_configs": alvos_indy()},
         {"job_name": "xrplevm", "static_configs": alvos_xrplevm()},

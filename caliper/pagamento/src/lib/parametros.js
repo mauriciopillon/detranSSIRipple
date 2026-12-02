@@ -7,6 +7,8 @@ function lerParametros(workspace) {
   const parametros = JSON.parse(fs.readFileSync(path.join(workspace, 'test-params.json'), 'utf8'));
   const config = parametros.configs;
   if (!config || typeof config !== 'object') throw new Error('configs ausente ou invalido.');
+  // na baia a XRPLEVM esta em outra maquina (caliper/Makefile, HOST_XRPLEVM)
+  if (process.env.CALIPER_XRPLEVM_RPC) config.rpcUrl = process.env.CALIPER_XRPLEVM_RPC;
   validarConfig(config);
   for (const campo of ['txNumber', 'workers', 'accounts']) {
     if (!Number.isSafeInteger(config[campo]) || config[campo] < 1) {

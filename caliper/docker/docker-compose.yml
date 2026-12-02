@@ -20,6 +20,9 @@ services:
       CALIPER_RUN_ID: ${CALIPER_RUN_ID:-}
       CALIPER_RESULTS_SUBDIR: ${CALIPER_RESULTS_SUBDIR:-}
       CALIPER_PUSHGATEWAY: ${CALIPER_PUSHGATEWAY-http://127.0.0.1:9191}
+      # vazios nesta maquina; na baia, o servico e a XRPLEVM das outras maquinas
+      CALIPER_SERVICO_URL: ${CALIPER_SERVICO_URL:-}
+      CALIPER_XRPLEVM_RPC: ${CALIPER_XRPLEVM_RPC:-}
     volumes:
       - type: bind
         source: ${PROJETO:?PROJETO nao definido}/fabric/network

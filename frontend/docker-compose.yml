@@ -17,6 +17,7 @@ services:
       PROJETO: ${PROJETO:?PROJETO nao definido}
       PORT: ${FRONT_PORT:-50000}
       PROMETHEUS_URL: ${PROMETHEUS_URL:-http://127.0.0.1:9190}
+      SERVICO_CREDENCIAIS: ${SERVICO_CREDENCIAIS:-http://127.0.0.1:8080}
       # desligada: sem RegistrarPagamento/ConcluirTransferencia automaticos (benchmarks)
       FRONT_ESCUTA: ${FRONT_ESCUTA:-ligada}
     # pronto so quando o Express responde; o make up-front espera por isso

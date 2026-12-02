@@ -6,7 +6,8 @@ PROJETO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 POOL="$PROJETO/caliper/pagamento/.runtime/payment-accounts.json"
 CONTAS="$PROJETO/src_codes/xrplevm-module/config/user-accounts.json"
 PARAMETROS="$PROJETO/caliper/pagamento/test-params.json"
-XRPLEVM_RPC=$(jq -er '.configs.rpcUrl | select(type == "string" and length > 0)' "$PARAMETROS")
+# na baia, o RPC da outra maquina (caliper/Makefile, HOST_XRPLEVM)
+XRPLEVM_RPC=${CALIPER_XRPLEVM_RPC:-$(jq -er '.configs.rpcUrl | select(type == "string" and length > 0)' "$PARAMETROS")}
 SALDO_ALVO=$(jq -er '.configs.initialBalanceXrp | select(type == "string" and test("^[0-9]+(\\.[0-9]{1,18})?$"))' "$PARAMETROS")
 ALVO=$(cast to-wei "$SALDO_ALVO")
 jq -e '.senders | length > 0' "$POOL" >/dev/null

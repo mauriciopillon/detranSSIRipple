@@ -24,7 +24,8 @@ services:
     extra_hosts:
       - host.docker.internal:host-gateway
     ports:
-      - "127.0.0.1:${SERVICO_PORTA:-8080}:8080"
+      # 127.0.0.1 nesta maquina; 0.0.0.0 na baia (o chaincode e o front estao em outra)
+      - "${SERVICO_BIND:-127.0.0.1}:${SERVICO_PORTA:-8080}:8080"
     volumes:
       - ${PROJETO}/credenciais/dados:${PROJETO}/credenciais/dados
       - ${PROJETO}/credenciais/config:${PROJETO}/credenciais/config:ro

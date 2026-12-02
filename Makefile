@@ -7,6 +7,9 @@
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
 
+# enderecos entre maquinas (HOST_INDY, HOST_XRPLEVM, EXPOR_BIND): padrao local
+include enderecos.mk
+
 # -------------------------- Ferramentas --------------------------
 # forge/cast, go, node, jq e yq em versoes fixas no .tools (make env); na frente
 # do PATH de todas as receitas. Sem o .tools, valem as do sistema.
@@ -37,7 +40,7 @@ INDY_NOS=$(INDY_DIR)/docker/docker-compose.nos.yml
 INDY_COMPOSE=INDY_UID=$(shell id -u) INDY_GID=$(shell id -g) docker compose \
 	-f $(INDY_DIR)/docker/docker-compose.yml -f $(INDY_NOS)
 INDY_GENESIS=src_codes/indy-besu/smart_contracts/ContractsGenesis.json
-INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=http://127.0.0.1:8645 MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(INDY_DIR)/deployments
+INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=$(INDY_RPC) MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(INDY_DIR)/deployments
 # contratos e scripts de deploy da indy_besu
 CONTRATOS_DIR=contratos
 YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
@@ -46,7 +49,7 @@ YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
 # chain do pagamento: quatro validadores e um observador RPC da xrplevm-a
 XRPLEVM_MODULE=src_codes/xrplevm-module
 XRPLEVM_CHAIN=xrplevm-a
-XRPLEVM_RPC=http://127.0.0.1:8545
+# RPC EVM (XRPLEVM_RPC) e CometBFT (XRPLEVM_COMET) do observador: enderecos.mk
 XRPLEVM_REDE=interoperability_network
 # imagem gerada pelo init na primeira vez; depois o init so sobe (--no-build)
 XRPLEVM_IMAGE=xrplevm-local:dev
@@ -66,20 +69,26 @@ RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell
 CREDENCIAIS_DIR=credenciais
 CARGO=cargo
 # servico e oraculo em container (mesma imagem: recompila so o que mudou)
+# RPCs vistos de dentro do container e a porta publicada (EXPOR_BIND na baia)
 SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell id -g) \
+	INDY_RPC=$(INDY_RPC_CONTAINER) XRPLEVM_RPC=$(XRPLEVM_RPC_CONTAINER) SERVICO_BIND=$(EXPOR_BIND) \
 	docker compose -f $(CREDENCIAIS_DIR)/docker/docker-compose.yml
+# servico visto pelo chaincode: pela rede Docker do Fabric na mesma maquina,
+# pelo IP da maquina da Indy na baia
+URL_SERVICO_CHAINCODE=$(if $(filter 127.0.0.1 localhost,$(HOST_INDY)),http://detran_servico:$(SERVICO_PORTA),$(SERVICO))
 
 # ----------------------------- Front -----------------------------
 FRONT_PORT=50000
 # desligada nos benchmarks de emissao e fluxo (caliper/comum/scripts/front-sem-escuta.sh)
 FRONT_ESCUTA ?= ligada
 FRONT_COMPOSE=PROJETO=$(CURDIR) FRONT_UID=$(shell id -u) FRONT_GID=$(shell id -g) FRONT_PORT=$(FRONT_PORT) \
-	PROMETHEUS_URL=http://127.0.0.1:$(PROMETHEUS_PORT) FRONT_ESCUTA=$(FRONT_ESCUTA) \
+	PROMETHEUS_URL=http://127.0.0.1:$(PROMETHEUS_PORT) FRONT_ESCUTA=$(FRONT_ESCUTA) SERVICO_CREDENCIAIS=$(SERVICO) \
 	docker compose -f frontend/docker-compose.yml
 
 # ------------------------ Observabilidade ------------------------
 # Prometheus, Pushgateway e recursos (CPU/memoria por container) na rede do
-# host, so em 127.0.0.1
+# host, so em 127.0.0.1 (o recursos em EXPOR_BIND: na baia, o Prometheus da
+# maquina do Fabric le o das outras)
 # (9090 e 9091 ficam com o Prometheus do mca e o gRPC da XRPLEVM no servidor)
 PROMETHEUS_PORT=9190
 PUSHGATEWAY_PORT=9191
@@ -144,7 +153,7 @@ gen-fabric-config:
 
 # artefatos do Detran na indy_besu e Configurar do cc_transferencia  
 configurar-processo: detran-artefatos
-	@$(FABRIC_DIR)/identidades/configurar_processo.sh
+	@URL_SERVICO=$(URL_SERVICO_CHAINCODE) $(FABRIC_DIR)/identidades/configurar_processo.sh
 
 # clientes e veiculos ja cadastrados antes da AuthN/Z 
 cadastro-inicial:
@@ -301,7 +310,7 @@ detran-revogar: build-credenciais
 up-servico:
 	@mkdir -p $(CREDENCIAIS_DIR)/dados
 	@$(SERVICO_COMPOSE) up --detach --build --wait servico
-	@echo "Servico de credenciais em http://127.0.0.1:8080 (make logs-servico)"
+	@echo "Servico de credenciais em http://$(EXPOR_BIND):$(SERVICO_PORTA) (make logs-servico)"
 
 # so o container do servico: o oraculo usa o mesmo compose
 down-servico:
