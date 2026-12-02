@@ -9,6 +9,7 @@
   "dependencies": {
     "@grpc/grpc-js": "1.12.5",
     "@hyperledger/fabric-gateway": "1.7.1",
-    "express": "4.21.2"
+    "express": "4.21.2",
+    "uplot": "1.6.32"
   }
 }

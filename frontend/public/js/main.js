@@ -22,13 +22,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // trocar de area mostra a barra lateral dela e abre a primeira operacao
     function abrirArea(area) {
-        document.querySelectorAll('.area-btn').forEach((b) => b.classList.toggle('ativo', b.dataset.area === area));
+        document.querySelectorAll('.area-btn[data-area]').forEach((b) => b.classList.toggle('ativo', b.dataset.area === area));
         document.querySelectorAll('.sidebar').forEach((s) => s.classList.toggle('d-none', s.dataset.area !== area));
         const primeiro = document.querySelector(`.sidebar[data-area="${area}"] .sidebar-link`);
         abrirPainel(primeiro.dataset.painel);
     }
 
-    document.querySelectorAll('.area-btn').forEach((b) => b.addEventListener('click', () => abrirArea(b.dataset.area)));
+    document.querySelectorAll('.area-btn[data-area]').forEach((b) => b.addEventListener('click', () => abrirArea(b.dataset.area)));
     document.querySelectorAll('.sidebar-link').forEach((l) => l.addEventListener('click', () => abrirPainel(l.dataset.painel)));
 
     // botoes "Atualizar" das listas

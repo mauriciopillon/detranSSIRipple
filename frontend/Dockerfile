@@ -14,6 +14,7 @@ COPY server.js ./
 COPY src src
 COPY routes routes
 COPY public public
+COPY dashboard dashboard
 
 ENV PORT=50000
 CMD ["node", "server.js"]

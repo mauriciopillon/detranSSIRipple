@@ -16,6 +16,9 @@ services:
     environment:
       PROJETO: ${PROJETO:?PROJETO nao definido}
       PORT: ${FRONT_PORT:-50000}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://127.0.0.1:9190}
+      # desligada: sem RegistrarPagamento/ConcluirTransferencia automaticos (benchmarks)
+      FRONT_ESCUTA: ${FRONT_ESCUTA:-ligada}
     # pronto so quando o Express responde; o make up-front espera por isso
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]

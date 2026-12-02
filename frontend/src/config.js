@@ -32,4 +32,9 @@ module.exports = {
   credenciais: {
     url: process.env.SERVICO_CREDENCIAIS || 'http://127.0.0.1:8080',
   },
+
+  // Prometheus da observabilidade (make up-observabilidade), lido pelo dashboard
+  prometheus: {
+    url: process.env.PROMETHEUS_URL || 'http://127.0.0.1:9190',
+  },
 };
