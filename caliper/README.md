@@ -1,9 +1,13 @@
 # Caliper no DETRAN
 
-Benchmark do pagamento **Fabric → relayer → XRPLEVM → ACK no Fabric**.
-Usa Hyperledger Caliper 0.7.1 em container temporário, com Node 22.19.0 e npm
-11.5.1. Não inicia as chains nem executa autenticação, emissão de CRLV ou a
-transferência de veículo.
+Benchmarks do DETRAN com Hyperledger Caliper 0.7.1 em container temporário
+(Node 22.19.0, npm 11.5.1). Cada cenário é uma pasta de `caliper/` com o mesmo
+`make`; o código comum fica em `caliper/comum/`. Os cenários não iniciam as chains.
+
+| Cenário | Mede |
+|---|---|
+| `pagamento` | Fabric → relayer → XRPLEVM → ACK no Fabric, direto pelo `cc_ibc` |
+| `smoke` | Consultas somente leitura no `cc_transferencia` (`smoke`; `consultas` com `BENCH=consultas PEDIDO_ID=TRF-...`) |
 
 ## Executar
 
@@ -25,6 +29,8 @@ make test caliper-pagamento
 | `make up caliper-pagamento` | Constrói a imagem, prepara as contas e completa seus saldos. |
 | `make test caliper-pagamento` | Libera o `cc_ibc` como remetente do `fabric-events`, recupera reservas anteriores, roda uma rodada completa e, ao sair (inclusive com falha), restaura só o `cc_transferencia`. Não repete a preparação. |
 | `make clean caliper-pagamento` | Remove configurações e agregados temporários de `.runtime/`. |
+| `make test caliper-smoke` | Conexão e identidade: 5 consultas `ConsultarConfig`. |
+| `make test caliper-smoke BENCH=consultas PEDIDO_ID=TRF-...` | `ConsultarPedido` a 1, 5 e 10 rps em um pedido existente. |
 
 Para repetir, altere os parâmetros e rode `make test` novamente. Repita `make up`
 se mudar o código, aumentar contas ou precisar completar saldo. Não há container
@@ -34,6 +40,16 @@ As ferramentas de `.tools/` precisam estar no PATH do terminal atual. A execuç�
 usa rede host no Linux, Fabric em `localhost:7012` e RPC EVM do observador XRPLEVM
 em `localhost:8545`. O canal IBC é descoberto pelo path do relayer; os certificados
 Fabric são montados somente para leitura.
+
+## Novo cenário
+
+Crie `caliper/<cenario>/` com `src/` e `test-params.json`. Opcionais:
+`src/connectors/<cenario>.js` (sem ele, o adaptador Fabric do Caliper),
+`src/benchmarks/<bench>.yaml`, `scripts/antes-rodada.sh` e `scripts/depois-rodada.sh`
+(no container, sob o `run.lock`), e `make/up.sh`, `make/test.sh` e `make/clean.sh`
+(no host). Sem eles, `up` só constrói a imagem, `test` roda o benchmark de mesmo
+nome e `clean` limpa `.runtime/`. Depois de mudar código, rode `make up` de novo
+para reconstruir a imagem.
 
 ## Parâmetros
 
@@ -131,8 +147,9 @@ O HTML é gerado pelo Caliper e mantém suas métricas independentemente dos
 seletores de `metrics`. TPS no HTML tem uma casa decimal: valores pequenos podem
 aparecer como `0.0`. Os JSONs preservam maior precisão.
 
-`make clean caliper-pagamento` remove apenas `.runtime/fabric.json`,
-`.runtime/pagamento.json`, `.runtime/test-params.json` e
+Cada cenário tem seus próprios `results/` e `.runtime/`.
+`make clean caliper-<cenario>` remove apenas `.runtime/fabric.json`,
+`.runtime/<cenario>.json`, `.runtime/test-params.json` e
 `.runtime/vazao-*-worker-*.json`. Preserva contas, chaves, reservas, bloqueios de
 envio, resultados e imagem Docker. Recusa a limpeza quando `run.lock` existe.
 Após limpar, basta um `make test caliper-pagamento` para executar nova rodada, se o ambiente e as contas estiverem preparados.

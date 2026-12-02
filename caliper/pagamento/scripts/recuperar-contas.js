@@ -4,9 +4,9 @@ const path = require('path');
 const { lerParametros } = require('../src/lib/parametros');
 const { lerContas, marcador } = require('../src/lib/contas');
 const { abrirFabric } = require('../src/lib/fabric');
-const { rpcEthereum } = require('../src/lib/rpc');
+const { rpcEthereum } = require('../../comum/src/lib/rpc');
 const { recuperarConta, recuperarReserva } = require('../src/lib/recuperacao');
-const { pastaFila } = require('../src/lib/fila-fabric');
+const { pastaFila } = require('../../comum/src/lib/fila-fabric');
 
 async function recuperarContas(workspace, opcoes = {}) {
   const { configs: config } = lerParametros(path.join(workspace, '.runtime'));

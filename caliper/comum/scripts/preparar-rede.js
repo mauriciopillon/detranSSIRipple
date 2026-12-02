@@ -27,16 +27,17 @@ function prepararRede(projeto, workspace, ambiente = process.env) {
   }
   new crypto.X509Certificate(fs.readFileSync(tlsPath));
 
-  const rede = JSON.parse(fs.readFileSync(path.join(workspace, 'src', 'configs', 'fabric.json'), 'utf8'));
+  const rede = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'configs', 'fabric.json'), 'utf8'));
   const identidade = rede.organizations[0].identities.certificates[0];
   identidade.clientPrivateKey.path = keyPath;
   identidade.clientSignedCert.path = certPath;
   const peer = rede.organizations[0].peers[0];
   peer.tlsCACerts.path = tlsPath;
   if (ambiente.PEER_ENDPOINT) peer.endpoint = ambiente.PEER_ENDPOINT;
-  if (ambiente.CALIPER_CENARIO === 'pagamento') {
-    rede.caliper.blockchain = path.join(workspace, 'src', 'connectors', 'pagamento.js');
-  }
+  // Cenario com conector proprio em src/connectors/<cenario>.js; sem ele, o
+  // adaptador Fabric do Caliper (peer-gateway).
+  const conector = path.join(workspace, 'src', 'connectors', `${path.basename(workspace)}.js`);
+  if (fs.existsSync(conector)) rede.caliper.blockchain = conector;
 
   const destino = path.join(workspace, '.runtime', 'fabric.json');
   fs.mkdirSync(path.dirname(destino), { recursive: true });
@@ -46,8 +47,8 @@ function prepararRede(projeto, workspace, ambiente = process.env) {
 
 if (require.main === module) {
   try {
-    const workspace = path.resolve(__dirname, '..');
-    const projeto = path.resolve(process.env.PROJETO || path.join(workspace, '..', '..'));
+    const workspace = path.resolve(process.argv[2] || '.');
+    const projeto = path.resolve(process.env.PROJETO || path.join(__dirname, '..', '..', '..'));
     console.log(`Configuracao gerada: ${prepararRede(projeto, workspace)}`);
   } catch (erro) {
     console.error(`Nao foi possivel preparar o Caliper: ${erro.message}`);

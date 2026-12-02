@@ -1,21 +1,9 @@
 // Resume apenas dados sanitizados do benchmark; nao consulta as chains.
 const fs = require('fs');
 const path = require('path');
-const { pastaResultados } = require('../src/lib/resultados');
+const { pastaResultados } = require('../../comum/src/lib/resultados');
 const { lerParametros } = require('../src/lib/parametros');
-
-function distribuicao(valores, metricas) {
-  const ordenados = valores.filter(Number.isFinite).sort((a, b) => a - b);
-  if (!ordenados.length) return null;
-  const percentil = (p) => ordenados[Math.max(0, Math.ceil(p * ordenados.length) - 1)];
-  const resultado = { amostras: ordenados.length };
-  if (metricas.mean) resultado.media = ordenados.reduce((soma, n) => soma + n, 0) / ordenados.length;
-  if (metricas.median) resultado.mediana = ordenados.length % 2 ? ordenados[(ordenados.length - 1) / 2]
-    : (ordenados[ordenados.length / 2 - 1] + ordenados[ordenados.length / 2]) / 2;
-  if (metricas.p95) resultado.p95 = percentil(0.95);
-  if (metricas.p99) resultado.p99 = percentil(0.99);
-  return resultado;
-}
+const { distribuicao } = require('../../comum/src/lib/estatistica');
 
 function resumir(registros, metricas, vazoes = []) {
   const resultado = { operacoes: registros.length };

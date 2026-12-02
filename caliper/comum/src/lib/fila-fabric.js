@@ -27,7 +27,8 @@ async function adquirirEnvio(workspace, registro, timeoutMs) {
           throw new Error('Envio Fabric anterior exige recuperacao.');
         }
       } catch (leitura) {
-        if (leitura.code !== 'ENOENT') throw leitura;
+        // ENOENT ou JSON incompleto: o dono acabou de criar a pasta e ainda grava owner.json.
+        if (leitura.code !== 'ENOENT' && !(leitura instanceof SyntaxError)) throw leitura;
       }
       if (performance.now() - inicio >= timeoutMs) throw new Error('Prazo de espera da fila Fabric excedido.');
       await esperar(25);

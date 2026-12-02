@@ -1,23 +1,32 @@
-.PHONY: up test clean caliper-pagamento
+# make up|test|clean caliper-<cenario>, a partir de caliper/.
+# Cenario = pasta com src/ (pagamento, smoke...). Ganchos opcionais no host em
+# <cenario>/make/{up,test,clean}.sh; sem gancho valem os passos comuns.
+CENARIO := $(patsubst caliper-%,%,$(filter caliper-%,$(MAKECMDGOALS)))
+CENARIOS := $(filter-out comum,$(patsubst %/src,%,$(wildcard */src)))
+BENCH ?= $(CENARIO)
+EXECUTAR := bash comum/scripts/executar.sh
 
-# Preparacao do Caliper; as chains e o relayer devem estar ativos.
-up:
-	@bash pagamento/scripts/executar.sh build
-	@bash pagamento/scripts/executar.sh preparar
-	@bash pagamento/scripts/financiar-contas.sh
+.PHONY: up test clean checar-cenario
 
-# Executa o benchmark usando o ambiente e as contas ja preparados.
-# O cc_ibc so envia direto durante a rodada; a saida sempre restaura.
-test:
-	@bash -c 'trap "bash pagamento/scripts/autorizar-pagamento.sh restaurar" EXIT; \
-		set -e; bash pagamento/scripts/autorizar-pagamento.sh liberar; \
-		bash pagamento/scripts/executar.sh pagamento'
+checar-cenario:
+	@test -n "$(filter $(CENARIO),$(CENARIOS))" || { \
+		echo "Use: make up|test|clean caliper-<cenario> ($(CENARIOS))" >&2; exit 1; }
 
-# Restaura os remetentes e limpa configuracoes geradas, preservando contas, reservas e resultados.
-clean:
-	@bash pagamento/scripts/autorizar-pagamento.sh restaurar
-	@bash pagamento/scripts/limpar.sh
+# Preparacao fora da medicao; as chains e os relayers devem estar ativos.
+up: checar-cenario
+	@$(EXECUTAR) build
+	@if [ -f $(CENARIO)/make/up.sh ]; then bash $(CENARIO)/make/up.sh; fi
 
-# Complemento dos comandos make up/test/clean caliper-pagamento.
-caliper-pagamento:
+# Rodada medida com o ambiente e os dados ja preparados (BENCH= escolhe o benchmark).
+test: checar-cenario
+	@if [ -f $(CENARIO)/make/test.sh ]; then BENCH=$(BENCH) bash $(CENARIO)/make/test.sh; \
+		else $(EXECUTAR) $(CENARIO) rodar $(BENCH); fi
+
+# Configuracoes geradas; preserva contas, reservas e resultados.
+clean: checar-cenario
+	@if [ -f $(CENARIO)/make/clean.sh ]; then bash $(CENARIO)/make/clean.sh; fi
+	@bash comum/scripts/limpar.sh $(CENARIO)
+
+# Complemento dos comandos make up/test/clean caliper-<cenario>.
+caliper-%:
 	@:

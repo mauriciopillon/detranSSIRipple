@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Executa o benchmark e amostra docker stats no host, sem montar o socket."""
+"""Executa o benchmark e amostra docker stats no host, sem montar o socket.
+
+Uso: monitorar-recursos.py <pasta do cenario> <benchmark> <comando...>
+"""
 import datetime
 import json
 import math
@@ -36,9 +39,9 @@ def validar_config(config):
         raise ValueError("resources.containers deve ser uma lista de nomes/IDs Docker")
 
 
-def coletar(config, parar, pasta, run, resumo):
+def coletar(config, parar, pasta, prefixo, resumo):
     comando = ["docker", "stats", "--no-stream", "--format", "{{json .}}", *config["containers"]]
-    with (pasta / f"pagamento-{run}-recursos.jsonl").open("x") as arquivo:
+    with (pasta / f"{prefixo}-recursos.jsonl").open("x") as arquivo:
         while not parar.is_set():
             inicio = time.monotonic()
             try:
@@ -71,7 +74,7 @@ def coletar(config, parar, pasta, run, resumo):
             parar.wait(max(0, config["intervalSeconds"] - (time.monotonic() - inicio)))
 
 
-def executar(workspace, comando):
+def executar(workspace, bench, comando):
     config = json.loads((workspace / "test-params.json").read_text())["metrics"]["resources"]
     validar_config(config)
     ambiente = os.environ.copy()
@@ -82,16 +85,13 @@ def executar(workspace, comando):
     pasta.mkdir(parents=True, exist_ok=False)
     ambiente["CALIPER_RESULTS_SUBDIR"] = nome
     print(f"Resultados: {pasta}", flush=True)
-    # Smoke e consultas usam a mesma organizacao, sem coleta de recursos.
-    if ambiente.get("CALIPER_CENARIO", "pagamento") != "pagamento":
-        config = {**config, "cpu": False, "memory": False}
     if not (config["cpu"] or config["memory"]):
         return subprocess.call(comando, env=ambiente)
     resumo = {"run": run, "interval_seconds": config["intervalSeconds"],
               "selecao": config["containers"], "inicio": time.time(),
               "erros_coleta": 0, "containers": {}}
     parar = threading.Event()
-    thread = threading.Thread(target=coletar, args=(config, parar, pasta, run, resumo))
+    thread = threading.Thread(target=coletar, args=(config, parar, pasta, f"{bench}-{run}", resumo))
     thread.start()
     try:
         return subprocess.call(comando, env=ambiente)
@@ -105,9 +105,9 @@ def executar(workspace, comando):
                     item[campo + "_media"] = item.pop(campo + "_soma") / item["amostras"]
         resumo["status"] = ("sem_amostras" if not resumo["containers"] else
                             "parcial" if resumo["erros_coleta"] else "ok")
-        (pasta / f"pagamento-{run}-recursos-summary.json").write_text(json.dumps(resumo, indent=2) + "\n")
+        (pasta / f"{bench}-{run}-recursos-summary.json").write_text(json.dumps(resumo, indent=2) + "\n")
         print(f'Recursos: {resumo["status"]}; {len(resumo["containers"])} container(s).', file=sys.stderr)
 
 
 if __name__ == "__main__":
-    sys.exit(executar(Path(__file__).resolve().parent.parent, sys.argv[1:]))
+    sys.exit(executar(Path(sys.argv[1]).resolve(), sys.argv[2], sys.argv[3:]))

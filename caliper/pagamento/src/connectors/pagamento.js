@@ -9,10 +9,10 @@ const { ConnectorBase, TxStatus, CaliperUtils } = require('@hyperledger/caliper-
 const { validarConfig, criarVP, acompanhar } = require('../lib/pagamento');
 const { abrirFabric } = require('../lib/fabric');
 const { lerContas, marcador, reservar, liberar } = require('../lib/contas');
-const { pastaResultados } = require('../lib/resultados');
-const { rpcEthereum } = require('../lib/rpc');
+const { pastaResultados } = require('../../../comum/src/lib/resultados');
+const { rpcEthereum } = require('../../../comum/src/lib/rpc');
 const { filtrarRegistro, atualizarVazao } = require('../lib/metricas');
-const { adquirirEnvio } = require('../lib/fila-fabric');
+const { adquirirEnvio } = require('../../../comum/src/lib/fila-fabric');
 
 
 class PagamentoConnector extends ConnectorBase {

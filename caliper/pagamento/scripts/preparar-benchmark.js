@@ -4,6 +4,7 @@ const path = require('path');
 const { getAddress } = require('ethers');
 const { lerParametros } = require('../src/lib/parametros');
 const { lerContas } = require('../src/lib/contas');
+const { monitoresTransacao } = require('../../comum/src/lib/monitores');
 
 function prepararBenchmark(workspace) {
   const parametros = lerParametros(workspace);
@@ -21,10 +22,11 @@ function prepararBenchmark(workspace) {
       rounds: [{
         label: 'pagamento-ate-ack',
         txNumber: config.txNumber,
-        rateControl: { type: 'src/rate-controllers/sequencial.js' },
+        rateControl: { type: '../comum/src/rate-controllers/sequencial.js' },
         workload: { module: 'src/workloads/pagamento.js' },
       }],
     },
+    ...monitoresTransacao(workspace),
   };
   for (const [nome, conteudo] of [['test-params.json', parametros], ['pagamento.json', benchmark]]) {
     fs.writeFileSync(path.join(workspace, '.runtime', nome), `${JSON.stringify(conteudo, null, 2)}\n`, { mode: 0o600 });

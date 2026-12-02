@@ -1,6 +1,0 @@
-node_modules/
-.runtime/*
-!.runtime/.gitkeep
-results/*
-!results/.gitkeep
-*.log

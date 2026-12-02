@@ -1,0 +1,110 @@
+// Etapas de um pedido de transferencia, como o front e a sua escuta fazem,
+// compartilhadas pelos conectores emissao e fluxo. Cada etapa grava
+// registro.<fase>_ms e, em erro, marca erro.fase (o conector grava erro_<fase>).
+const fs = require('fs');
+const path = require('path');
+const { performance } = require('perf_hooks');
+const { conectarFabric, submeter, avaliar } = require('./fabric');
+const { adquirirEnvio } = require('./fila-fabric');
+const { escutaAcks } = require('./acks');
+const { servicoCredenciais, provasDoPar } = require('./credenciais');
+
+function falha(codigo) {
+  const erro = new Error(codigo);
+  erro.codigo = codigo;
+  return erro;
+}
+
+async function medir(registro, fase, fn) {
+  const inicio = performance.now();
+  try {
+    return await fn();
+  } catch (erro) {
+    if (!erro.fase) erro.fase = fase;
+    throw erro;
+  } finally {
+    registro[`${fase}_ms`] = performance.now() - inicio;
+  }
+}
+
+// Conexao do worker: gateway, cc_transferencia, configuracao do processo
+// (portas e canais), escuta dos acks e servico de credenciais.
+async function abrirContexto(workspace, config) {
+  const rede = JSON.parse(fs.readFileSync(path.join(workspace, '.runtime', 'fabric.json'), 'utf8'));
+  const fabric = conectarFabric(rede, config.timeoutMs);
+  const contrato = fabric.contrato('cc_transferencia');
+  const processo = await avaliar(contrato, 'ConsultarConfig', []);
+  for (const canal of [processo.canalPagamento, processo.canalEmissao]) {
+    if (!/^channel-\d+$/.test(canal || '')) throw new Error('Canais de pagamento e emissao nao configurados.');
+  }
+  const acks = await escutaAcks(fabric, config.consultaAckMs);
+  return {
+    fabric, contrato, processo, acks,
+    servico: servicoCredenciais(config.servicoUrl, config.timeoutMs),
+    fechar() { acks.fechar(); fabric.fechar(); },
+  };
+}
+
+// Funcoes que enviam pacote IBC: um envio por canal de cada vez (a sequencia
+// do canal entraria em conflito MVCC), como no cenario pagamento.
+async function enviarPeloCanal(ctx, canal, fila, fase, funcao, argumentos, registro) {
+  const envio = await medir(registro, `fila_${fila}`, () => adquirirEnvio(ctx.workspace,
+    { run: ctx.runId, worker: ctx.worker, canal }, ctx.config.filaTimeoutMs));
+  try {
+    return await medir(registro, fase, () => submeter(ctx.contrato, funcao, argumentos));
+  } finally {
+    envio.liberar();
+  }
+}
+
+async function esperarAck(ctx, fase, porta, canal, sequencia, registro) {
+  await medir(registro, fase, async () => {
+    const ack = await ctx.acks.esperar(porta, canal, sequencia, ctx.config.ackTimeoutMs);
+    registro[`consultas_${fase}`] = ack.consultas;
+    if (ack.estado !== 'ACK') throw falha(ack.estado === 'TIMEOUT' ? `TIMEOUT_${fase.toUpperCase()}` : 'PRAZO_LOCAL');
+  });
+}
+
+const lerPedido = (ctx, pedidoID) => avaliar(ctx.contrato, 'ConsultarPedido', [pedidoID]);
+
+// AuthN/Z: provas das carteiras e SolicitarTransferencia; devolve o id do pedido.
+async function autorizar(ctx, par, registro) {
+  const provas = await medir(registro, 'provas', () => provasDoPar(ctx.servico, par));
+  const resposta = await medir(registro, 'solicitar', () => submeter(ctx.contrato, 'SolicitarTransferencia', [
+    par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, ctx.config.valorVeiculo,
+  ]));
+  return Buffer.from(resposta).toString('utf8');
+}
+
+// Pagamento: VP assinada pela carteira do comprador, EnviarPagamento e ack da XRPLEVM.
+async function pagar(ctx, par, pedidoID, registro) {
+  const vp = await medir(registro, 'vp', async () => {
+    const pedido = await lerPedido(ctx, pedidoID);
+    const pago = await ctx.servico.pagar(par.comprador.nome, pedido.idPagamento, pedido.contaXRPLOrigem, pedido.valorVeiculo);
+    return pago.vp;
+  });
+  const { portaPagamento, canalPagamento } = ctx.processo;
+  await enviarPeloCanal(ctx, canalPagamento, 'pagamento', 'enviar', 'EnviarPagamento',
+    [pedidoID, JSON.stringify(vp)], registro);
+  const { seqPagamento } = await lerPedido(ctx, pedidoID);
+  await esperarAck(ctx, 'ack_pagamento', portaPagamento, canalPagamento, seqPagamento, registro);
+}
+
+// Execucao, como a escuta do front: RegistrarPagamento (envia o pedido de
+// emissao), ack do DetranEmissor (CRLV emitida) e ConcluirTransferencia.
+// Timeout do pacote conta como falha (sem ReenviarEmissao).
+async function executar(ctx, pedidoID, registro) {
+  const { portaEmissao, canalEmissao } = ctx.processo;
+  const resposta = JSON.parse(Buffer.from(await enviarPeloCanal(ctx, canalEmissao, 'emissao', 'registrar',
+    'RegistrarPagamento', [pedidoID], registro)).toString('utf8'));
+  if (!resposta.pago) {
+    const erro = falha(`PAGAMENTO_${resposta.status}`);
+    erro.fase = 'registrar';
+    throw erro;
+  }
+  const { seqEmissao } = await lerPedido(ctx, pedidoID);
+  await esperarAck(ctx, 'emissao', portaEmissao, canalEmissao, seqEmissao, registro);
+  await medir(registro, 'concluir', () => submeter(ctx.contrato, 'ConcluirTransferencia', [pedidoID]));
+}
+
+module.exports = { abrirContexto, autorizar, pagar, executar };

@@ -1,4 +1,5 @@
 # Usa a mesma abordagem dos servicos do Detran: Linux, portas do host.
+# Uma imagem para todos os cenarios; os volumes sao os do cenario da rodada.
 name: detran-caliper
 
 services:
@@ -18,6 +19,7 @@ services:
       FABRIC_CHANNEL: ${FABRIC_CHANNEL:-}
       CALIPER_RUN_ID: ${CALIPER_RUN_ID:-}
       CALIPER_RESULTS_SUBDIR: ${CALIPER_RESULTS_SUBDIR:-}
+      CALIPER_PUSHGATEWAY: ${CALIPER_PUSHGATEWAY-http://127.0.0.1:9191}
     volumes:
       - type: bind
         source: ${PROJETO:?PROJETO nao definido}/fabric/network
@@ -31,11 +33,11 @@ services:
         read_only: true
         bind:
           create_host_path: false
-      - ../.runtime:/opt/caliper/.runtime
-      - ../results:/opt/caliper/results
+      - ../${CALIPER_CENARIO:?CALIPER_CENARIO nao definido}/.runtime:/opt/caliper/${CALIPER_CENARIO}/.runtime
+      - ../${CALIPER_CENARIO}/results:/opt/caliper/${CALIPER_CENARIO}/results
       - type: bind
-        source: ../test-params.json
-        target: /opt/caliper/test-params.json
+        source: ../${CALIPER_CENARIO}/test-params.json
+        target: /opt/caliper/${CALIPER_CENARIO}/test-params.json
         read_only: true
         bind:
           create_host_path: false

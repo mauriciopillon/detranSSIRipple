@@ -1,0 +1,10 @@
+{
+  "metrics": {
+    "resources": {
+      "cpu": false,
+      "memory": false,
+      "intervalSeconds": 2,
+      "containers": []
+    }
+  }
+}

@@ -1,7 +1,0 @@
-**
-!package.json
-!package-lock.json
-!src/**
-!scripts/**
-!docker/Dockerfile
-!test-params.json
