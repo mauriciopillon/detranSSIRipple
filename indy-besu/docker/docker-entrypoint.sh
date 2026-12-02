@@ -64,7 +64,10 @@ iniciar_no() {
 		--p2p-port=30303 \
 		--host-allowlist=* \
 		--min-gas-price=0 \
-		--revert-reason-enabled
+		--revert-reason-enabled \
+		--metrics-enabled \
+		--metrics-host=0.0.0.0 \
+		--metrics-port=9545
 }
 
 case "${1:-no}" in

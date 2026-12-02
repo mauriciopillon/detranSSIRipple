@@ -50,6 +50,7 @@ services:
       - "${XRPLEVM_GRPC_PORT:-9091}:9090"
       - "${XRPLEVM_EVM_PORT:-8545}:8545"
       - "${XRPLEVM_WS_PORT:-8546}:8546"
+      - "127.0.0.1:${XRPLEVM_METRICAS_PORT:-26660}:26660"
     volumes:
       - ../scripts:/detran/scripts:ro
       - observador:/app/.exrpd
@@ -59,6 +60,8 @@ services:
     environment:
       <<: *ambiente
       PAPEL: validador-0
+    ports:
+      - "127.0.0.1:${XRPLEVM_V0_METRICAS_PORT:-26661}:26660"
     volumes:
       - ../scripts:/detran/scripts:ro
       - validador-0:/app/.exrpd
@@ -68,6 +71,8 @@ services:
     environment:
       <<: *ambiente
       PAPEL: validador-1
+    ports:
+      - "127.0.0.1:${XRPLEVM_V1_METRICAS_PORT:-26662}:26660"
     volumes:
       - ../scripts:/detran/scripts:ro
       - validador-1:/app/.exrpd
@@ -77,6 +82,8 @@ services:
     environment:
       <<: *ambiente
       PAPEL: validador-2
+    ports:
+      - "127.0.0.1:${XRPLEVM_V2_METRICAS_PORT:-26663}:26660"
     volumes:
       - ../scripts:/detran/scripts:ro
       - validador-2:/app/.exrpd
@@ -86,6 +93,8 @@ services:
     environment:
       <<: *ambiente
       PAPEL: validador-3
+    ports:
+      - "127.0.0.1:${XRPLEVM_V3_METRICAS_PORT:-26664}:26660"
     volumes:
       - ../scripts:/detran/scripts:ro
       - validador-3:/app/.exrpd

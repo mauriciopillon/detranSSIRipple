@@ -10,11 +10,13 @@ rede:
   request_timeout: 4
   epoch: 30000
 
-# portas no host do no 0 (os demais so na rede interna do compose)
+# portas no host do no 0 (os demais so na rede interna do compose, exceto as metricas)
 portas:
   rpc_http: 8645
   rpc_ws: 8646
   p2p: 30304
+  # metricas Prometheus: no i em metricas + i, publicadas so em 127.0.0.1
+  metricas: 9561
 
 # conta pre-fundada no genesis, chave fixa de desenvolvimento
 relayer:

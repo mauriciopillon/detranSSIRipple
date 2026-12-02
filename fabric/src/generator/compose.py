@@ -51,6 +51,16 @@ class ComposeGenerator:
             return {}
         return {'ports': [f"{p}:{p}" for p in port_pairs]}
 
+    def _operations(self, prefixo, node):
+        """Servico operations com metricas Prometheus quando o no define
+        operations_port: o ambiente do servico e a porta publicada so em
+        127.0.0.1 (o Prometheus da observabilidade roda na rede do host)."""
+        porta = node.get('operations_port')
+        if not porta:
+            return [], []
+        ambiente = [f"{prefixo}_OPERATIONS_LISTENADDRESS=0.0.0.0:{porta}", f"{prefixo}_METRICS_PROVIDER=prometheus"]
+        return ambiente, ([] if self.macvlan else [f"127.0.0.1:{porta}:{porta}"])
+
     def _build_extra_hosts(self):
         """
         Retorna um dict {hostname: ip} para todos os nós cujo campo `machine`
@@ -209,6 +219,7 @@ class ComposeGenerator:
                 continue
 
             full_name = f"{node['name']}.{domain}"
+            ops_env, ops_ports = self._operations("ORDERER", node)
             orderer_svc = {
                 'container_name': full_name,
                 'image': f"{img_prefix}/fabric-orderer:{fabric_version}",
@@ -231,6 +242,7 @@ class ComposeGenerator:
                     "ORDERER_ADMIN_TLS_ROOTCAS=[/var/hyperledger/orderer/tls/ca.crt]",
                     f"ORDERER_ADMIN_TLS_CLIENTROOTCAS=[/var/hyperledger/orderer/tls/ca.crt]",
                     f"ORDERER_ADMIN_LISTENADDRESS=0.0.0.0:{node['admin_port']}",  # porta para o comando osadmin
+                    *ops_env,
                 ],
                 'working_dir': '/root',
                 'command': 'orderer',
@@ -243,6 +255,8 @@ class ComposeGenerator:
                 **self._ports(node['port'], node['admin_port']),
                 'networks': self._service_networks(network_name, self.allocator.orderer_ip(node['name']))
             }
+            if ops_ports:
+                orderer_svc['ports'] = orderer_svc.get('ports', []) + ops_ports
             if extra_hosts:
                 orderer_svc['extra_hosts'] = [f"{host}:{ip}" for host, ip in extra_hosts.items()]
             services[full_name] = orderer_svc
@@ -264,6 +278,7 @@ class ComposeGenerator:
                     continue
 
                 p_full = f"{peer['name']}.{org['name']}.{domain}"
+                ops_env, ops_ports = self._operations("CORE", peer)
 
                 # configura o gossip bootstrap, um peer aponta para o proximo em "anel"
                 if len(peer_addresses) > 1:
@@ -291,6 +306,7 @@ class ComposeGenerator:
                         f"CORE_PEER_GOSSIP_BOOTSTRAP={bootstrap_peer}",  # peer vizinho para sincronizacao inicial
                         f"CORE_PEER_LOCALMSPID={org['msp_id']}",
                         "CORE_PEER_MSPCONFIGPATH=/etc/hyperledger/fabric/msp",
+                        *ops_env,
                     ],
                     'volumes': [
                         "/var/run/docker.sock:/host/var/run/docker.sock",  # permite que o peer gerencie containers do chaincode
@@ -303,6 +319,8 @@ class ComposeGenerator:
                     'networks': self._service_networks(network_name, self.allocator.peer_ip(org['name'], peer['name'])),
                     'command': 'peer node start'
                 }
+                if ops_ports:
+                    peer_svc['ports'] = peer_svc.get('ports', []) + ops_ports
                 if extra_hosts:
                     peer_svc['extra_hosts'] = [f"{host}:{ip}" for host, ip in extra_hosts.items()]
                 services[p_full] = peer_svc

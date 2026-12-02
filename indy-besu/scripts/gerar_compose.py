@@ -94,12 +94,18 @@ def gerar(cfg):
                 "retries": 120,
             },
         }
+        servico["ports"] = []
         if i == 0:
             servico["ports"] = [
                 f"{portas['rpc_http']}:8545",
                 f"{portas['rpc_ws']}:8546",
                 f"{portas['p2p']}:30303",
             ]
+        # metricas Prometheus de cada validador, so para o host local
+        if portas.get("metricas"):
+            servico["ports"].append(f"127.0.0.1:{int(portas['metricas']) + i}:9545")
+        if not servico["ports"]:
+            del servico["ports"]
         servicos[no] = servico
 
     return {"services": servicos, "volumes": {"rede": {}}}

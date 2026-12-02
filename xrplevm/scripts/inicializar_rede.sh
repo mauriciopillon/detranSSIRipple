@@ -107,6 +107,9 @@ for no in "${NOS[@]}"; do
   ajustar_toml "$home/config/config.toml" p2p addr_book_strict false
   ajustar_toml "$home/config/config.toml" p2p allow_duplicate_ip true
   ajustar_toml "$home/config/config.toml" rpc laddr '"tcp://0.0.0.0:26657"'
+  # metricas do CometBFT para o Prometheus da observabilidade
+  ajustar_toml "$home/config/config.toml" instrumentation prometheus true
+  ajustar_toml "$home/config/config.toml" instrumentation prometheus_listen_addr '":26660"'
   ativo=false; [[ "$no" != observador ]] || ativo=true
   ajustar_toml "$home/config/app.toml" json-rpc enable "$ativo"
   ajustar_toml "$home/config/app.toml" api enable "$ativo"

@@ -15,21 +15,25 @@ orderer:
       host: "orderer0.detran.com" 
       port: 7001
       admin_port: 7002
+      operations_port: 9451  # metricas Prometheus, publicada so em 127.0.0.1
 
     - name: "orderer1"
       host: "orderer1.detran.com"
       port: 7003
       admin_port: 7004
+      operations_port: 9452  # metricas Prometheus, publicada so em 127.0.0.1
 
     - name: "orderer2"
       host: "orderer2.detran.com"
       port: 7005
       admin_port: 7006
+      operations_port: 9453  # metricas Prometheus, publicada so em 127.0.0.1
        
     - name: "orderer3"
       host: "orderer3.detran.com"
       port: 7007
       admin_port: 7008
+      operations_port: 9454  # metricas Prometheus, publicada so em 127.0.0.1
   ca:
     name: "ca-orderer"
     host: "ca.orderer.detran.com" 
@@ -47,6 +51,7 @@ organizations:
         host: "peer0.detran.detran.com"
         port: 7012
         chaincode_port: 7013
+        operations_port: 9455  # metricas Prometheus, publicada so em 127.0.0.1
         
 channels:
   - name: "detran-channel"

@@ -1,0 +1,60 @@
+# Observabilidade do Detran: Prometheus, Pushgateway (metricas do Caliper ao
+# vivo) e recursos (CPU e memoria de todos os containers, tambem fora das
+# rodadas). Rede do host e tudo em 127.0.0.1, como o Caliper e o front: os
+# alvos sao as portas de metricas que cada rede publica so para o host local.
+# Sobe e desce independente das redes (make up-observabilidade).
+name: detran-observabilidade
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    container_name: detran_prometheus
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENCAO:-15d}
+      - --web.listen-address=127.0.0.1:${PROMETHEUS_PORT:-9190}
+    volumes:
+      - ./.runtime/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:${PROMETHEUS_PORT:-9190}/-/ready"]
+      interval: 2s
+      retries: 30
+
+  pushgateway:
+    image: prom/pushgateway:v1.11.1
+    container_name: detran_pushgateway
+    network_mode: host
+    command:
+      - --web.listen-address=127.0.0.1:${PUSHGATEWAY_PORT:-9191}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:${PUSHGATEWAY_PORT:-9191}/-/ready"]
+      interval: 2s
+      retries: 30
+
+  # CPU e memoria por container (no lugar do cAdvisor, que nao identifica os
+  # containers com o image store do containerd do Docker 29). So leitura do
+  # socket do Docker e do cgroup; usuario nobody no grupo do socket.
+  recursos:
+    image: python:3.12.11-slim-bookworm
+    container_name: detran_recursos
+    network_mode: host
+    user: "65534:65534"
+    group_add:
+      - "${DOCKER_GID:?DOCKER_GID nao definido}"
+    command: ["python", "-u", "/app/recursos.py"]
+    environment:
+      RECURSOS_PORTA: ${RECURSOS_PORT:-8180}
+    volumes:
+      - ./recursos/recursos.py:/app/recursos.py:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,urllib.request;urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"RECURSOS_PORTA\"]}/healthz',timeout=2)"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  prometheus:

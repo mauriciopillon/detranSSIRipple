@@ -1,7 +1,7 @@
 .PHONY: env ferramentas up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
-	up-front down-front \
+	up-front down-front up-observabilidade down-observabilidade \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
@@ -71,8 +71,22 @@ SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell
 
 # ----------------------------- Front -----------------------------
 FRONT_PORT=50000
+# desligada nos benchmarks de emissao e fluxo (caliper/comum/scripts/front-sem-escuta.sh)
+FRONT_ESCUTA ?= ligada
 FRONT_COMPOSE=PROJETO=$(CURDIR) FRONT_UID=$(shell id -u) FRONT_GID=$(shell id -g) FRONT_PORT=$(FRONT_PORT) \
+	PROMETHEUS_URL=http://127.0.0.1:$(PROMETHEUS_PORT) FRONT_ESCUTA=$(FRONT_ESCUTA) \
 	docker compose -f frontend/docker-compose.yml
+
+# ------------------------ Observabilidade ------------------------
+# Prometheus, Pushgateway e recursos (CPU/memoria por container) na rede do
+# host, so em 127.0.0.1
+# (9090 e 9091 ficam com o Prometheus do mca e o gRPC da XRPLEVM no servidor)
+PROMETHEUS_PORT=9190
+PUSHGATEWAY_PORT=9191
+RECURSOS_PORT=8180
+OBS_ENV=PROMETHEUS_PORT=$(PROMETHEUS_PORT) PUSHGATEWAY_PORT=$(PUSHGATEWAY_PORT) RECURSOS_PORT=$(RECURSOS_PORT) \
+	DOCKER_GID=$(shell stat -c %g /var/run/docker.sock)
+OBS_COMPOSE=$(OBS_ENV) docker compose -f observabilidade/docker-compose.yml
 
 # ----------------------------- Testes -----------------------------
 # scripts de teste com as redes no ar
@@ -318,10 +332,23 @@ logs-oraculo:
 # ========================== Front =========================
 up-front:
 	@$(FRONT_COMPOSE) up --detach --build --wait --wait-timeout 90
-	@echo "Front disponivel em http://localhost:$(FRONT_PORT)"
+	@echo "Front disponivel em http://localhost:$(FRONT_PORT) (dashboard em /dashboard)"
 
 down-front:
 	@$(FRONT_COMPOSE) down
+
+
+# ===================== Observabilidade ====================
+# alvos gerados da configuracao das redes; os que estiverem fora do ar so
+# aparecem DOWN no Prometheus. O historico fica no volume (down -v apaga).
+up-observabilidade: $(VENV_OK)
+	@$(OBS_ENV) $(PY) observabilidade/scripts/gerar_prometheus.py
+	@$(OBS_COMPOSE) up --detach --wait --wait-timeout 90
+	@$(OBS_COMPOSE) kill -s SIGHUP prometheus >/dev/null 2>&1  # recarrega os alvos gerados
+	@echo "Prometheus em http://127.0.0.1:$(PROMETHEUS_PORT), Pushgateway em :$(PUSHGATEWAY_PORT), recursos em :$(RECURSOS_PORT)"
+
+down-observabilidade:
+	@$(OBS_COMPOSE) down
 
 
 # ========================== Testes ==========================
