@@ -1,0 +1,32 @@
+{
+  "name": "Detran Fabric",
+  "version": "2.0.0",
+  "caliper": {"blockchain": "fabric", "sutOptions": {"mutualTls": false}},
+  "channels": [
+    {"channelName": "detran-channel", "contracts": [{"id": "cc_transferencia"}, {"id": "cc_ibc"}]}
+  ],
+  "organizations": [
+    {
+      "mspid": "DetranMSP",
+      "identities": {
+        "certificates": [
+          {
+            "name": "svc-detran",
+            "clientPrivateKey": {"path": "__CHAVE__"},
+            "clientSignedCert": {"path": "__CERTIFICADO__"}
+          }
+        ]
+      },
+      "peers": [
+        {
+          "endpoint": "localhost:7012",
+          "tlsCACerts": {"path": "__TLS_CA__"},
+          "grpcOptions": {
+            "grpc.ssl_target_name_override": "peer0.Detran.detran.com",
+            "grpc.default_authority": "peer0.Detran.detran.com"
+          }
+        }
+      ]
+    }
+  ]
+}

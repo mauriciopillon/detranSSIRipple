@@ -1,0 +1,39 @@
+{
+  "configs": {
+    "txNumber": 10,
+    "workers": 5,
+    "accounts": 10,
+    "receiver": null,
+    "initialBalanceXrp": "1000",
+    "rpcUrl": "http://127.0.0.1:8545",
+    "chainId": 1450001,
+    "amountXrp": "1",
+    "gasLimit": 60000,
+    "ibcTimeoutSeconds": 3600,
+    "ackTimeoutSeconds": 180,
+    "fabricQueueTimeoutSeconds": 180,
+    "pollIntervalMs": 2000,
+    "rpcTimeoutMs": 15000
+  },
+  "metrics": {
+    "preparationLatency": true,
+    "fabricQueueLatency": true,
+    "fabricCommitLatency": true,
+    "ackLatency": true,
+    "throughput": true,
+    "paymentResults": true,
+    "gasUsed": true,
+    "ackQueryCount": true,
+    "identifiers": true,
+    "mean": true,
+    "median": true,
+    "p95": true,
+    "p99": true,
+    "resources": {
+      "cpu": true,
+      "memory": true,
+      "intervalSeconds": 2,
+      "containers": []
+    }
+  }
+}

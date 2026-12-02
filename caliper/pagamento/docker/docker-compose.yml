@@ -1,0 +1,41 @@
+# Usa a mesma abordagem dos servicos do Detran: Linux, portas do host.
+name: detran-caliper
+
+services:
+  caliper:
+    image: detran-caliper:local
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    network_mode: host
+    user: "${CALIPER_UID:-1000}:${CALIPER_GID:-1000}"
+    init: true
+    environment:
+      PROJETO: /projeto
+      HOME: /tmp
+      PEER_ENDPOINT: ${PEER_ENDPOINT:-localhost:7012}
+      PEDIDO_ID: ${PEDIDO_ID:-}
+      FABRIC_CHANNEL: ${FABRIC_CHANNEL:-}
+      CALIPER_RUN_ID: ${CALIPER_RUN_ID:-}
+      CALIPER_RESULTS_SUBDIR: ${CALIPER_RESULTS_SUBDIR:-}
+    volumes:
+      - type: bind
+        source: ${PROJETO:?PROJETO nao definido}/fabric/network
+        target: /projeto/fabric/network
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PROJETO}/src_codes/xrplevm-module/config
+        target: /projeto/src_codes/xrplevm-module/config
+        read_only: true
+        bind:
+          create_host_path: false
+      - ../.runtime:/opt/caliper/.runtime
+      - ../results:/opt/caliper/results
+      - type: bind
+        source: ../test-params.json
+        target: /opt/caliper/test-params.json
+        read_only: true
+        bind:
+          create_host_path: false

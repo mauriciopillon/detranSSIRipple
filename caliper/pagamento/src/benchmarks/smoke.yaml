@@ -1,0 +1,15 @@
+# Primeira verificacao: 5 consultas de configuracao, sem gravar no ledger.
+test:
+  name: detran-smoke
+  description: Conexao e identidade no cc_transferencia
+  workers:
+    number: 1
+  rounds:
+    - label: consultar-configuracao
+      txNumber: 5
+      rateControl:
+        type: fixed-rate
+        opts:
+          tps: 1
+      workload:
+        module: src/workloads/consultar-config.js

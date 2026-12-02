@@ -1,0 +1,17 @@
+{
+  "name": "detran-caliper",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Benchmarks do Detran com Hyperledger Caliper",
+  "engines": {"node": ">=22", "npm": ">=11.5.1"},
+  "scripts": {
+    "preparar-rede": "node scripts/preparar-rede.js"
+  },
+  "dependencies": {
+    "@hyperledger/caliper-cli": "0.7.1",
+    "@hyperledger/caliper-core": "0.7.1",
+    "@hyperledger/fabric-gateway": "1.7.1",
+    "@grpc/grpc-js": "1.13.4",
+    "ethers": "6.15.0"
+  }
+}

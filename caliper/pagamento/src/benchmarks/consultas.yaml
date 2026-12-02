@@ -1,0 +1,31 @@
+# Taxas oferecidas agregadas de leitura, nao pagamentos/s ou commits/s.
+test:
+  name: detran-consultas
+  description: Consulta de um pedido ja existente no Fabric
+  workers:
+    number: 1
+  rounds:
+    - label: consultar-pedido-1-rps
+      txDuration: 30
+      rateControl:
+        type: fixed-rate
+        opts:
+          tps: 1
+      workload:
+        module: src/workloads/consultar-pedido.js
+    - label: consultar-pedido-5-rps
+      txDuration: 30
+      rateControl:
+        type: fixed-rate
+        opts:
+          tps: 5
+      workload:
+        module: src/workloads/consultar-pedido.js
+    - label: consultar-pedido-10-rps
+      txDuration: 30
+      rateControl:
+        type: fixed-rate
+        opts:
+          tps: 10
+      workload:
+        module: src/workloads/consultar-pedido.js
