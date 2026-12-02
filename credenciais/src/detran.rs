@@ -38,8 +38,9 @@ const SEED_DETRAN: &str = "000000000000000000000000Detran01";
 const VERSAO_SCHEMA: &str = "1.0";
 const TAG_CRED_DEF: &str = "detran";
 const TAG_REV_REG: &str = "r1";
-// credenciais por registro de revogacao (tamanho do tails)
-const MAX_CRED_NUM: u32 = 100;
+// credenciais por registro de revogacao (tamanho do tails, ~257 KB); vale para
+// registros novos, o ja publicado guarda a capacidade com que foi criado
+const MAX_CRED_NUM: u32 = 1000;
 
 // schemas do Detran: nome e atributos minimos (validade em AAAAMMDD)
 pub const SCHEMAS: [(&str, [&str; 3]); 2] = [
@@ -352,9 +353,11 @@ pub fn emitir(
     }
 
     let indice = art.emitidas.len() as u32 + 1;
-    if indice > MAX_CRED_NUM {
+    let RevocationRegistryDefinition::RevocationRegistryDefinitionV1(def) = &art.rev_reg_def;
+    let capacidade = def.value.max_cred_num;
+    if indice > capacidade {
         return Err(format!(
-            "registro de revogacao de {tipo} cheio ({MAX_CRED_NUM})"
+            "registro de revogacao de {tipo} cheio ({capacidade})"
         ));
     }
 
