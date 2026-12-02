@@ -2,7 +2,7 @@
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
 	up-front down-front up-observabilidade down-observabilidade up-recursos down-recursos \
-	baia-configurar baia-limpar baia-mostrar up-baia-indy up-baia-oraculo down-baia-indy up-baia-xrplevm \
+	baia-configurar baia-limpar baia-mostrar baia-checar baia-checar-portas up-baia-indy up-baia-oraculo down-baia-indy up-baia-xrplevm \
 	baia-autorizar-fabric down-baia-xrplevm up-baia-fabric up-baia-fim down-baia-fabric channel-pagamento-handshake \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
@@ -399,13 +399,16 @@ down-recursos:
 #   3 fabric:  make up-baia-fabric
 #   4 xrplevm: make baia-autorizar-fabric  e  indy: make up-baia-oraculo
 #   5 fabric:  make up-baia-fim
-# Antes, em cada maquina: make baia-configurar HOST_INDY=... HOST_XRPLEVM=... EXPOR_BIND=...
+# Antes, em cada maquina: make baia-configurar BAIA_PAPEL=... HOST_INDY=... HOST_XRPLEVM=... EXPOR_BIND=...
 CLIENT_FABRIC ?= fabric-msp-0
+# papel desta maquina na baia: fabric, indy ou xrplevm (baia-checar)
+BAIA_PAPEL ?=
+export BAIA_PAPEL
 REDE_FABRIC = DetranNetwork_net
 
 baia-configurar:
-	@printf 'HOST_INDY ?= %s\nHOST_XRPLEVM ?= %s\nEXPOR_BIND ?= %s\n' \
-		"$(HOST_INDY)" "$(HOST_XRPLEVM)" "$(EXPOR_BIND)" >$(BAIA_ENV)
+	@printf 'BAIA_PAPEL ?= %s\nHOST_INDY ?= %s\nHOST_XRPLEVM ?= %s\nEXPOR_BIND ?= %s\n' \
+		"$(BAIA_PAPEL)" "$(HOST_INDY)" "$(HOST_XRPLEVM)" "$(EXPOR_BIND)" >$(BAIA_ENV)
 	@echo "Gravado em $(BAIA_ENV):"; cat $(BAIA_ENV)
 
 baia-limpar:
@@ -413,8 +416,16 @@ baia-limpar:
 	@echo "Sem $(BAIA_ENV): enderecos locais (127.0.0.1)."
 
 baia-mostrar:
-	@echo "HOST_INDY=$(HOST_INDY) HOST_XRPLEVM=$(HOST_XRPLEVM) EXPOR_BIND=$(EXPOR_BIND)"
+	@echo "BAIA_PAPEL=$(BAIA_PAPEL) HOST_INDY=$(HOST_INDY) HOST_XRPLEVM=$(HOST_XRPLEVM) EXPOR_BIND=$(EXPOR_BIND)"
 	@echo "INDY_RPC=$(INDY_RPC) SERVICO=$(SERVICO) XRPLEVM_RPC=$(XRPLEVM_RPC) XRPLEVM_COMET=$(XRPLEVM_COMET)"
+
+# antes de subir: docker, relogio e as portas desta maquina livres
+baia-checar-portas:
+	@scripts/baia_checar.sh portas
+
+# com as outras maquinas no ar: os servicos delas respondem daqui
+baia-checar: env
+	@scripts/baia_checar.sh servicos
 
 # ---- maquina da Indy: indy_besu, servico (e o oraculo, depois do passo 3)
 # a rede Docker do Fabric nao existe aqui: o compose do servico usa uma vazia
