@@ -1,7 +1,9 @@
 .PHONY: env ferramentas up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
-	up-front down-front up-observabilidade down-observabilidade \
+	up-front down-front up-observabilidade down-observabilidade up-recursos down-recursos \
+	baia-configurar baia-limpar baia-mostrar up-baia-indy up-baia-oraculo down-baia-indy up-baia-xrplevm \
+	baia-autorizar-fabric down-baia-xrplevm up-baia-fabric up-baia-fim down-baia-fabric channel-pagamento-handshake \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
@@ -181,10 +183,14 @@ channel-emissao:
 # pagamento: porta fabric-events do cc_ibc (remetente cc_transferencia), handshake
 # XRPLEVM <-> Fabric (home relayer/home/xrpl_fabric) e autorizacao do client do
 # Fabric na XRPLEVM por governanca (depois do up-xrplevm e do up-fabric)
-channel-pagamento: build-relayer gen-fabric-config
+channel-pagamento: channel-pagamento-handshake
+	@xrplevm/scripts/autorizar_client_fabric.sh
+
+# porta e handshake (maquina do Fabric); na baia, a autorizacao do client roda
+# na maquina da XRPLEVM (make baia-autorizar-fabric)
+channel-pagamento-handshake: build-relayer gen-fabric-config
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["fabric-events","$(REMETENTES)"]}'
 	@$(RELAYER_DIR)/scripts/xrpl_fabric/handshake.sh
-	@xrplevm/scripts/autorizar_client_fabric.sh
 
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
@@ -375,6 +381,83 @@ up-observabilidade: $(VENV_OK)
 
 down-observabilidade:
 	@$(OBS_COMPOSE) down
+
+
+# ===================== Babitonga ====================
+# so o coletor de CPU/memoria, nas maquinas sem o Prometheus (baia)
+up-recursos:
+	@$(OBS_COMPOSE) up --detach --wait recursos
+
+down-recursos:
+	@$(OBS_COMPOSE) rm --stop --force recursos
+
+# Maquina 1: Fabric, caliper, Relayers, front e observalidade 
+# Maquina 2: Indy-besu, servico de credenciais, oraculo 
+# Maquina 3: xrplevm
+#   1 indy:    make up-baia-indy
+#   2 xrplevm: make up-baia-xrplevm
+#   3 fabric:  make up-baia-fabric
+#   4 xrplevm: make baia-autorizar-fabric  e  indy: make up-baia-oraculo
+#   5 fabric:  make up-baia-fim
+# Antes, em cada maquina: make baia-configurar HOST_INDY=... HOST_XRPLEVM=... EXPOR_BIND=...
+CLIENT_FABRIC ?= fabric-msp-0
+REDE_FABRIC = DetranNetwork_net
+
+baia-configurar:
+	@printf 'HOST_INDY ?= %s\nHOST_XRPLEVM ?= %s\nEXPOR_BIND ?= %s\n' \
+		"$(HOST_INDY)" "$(HOST_XRPLEVM)" "$(EXPOR_BIND)" >$(BAIA_ENV)
+	@echo "Gravado em $(BAIA_ENV):"; cat $(BAIA_ENV)
+
+baia-limpar:
+	@rm -f -- $(BAIA_ENV)
+	@echo "Sem $(BAIA_ENV): enderecos locais (127.0.0.1)."
+
+baia-mostrar:
+	@echo "HOST_INDY=$(HOST_INDY) HOST_XRPLEVM=$(HOST_XRPLEVM) EXPOR_BIND=$(EXPOR_BIND)"
+	@echo "INDY_RPC=$(INDY_RPC) SERVICO=$(SERVICO) XRPLEVM_RPC=$(XRPLEVM_RPC) XRPLEVM_COMET=$(XRPLEVM_COMET)"
+
+# ---- maquina da Indy: indy_besu, servico (e o oraculo, depois do passo 3)
+# a rede Docker do Fabric nao existe aqui: o compose do servico usa uma vazia
+up-baia-indy: env
+	@docker network inspect $(REDE_FABRIC) >/dev/null 2>&1 || docker network create $(REDE_FABRIC) >/dev/null
+	@$(MAKE) --no-print-directory up-indy up-servico up-recursos
+	@echo "Proximo: make up-baia-xrplevm na maquina da XRPLEVM (passo 2)."
+
+up-baia-oraculo: env
+	@$(MAKE) --no-print-directory up-oraculo
+	@echo "Proximo (depois do baia-autorizar-fabric): make up-baia-fim na maquina do Fabric (passo 5)."
+
+down-baia-indy:
+	@$(MAKE) --no-print-directory down-oraculo down-servico down-indy down-recursos
+	@docker network rm $(REDE_FABRIC) >/dev/null 2>&1 || true
+
+# ---- maquina da XRPLEVM
+up-baia-xrplevm: env
+	@$(MAKE) --no-print-directory up-xrplevm up-recursos
+	@echo "Proximo: make up-baia-fabric na maquina do Fabric (passo 3)."
+
+baia-autorizar-fabric:
+	@xrplevm/scripts/autorizar_client_fabric.sh $(CLIENT_FABRIC)
+	@echo "Proximo: make up-baia-oraculo na maquina da Indy e make up-baia-fim na do Fabric."
+
+down-baia-xrplevm:
+	@$(MAKE) --no-print-directory down-xrplevm down-recursos
+
+# ---- maquina do Fabric: rede, contratos na Indy, canais, depois cadastro, relayers e front
+up-baia-fabric: env
+	@$(MAKE) --no-print-directory up-fabric indy-deploy-ibc indy-deploy-fabric-msp handshake-fabric-indy \
+		indy-deploy-emissor channel-emissao channel-pagamento-handshake
+	@client="$$($(RELAYER_DIR)/build/yrly --home $(RELAYER_DIR)/home/xrpl_fabric paths list --json | \
+		jq -r '.["xrplevm-a-fabric-pagamento"].src["client-id"]')"; \
+	echo "Proximo (passo 4): make baia-autorizar-fabric CLIENT_FABRIC=$$client na maquina da XRPLEVM"; \
+	echo "                   e make up-baia-oraculo na maquina da Indy."
+
+up-baia-fim:
+	@$(MAKE) --no-print-directory configurar-processo cadastro-inicial up-relayer up-relayer-pagamento \
+		up-front up-observabilidade
+
+down-baia-fabric:
+	@$(MAKE) --no-print-directory down-observabilidade down-front down-relayer down-fabric
 
 
 # ========================== Testes ==========================

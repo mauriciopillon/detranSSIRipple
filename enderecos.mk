@@ -6,6 +6,12 @@
 # Incluido pelo Makefile da raiz e pelo caliper/Makefile; exportado para os
 # scripts e os docker compose chamados pelas receitas.
 
+# Na baia, make baia-configurar grava os valores desta maquina em .baia.env
+# (fora do git), lido aqui: os comandos seguintes nao repetem os IPs. Valores na
+# linha de comando continuam valendo por cima; make baia-limpar volta ao local.
+BAIA_ENV := $(dir $(lastword $(MAKEFILE_LIST))).baia.env
+-include $(BAIA_ENV)
+
 # maquina da indy_besu, do servico de credenciais e do oraculo
 HOST_INDY ?= 127.0.0.1
 # maquina da XRPLEVM

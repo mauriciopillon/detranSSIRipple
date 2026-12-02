@@ -13,6 +13,8 @@ FABRIC_ARTIFACTS="${FABRIC_ARTIFACTS:-$PROJETO/fabric/artifacts}"
 PATH_FILE="${PATH_FILE:-$PROJETO/relayer/configs/path/xrplevm_fabric_pagamento_path.json}"
 
 XRPLEVM_CHAIN_ID="${XRPLEVM_CHAIN_ID:-xrplevm_1450001-1}"
+# RPC EVM do observador (na baia, a maquina da XRPLEVM): saldo do relayer
+XRPLEVM_RPC="${XRPLEVM_RPC:-http://127.0.0.1:8545}"
 # config da chain em $CHAINS_DIR (o chain-id vem de dentro do arquivo)
 XRPLEVM_CONFIG="${XRPLEVM_CONFIG:-xrplevm}"
 FABRIC_CHAIN_ID="${FABRIC_CHAIN_ID:-fabric_detran}"
@@ -29,7 +31,8 @@ RELAYER_SALDO="${RELAYER_SALDO:-1000000000000000000000axrp}"
 
 RLY=("$RLY_BINARY" --home "$RLY_HOME")
 
-if [[ ! -x "$RLY_BINARY" ]]; then
+# RLY_OPCIONAL=1: script que so usa o exrpd (autorizacao na maquina da XRPLEVM)
+if [[ ! -x "$RLY_BINARY" && "${RLY_OPCIONAL:-0}" != 1 ]]; then
 	errorln "Binario yrly nao encontrado/executavel em: $RLY_BINARY (make build-relayer)"
 	exit 1
 fi
