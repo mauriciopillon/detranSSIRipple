@@ -241,9 +241,9 @@ financiar-carteiras:
 	@XRPLEVM_RPC=$(XRPLEVM_RPC) xrplevm/scripts/financiar_carteiras.sh $(CARTEIRAS)
 
 # derruba e apaga o estado
-down-xrplevm:
+down-xrplevm: xrplevm-deps
 	@echo "Parando a XRPLEVM..."
-	@python3 xrplevm/scripts/rede.py down
+	@$(XRPLEVM_PY) xrplevm/scripts/rede.py down
 	@docker network rm $(XRPLEVM_REDE) >/dev/null 2>&1 || true
 	@rm -rf $(RELAYER_DIR)/home/xrpl_fabric
 
