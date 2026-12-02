@@ -4,12 +4,16 @@
 *.venv
 .vscode
 *.vscode
+.claude/
 
 # Cache e dependencias locais
 __pycache__/
 *.py[cod]
 /frontend/node_modules/
 /xrplevm/.venv/
+
+# Testes Go ficam locais (nao versionados)
+*_test.go
 
 # Fabric: rede, identidades, ferramentas e pacotes gerados
 /fabric/network/*
@@ -18,6 +22,8 @@ __pycache__/
 /fabric/bin/
 /fabric/chaincode/*.tar.gz
 /fabric/chaincode/*/chaincode
+/fabric/chaincode/*_collections.json
+/fabric/cmd/gen-fabric-config/gen-fabric-config
 /fabric/scripts/create_artifacts.sh
 /fabric/scripts/create_channel.sh
 /fabric/scripts/deploy_chaincode.sh
@@ -40,3 +46,10 @@ __pycache__/
 # Relayer: executavel e estado local (inclui chaves e bancos)
 /relayer/build/
 /relayer/home/
+
+# XRPLEVM: pagamento manual (xrplevm/pagamento.md), com transacao assinada
+/xrplevm/scripts/vp.transaction.json
+/xrplevm/scripts/*.local.json
+
+# PoC externa, so local
+/src_codes/poc_jota
