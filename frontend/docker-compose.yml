@@ -16,5 +16,12 @@ services:
     environment:
       PROJETO: ${PROJETO:?PROJETO nao definido}
       PORT: ${FRONT_PORT:-50000}
+    # pronto so quando o Express responde; o make up-front espera por isso
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:'+process.env.PORT+'/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+      start_period: 5s
     volumes:
       - ${PROJETO}/fabric/network:${PROJETO}/fabric/network:ro

@@ -317,7 +317,7 @@ logs-oraculo:
 
 # ========================== Front =========================
 up-front:
-	@$(FRONT_COMPOSE) up --detach --build
+	@$(FRONT_COMPOSE) up --detach --build --wait --wait-timeout 90
 	@echo "Front disponivel em http://localhost:$(FRONT_PORT)"
 
 down-front:
