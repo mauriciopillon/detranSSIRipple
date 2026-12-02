@@ -29,6 +29,7 @@
 - [🚀 Instalação](#-instalação)
 - [▶ Como Executar](#-como-executar)
 - [🖥 Transferência pela interface](#-transferência-pela-interface)
+- [📊 Benchmarks e observabilidade](#-benchmarks-e-observabilidade)
 - [🔧 Hands-on](#-hands-on)
 - [📄 Código-fonte](#-código-fonte)
 
@@ -58,6 +59,7 @@ IC_Detran/
 │   ├── scripts/test/          # teste_servico.sh, teste_emissao.sh
 │   └── dados/                 # Artefatos do Detran e carteiras de teste (runtime)
 ├── frontend/                  # UI web (:50000)
+│   └── dashboard/             # Dashboard da observabilidade (/dashboard)
 ├── contratos/
 │   ├── detran-emissor/        # DetranEmissor: app IBC da emissão da CRLV na Indy-Besu
 │   └── scripts/               # Deploy dos contratos na Indy-Besu
@@ -67,6 +69,9 @@ IC_Detran/
 │   └── scripts/
 │       ├── fabric_indy/       # Handshake, channels 
 │       └── xrpl_fabric/       # Handshake, channel 
+├── caliper/                   # Benchmarks (Caliper): smoke, pagamento, authnz, emissao e fluxo
+│   └── comum/                 # Base comum: imagem, conectores, etapas, pares e métricas ao vivo
+├── observabilidade/           # Prometheus, Pushgateway e CPU/memória por container
 ├── src_codes/                 # Submódulos de terceiros
 ├── docs/
 │   ├── diagrams/              # Diagramas em mermaid
@@ -147,10 +152,18 @@ front.
 
 Com tudo no ar, o front fica em **http://localhost:50000**.
 
+Opcionalmente, a observabilidade (métricas das redes e o dashboard em
+http://localhost:50000/dashboard/):
+
+```bash
+make up-observabilidade
+```
+
 ## Derrubar
 
 ```bash
 make down
+make down-observabilidade   # se estiver no ar
 ```
 
 [⬆ Voltar ao topo](#topo)
@@ -169,6 +182,29 @@ Em http://localhost:50000.
 
 ---
 
+# 📊 Benchmarks e observabilidade
+
+Os benchmarks ficam em [`caliper/`](caliper/README.md), um cenário por pasta, com o mesmo
+`make up caliper-<cenario>` (preparação fora da medição) e `make test caliper-<cenario>`:
+
+| Cenário | Mede |
+|---|---|
+| `smoke` | Consultas somente leitura no `cc_transferencia` |
+| `pagamento` | Pagamento direto pelo `cc_ibc` até o ack da XRPLEVM |
+| `authnz` | Provas das carteiras e `SolicitarTransferencia` |
+| `emissao` | Pedido pago até a CRLV emitida e `CONCLUIDO` |
+| `fluxo` | Da AuthN/Z ao `CONCLUIDO`, com o tempo de cada etapa |
+
+Com `make up-observabilidade`, o Prometheus acompanha as redes (Fabric, Indy-Besu e
+XRPLEVM) e o consumo de cada container, e cada rodada do Caliper envia suas métricas ao
+vivo. O dashboard do front, em http://localhost:50000/dashboard/, reúne altura e TPS das
+redes, TPS, razões de vazão e de sucesso e p95 por etapa de cada cenário, e CPU e memória
+por componente. Passo a passo no [hands-on da observabilidade](docs/handson/observabilidade.md).
+
+[⬆ Voltar ao topo](#topo)
+
+---
+
 # 🔧 Hands-on
 
 Subida parte por parte, uso pelo terminal e testes de cada fluxo:
@@ -176,6 +212,7 @@ Subida parte por parte, uso pelo terminal e testes de cada fluxo:
 - [Autenticação (AuthN/Z)](docs/handson/autenticacao.md)
 - [Pagamento](docs/handson/pagamento.md)
 - [Execução do contrato](docs/handson/execucao-contrato.md)
+- [Observabilidade e benchmarks](docs/handson/observabilidade.md)
 
 [⬆ Voltar ao topo](#topo)
 
