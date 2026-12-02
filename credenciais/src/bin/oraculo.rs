@@ -76,9 +76,10 @@ fn deployments() -> PathBuf {
 }
 
 fn endereco_emissor() -> Result<Address, String> {
+    // vazio conta como ausente (o docker compose passa a variavel sempre)
     let texto = match env::var("DETRAN_EMISSOR") {
-        Ok(e) => e,
-        Err(_) => {
+        Ok(e) if !e.is_empty() => e,
+        _ => {
             let path = deployments();
             let bz = fs::read(&path)
                 .map_err(|e| format!("{}: {e} (make indy-deploy-emissor)", path.display()))?;

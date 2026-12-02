@@ -94,6 +94,16 @@ impl Carteira {
         Ok(carteira)
     }
 
+    // carteira nova no lugar de uma que sobrou de outra rede (com credenciais que
+    // nao valem nesta): apaga a anterior, se houver, e cria outra com o mesmo nome
+    pub fn recriar(nome: &str) -> Result<Carteira, String> {
+        let path = arquivo(nome);
+        if path.exists() {
+            fs::remove_file(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Carteira::nova(nome)
+    }
+
     // todas as carteiras de <dados>/carteiras, por nome
     pub fn listar() -> Result<Vec<Carteira>, String> {
         let dir = dados_dir().join("carteiras");

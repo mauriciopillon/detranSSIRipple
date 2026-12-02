@@ -5,7 +5,7 @@
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
-	up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
+	imagem-servico up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
 
 # enderecos entre maquinas (HOST_INDY, HOST_XRPLEVM, EXPOR_BIND): padrao local
 include enderecos.mk
@@ -73,6 +73,8 @@ CARGO=cargo
 SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell id -g) \
 	INDY_RPC=$(INDY_RPC_CONTAINER) XRPLEVM_RPC=$(XRPLEVM_RPC_CONTAINER) SERVICO_BIND=$(EXPOR_BIND) \
 	docker compose -f $(CREDENCIAIS_DIR)/docker/docker-compose.yml
+# comandos detran, did e carteira dentro da imagem do servico (sem Rust no host)
+CREDENCIAIS_CLI=$(SERVICO_COMPOSE) run --rm --no-deps --entrypoint /usr/local/bin/$(1) servico
 # servico visto pelo chaincode: pela rede Docker do Fabric na mesma maquina,
 # pelo IP da maquina da Indy na baia
 URL_SERVICO_CHAINCODE=$(if $(filter 127.0.0.1 localhost,$(HOST_INDY)),http://detran_servico:$(SERVICO_PORTA),$(SERVICO))
@@ -122,7 +124,7 @@ $(VENV_OK): requirements.txt
 up: env
 	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-fabric-msp \
 		handshake-fabric-indy indy-deploy-emissor channel-emissao up-xrplevm channel-pagamento \
-		configurar-processo up-servico cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
+		up-servico configurar-processo cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
 		up-front
 
 # derruba tudo
@@ -152,7 +154,9 @@ gen-fabric-config:
 		-endorsement-policy "OR('DetranMSP.member')"
 
 # artefatos do Detran na indy_besu e Configurar do cc_transferencia  
-configurar-processo: detran-artefatos
+# artefatos do Detran (DID e CredDef da CRLV) pela API do servico, que os publica
+# se a rede ainda nao tiver: o servico deve estar no ar (make up-servico)
+configurar-processo:
 	@URL_SERVICO=$(URL_SERVICO_CHAINCODE) $(FABRIC_DIR)/identidades/configurar_processo.sh
 
 # clientes e veiculos ja cadastrados antes da AuthN/Z 
@@ -274,39 +278,44 @@ down-xrplevm: xrplevm-deps
 build-credenciais:
 	@cd $(CREDENCIAIS_DIR) && $(CARGO) build --release
 
-# DID, schemas CNH/CRLV, CredDefs e registros de revogacao do Detran na indy_besu
-detran-artefatos: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran artefatos
+# DID, schemas CNH/CRLV, CredDefs e registros de revogacao do Detran na indy_besu,
+# pelo servico (publica se a rede ainda nao tiver; o servico deve estar no ar)
+detran-artefatos:
+	@curl -sf -X POST $(SERVICO)/artefatos | jq . \
+		|| { echo "Servico de credenciais fora do ar em $(SERVICO): rode make up-servico" >&2; exit 1; }
 
 # le os artefatos do Detran direto dos registros da indy_besu
-detran-resolver: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran resolver
+detran-resolver: imagem-servico
+	@$(call CREDENCIAIS_CLI,detran) resolver
 
-did-novo: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/did novo
+did-novo: imagem-servico
+	@$(call CREDENCIAIS_CLI,did) novo
 
-did-resolver: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/did resolver $(DID)
+did-resolver: imagem-servico
+	@$(call CREDENCIAIS_CLI,did) resolver $(DID)
 
 # make carteira-nova NOME=ana
-carteira-nova: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/carteira nova $(NOME)
+carteira-nova: imagem-servico
+	@$(call CREDENCIAIS_CLI,carteira) nova $(NOME)
 
-carteira-mostrar: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/carteira mostrar $(NOME)
+carteira-mostrar: imagem-servico
+	@$(call CREDENCIAIS_CLI,carteira) mostrar $(NOME)
 
 # make detran-emitir TIPO=CNH CARTEIRA=ana ATRIBUTOS="categoria=B validade=20310101"
-detran-emitir: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran emitir $(TIPO) $(CARTEIRA) $(ATRIBUTOS)
+detran-emitir: imagem-servico
+	@$(call CREDENCIAIS_CLI,detran) emitir $(TIPO) $(CARTEIRA) $(ATRIBUTOS)
 
-detran-emitidas: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran emitidas
+detran-emitidas: imagem-servico
+	@$(call CREDENCIAIS_CLI,detran) emitidas
 
 # make detran-revogar TIPO=CRLV INDICE=1
-detran-revogar: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran revogar $(TIPO) $(INDICE)
+detran-revogar: imagem-servico
+	@$(call CREDENCIAIS_CLI,detran) revogar $(TIPO) $(INDICE)
 
 # servico AnonCreds do Detran em container na rede do Fabric 
+imagem-servico:
+	@$(SERVICO_COMPOSE) build --quiet servico
+
 up-servico:
 	@mkdir -p $(CREDENCIAIS_DIR)/dados
 	@$(SERVICO_COMPOSE) up --detach --build --wait servico
@@ -322,10 +331,18 @@ logs-servico:
 # oraculo emissor em container (mesma imagem do servico): escuta o
 # EmissaoSolicitada do DetranEmissor, revoga a CRLV anterior, emite a nova e
 # grava o ack (depois do indy-deploy-emissor)
+# o endereco do DetranEmissor vem da indy_besu (modulo da porta emissao no IBC
+# handler, endereco fixo do relayer/configs/chains/indy_besu.json): o oraculo nao
+# depende do deployments, que fica na maquina que fez o deploy
 up-oraculo:
 	@mkdir -p $(CREDENCIAIS_DIR)/dados
 	@$(SERVICO_COMPOSE) build --quiet servico
-	@$(SERVICO_COMPOSE) up --detach --wait oraculo
+	@ibc="$$(jq -r .chain.ibc_address $(RELAYER_DIR)/configs/chains/indy_besu.json)"; \
+	emissor="$$(cast call "$$ibc" 'getIBCModuleByPort(string)(address)' emissao --rpc-url $(INDY_RPC) 2>/dev/null)"; \
+	case "$$emissor" in ''|0x0000000000000000000000000000000000000000) \
+		echo "DetranEmissor nao encontrado na porta emissao da indy_besu em $(INDY_RPC): rode make indy-deploy-emissor" >&2; exit 1;; esac; \
+	echo "DetranEmissor em $$emissor"; \
+	DETRAN_EMISSOR="$$emissor" $(SERVICO_COMPOSE) up --detach --wait oraculo
 	@sleep 2
 	@[ "$$(docker inspect -f '{{.State.Status}}' detran_oraculo 2>/dev/null)" = running ] \
 		|| { echo "Oraculo nao subiu:"; docker logs --tail 5 detran_oraculo; exit 1; }

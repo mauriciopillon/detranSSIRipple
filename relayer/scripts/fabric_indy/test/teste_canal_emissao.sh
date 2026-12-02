@@ -21,7 +21,8 @@ PORTA="${PORTA:-emissao}"
 MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-emissao}"
 INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
 DEPLOY_FILE="${DEPLOY_FILE:-$PROJETO/indy-besu/deployments/indy_besu.json}"
-ARTEFATOS="${ARTEFATOS:-$PROJETO/credenciais/dados/detran.json}"
+# artefatos do Detran pelo servico (na baia, em outra maquina)
+SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 # chave de desenvolvimento da conta do Detran (CHAVE_DETRAN em credenciais/src/detran.rs)
 DETRAN_PRIVATE_KEY="${DETRAN_PRIVATE_KEY:-0xae6ae8e5ccbfb04590405997ee2d52d2b330726137b875053c36d94e974d162f}"
 LOG="${LOG:-$RLY_HOME/teste_canal_emissao.log}"
@@ -39,12 +40,12 @@ if [[ -z "$EMISSOR" ]]; then
 	errorln "DetranEmissor fora de $DEPLOY_FILE: rode make indy-deploy-emissor"
 	exit 1
 fi
-if [[ ! -f "$ARTEFATOS" ]]; then
-	errorln "Artefatos do Detran nao encontrados em $ARTEFATOS: rode make detran-artefatos"
+if ! ARTEFATOS="$(curl -sf "$SERVICO/artefatos")"; then
+	errorln "Artefatos do Detran indisponiveis em $SERVICO: rode make up-servico e make detran-artefatos"
 	exit 1
 fi
-DID_DETRAN="$(jq -r .did "$ARTEFATOS")"
-CD_CRLV="$(jq -r '.credenciais[] | select(.nome == "CRLV") | .cred_def_id' "$ARTEFATOS")"
+DID_DETRAN="$(jq -r .did <<<"$ARTEFATOS")"
+CD_CRLV="$(jq -r '.credenciais[] | select(.nome == "CRLV") | .credDef.id' <<<"$ARTEFATOS")"
 
 # envia a mensagem pelo cc_ibc e imprime a sequencia
 enviar() {

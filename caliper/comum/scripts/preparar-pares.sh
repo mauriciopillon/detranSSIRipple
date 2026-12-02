@@ -19,7 +19,8 @@ CALIPER="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROJETO="$(cd "$CALIPER/.." && pwd)"
 RUNTIME="$CALIPER/$CENARIO/.runtime"
 ESTADO="$RUNTIME/pares.json"
-CARTEIRAS="$PROJETO/credenciais/dados/carteiras"
+# servico de credenciais (na baia, a maquina da Indy): DIDs das carteiras pela API
+SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 INVOCAR="$PROJETO/fabric/identidades/invocar.sh"
 export FABRIC_LOGGING_SPEC=ERROR
 mkdir -p "$RUNTIME"
@@ -81,10 +82,11 @@ cadastrar() {
 
 # Confere cada par selecionado no ledger; grava DIDs ou marca como usado.
 conferir() {
-  local consumidos=0 indice placa vendedor comprador did_v did_c veiculo
+  local consumidos=0 indice placa vendedor comprador did_v did_c veiculo carteiras
+  carteiras="$(curl -sf "$SERVICO/carteiras")" || { echo "Servico fora do ar em $SERVICO." >&2; exit 1; }
   while read -r indice placa vendedor comprador; do
-    did_v="$(jq -r .did "$CARTEIRAS/$vendedor.json")"
-    did_c="$(jq -r .did "$CARTEIRAS/$comprador.json")"
+    did_v="$(jq -r --arg n "$vendedor" '.[] | select(.nome == $n) | .did' <<<"$carteiras")"
+    did_c="$(jq -r --arg n "$comprador" '.[] | select(.nome == $n) | .did' <<<"$carteiras")"
     veiculo="$("$INVOCAR" svc-detran cc_veiculo "{\"function\":\"GetVeiculo\",\"Args\":[\"$placa\"]}" query)"
     if [[ "$(jq -r '.didProprietario' <<<"$veiculo")" == "$did_v" &&
       -z "$(jq -r '.pedidoAbertoID // ""' <<<"$veiculo")" ]]; then

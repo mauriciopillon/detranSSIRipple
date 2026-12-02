@@ -17,7 +17,9 @@ PROJETO="$(cd "$SCRIPT_DIR/../.." && pwd)"
 source "$PROJETO/relayer/scripts/utils.sh"
 
 INVOCAR="$SCRIPT_DIR/invocar.sh"
-ARTEFATOS="${ARTEFATOS:-$PROJETO/credenciais/dados/detran.json}"
+# servico de credenciais visto deste host (na baia, a maquina da Indy): os
+# artefatos do Detran ficam com ele, em outra maquina
+SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 
 CONTA_XRPL_DETRAN="${CONTA_XRPL_DETRAN:-rDetranTaxa}"
 TAXA_DETRAN="${TAXA_DETRAN:-1000000}"
@@ -54,14 +56,15 @@ TIMEOUT_PAGAMENTO_SEG="${TIMEOUT_PAGAMENTO_SEG:-3600}"
 # chainId EVM da xrplevm-a (xrplevm_1450001-1), exigido na transacao assinada
 CHAIN_ID_PAGAMENTO="${CHAIN_ID_PAGAMENTO:-1450001}"
 
-if [[ ! -f "$ARTEFATOS" ]]; then
-	errorln "Artefatos do Detran nao encontrados em $ARTEFATOS: rode make detran-artefatos"
+# o servico publica os artefatos se a rede ainda nao tiver (como o make detran-artefatos)
+if ! ARTEFATOS="$(curl -sf -X POST "$SERVICO/artefatos")"; then
+	errorln "Artefatos do Detran indisponiveis em $SERVICO: rode make up-servico"
 	exit 1
 fi
-DID_DETRAN="$(jq -r .did "$ARTEFATOS")"
-CRED_DEF_CRLV="$(jq -r '.credenciais[] | select(.nome == "CRLV") | .cred_def_id' "$ARTEFATOS")"
+DID_DETRAN="$(jq -r .did <<<"$ARTEFATOS")"
+CRED_DEF_CRLV="$(jq -r '.credenciais[] | select(.nome == "CRLV") | .credDef.id' <<<"$ARTEFATOS")"
 if [[ -z "$CRED_DEF_CRLV" ]]; then
-	errorln "CredDef da CRLV nao encontrada em $ARTEFATOS: rode make detran-artefatos"
+	errorln "CredDef da CRLV nao encontrada nos artefatos do Detran em $SERVICO"
 	exit 1
 fi
 
