@@ -22,8 +22,8 @@ make test caliper-pagamento
 
 | Comando dentro de `caliper/` | O que faz |
 |---|---|
-| `make up caliper-pagamento` | Constrói a imagem, prepara as contas, completa seus saldos e autoriza o envio no Fabric. |
-| `make test caliper-pagamento` | Recupera reservas anteriores e inicia uma nova rodada completa. Não repete a preparação. |
+| `make up caliper-pagamento` | Constrói a imagem, prepara as contas e completa seus saldos. |
+| `make test caliper-pagamento` | Libera o `cc_ibc` como remetente do `fabric-events`, recupera reservas anteriores, roda uma rodada completa e, ao sair (inclusive com falha), restaura só o `cc_transferencia`. Não repete a preparação. |
 | `make clean caliper-pagamento` | Remove configurações e agregados temporários de `.runtime/`. |
 
 Para repetir, altere os parâmetros e rode `make test` novamente. Repita `make up`
