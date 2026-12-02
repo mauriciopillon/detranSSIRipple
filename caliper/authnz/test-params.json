@@ -1,0 +1,26 @@
+{
+  "configs": {
+    "workers": 4,
+    "rodadas": [
+      {"tps": 1, "tx": 12},
+      {"tps": 2, "tx": 20},
+      {"tps": 4, "tx": 40},
+      {"tps": 8, "tx": 60}
+    ],
+    "valorVeiculo": "1000000000000000000",
+    "servicoUrl": "http://127.0.0.1:8080",
+    "timeoutMs": 120000
+  },
+  "metrics": {
+    "mean": true,
+    "median": true,
+    "p95": true,
+    "p99": true,
+    "resources": {
+      "cpu": true,
+      "memory": true,
+      "intervalSeconds": 2,
+      "containers": []
+    }
+  }
+}
