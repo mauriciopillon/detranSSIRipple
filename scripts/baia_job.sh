@@ -58,7 +58,8 @@ declare -A NO=() IP=() SUBIU=()
 SAIDA="" INICIO=0 ALOCOU=0
 
 # executar <papel> <comando>: por ssh no no do papel; saida no terminal e em <papel>.log
-SSH=(ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30)
+# sem StrictHostKeyChecking=accept-new: o OpenSSH do babitonga nao conhece a opcao
+SSH=(ssh -o BatchMode=yes -o ServerAliveInterval=30)
 executar() {
 	local papel="$1"
 	"${SSH[@]}" "${NO[$papel]}" "bash -c $(printf '%q' "set -eo pipefail; $2")" </dev/null 2>&1 |
