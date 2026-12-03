@@ -30,10 +30,25 @@ declare -A PORTAS=(
 	[xrplevm]="26657 1317 9091 8545 8546 26660 26661 26662 26663 26664 8180"
 )
 
+# volumes que os down-baia-* apagam; se existem antes de subir, sobraram de uma
+# rede nao derrubada e a nova os reaproveitaria (ex.: ledger antigo do canal no peer)
+declare -A VOLUMES=(
+	[fabric]='^DetranNetwork_(net|ca)_'
+	[indy]='^detran-indy_'
+	[xrplevm]='^detran-xrplevm_'
+)
+
 portas() {
 	echo "== $(hostname) como maquina $PAPEL: antes de subir"
 	checar "docker acessivel sem sudo" docker info
 	checar "relogio sincronizado (NTP)" bash -c 'timedatectl show -p NTPSynchronized --value | grep -qx yes'
+	local sobras
+	sobras="$(docker volume ls -q 2>/dev/null | grep -cE "${VOLUMES[$PAPEL]}")"
+	if ((sobras)); then
+		falha "sem volumes de uma rede anterior ($sobras; make down-baia-$PAPEL apaga)"
+	else
+		ok "sem volumes de uma rede anterior"
+	fi
 	local ocupadas p
 	ocupadas="$(ss -ltnH | awk '{print $4}' | sed 's/.*://' | sort -u)"
 	for p in ${PORTAS[$PAPEL]}; do
