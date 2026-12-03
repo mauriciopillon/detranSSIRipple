@@ -6,6 +6,11 @@ CENARIOS := $(filter-out comum,$(patsubst %/src,%,$(wildcard */src)))
 BENCH ?= $(CENARIO)
 EXECUTAR := bash comum/scripts/executar.sh
 
+# cast, jq e yq do make env (.tools na raiz) na frente do PATH, como no Makefile
+# da raiz: a preparacao (cadastro, financiamento das contas) usa o cast no host
+TOOLS := $(abspath ../.tools)
+export PATH := $(TOOLS)/bin:$(TOOLS)/go/bin:$(TOOLS)/node/bin:$(PATH)
+
 # Enderecos das outras maquinas (HOST_INDY, HOST_XRPLEVM); na baia, sobrescrevem
 # o servicoUrl e o rpcUrl dos test-params.json. Nesta maquina, valem os JSON.
 include ../enderecos.mk

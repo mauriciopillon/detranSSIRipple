@@ -37,6 +37,10 @@ data() {
 	echo "${1//-/}"
 }
 
+command -v cast >/dev/null || {
+	errorln "cast nao encontrado no PATH: rode make env (o .tools entra no PATH pelo make)"
+	exit 1
+}
 if [[ "$(svc GET /saude | jq -r .ok 2>/dev/null)" != "true" ]]; then
 	errorln "Servico de credenciais fora do ar em $SERVICO: rode make up-servico"
 	exit 1
