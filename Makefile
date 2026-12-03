@@ -462,7 +462,7 @@ up-baia-fabric: env
 	echo "Proximo (passo 4): make baia-autorizar-fabric CLIENT_FABRIC=$$client na maquina da XRPLEVM"; \
 	echo "                   e make up-baia-oraculo na maquina da Indy."
 
-# client do Fabric na XRPLEVM (passo 4); so o id, para scripts (baia_sbatch.sh)
+# client do Fabric na XRPLEVM (passo 4); so o id, para scripts (baia_job.sh)
 baia-client-fabric:
 	@$(RELAYER_DIR)/build/yrly --home $(RELAYER_DIR)/home/xrpl_fabric paths list --json | \
 		jq -er '.["xrplevm-a-fabric-pagamento"].src["client-id"]'

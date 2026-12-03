@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Passos de um no na execucao da baia por sbatch (scripts/baia_sbatch.sh).
+# Passos de um no na execucao da baia (scripts/baia_job.sh, por ssh do babitonga).
 # Roda na raiz do clone do no:
 #   baia_no.sh preparar <papel> <host_indy> <host_xrplevm> <expor_bind>
 #       ferramentas (cache em ~/.cache/detran-tools), .baia.env e portas livres
