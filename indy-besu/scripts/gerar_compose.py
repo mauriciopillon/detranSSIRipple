@@ -101,9 +101,9 @@ def gerar(cfg):
                 f"{portas['rpc_ws']}:8546",
                 f"{portas['p2p']}:30303",
             ]
-        # metricas Prometheus de cada validador, so para o host local
+        # metricas Prometheus de cada validador: 127.0.0.1, ou 0.0.0.0 na baia (EXPOR_BIND)
         if portas.get("metricas"):
-            servico["ports"].append(f"127.0.0.1:{int(portas['metricas']) + i}:9545")
+            servico["ports"].append(f"${{EXPOR_BIND:-127.0.0.1}}:{int(portas['metricas']) + i}:9545")
         if not servico["ports"]:
             del servico["ports"]
         servicos[no] = servico

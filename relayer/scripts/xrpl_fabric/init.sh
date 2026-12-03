@@ -20,21 +20,21 @@ mnemonico="$(jq -r --arg c "$RELAYER_CONTA" '.accounts[] | select(.name == $c) |
 	"$XRPLEVM_MODULE/config/relayer-accounts.json")"
 destino="$(jq -r --arg c "$RELAYER_CONTA" '.accounts[] | select(.name == $c) | .cosmos_address' \
 	"$XRPLEVM_MODULE/config/relayer-accounts.json")"
+# mesmo saldo visto pela EVM (axrp = wei): consulta e envio pela RPC, que pode
+# estar em outra maquina na baia (sem exrpd no container da XRPLEVM)
+conta_evm="$(jq -r --arg c "$RELAYER_CONTA" '.accounts[] | select(.name == $c) | .evm_address' \
+	"$XRPLEVM_MODULE/config/relayer-accounts.json")"
 "${RLY[@]}" tendermint keys restore "$XRPLEVM_CHAIN_ID" "$RELAYER_KEY" "$mnemonico" >/dev/null
-detail "Chave $RELAYER_KEY do relayer na XRPLEVM: $destino"
+detail "Chave $RELAYER_KEY do relayer na XRPLEVM: $destino ($conta_evm)"
 
 saldo() {
-	exrpd query bank balances "$destino" --output json |
-		jq -r '[.balances[] | select(.denom == "axrp") | .amount][0] // "0"'
+	cast balance "$conta_evm" --rpc-url "$XRPLEVM_RPC"
 }
 if [[ "$(saldo)" == "0" ]]; then
-	detail "Financiando o relayer com $RELAYER_SALDO (da alice)..."
-	exrpd tx bank send alice "$destino" "$RELAYER_SALDO" --from alice --chain-id "$XRPLEVM_CHAIN_ID" \
-		--keyring-backend test --gas auto --gas-adjustment 1.5 --gas-prices 1axrp --output json -y >/dev/null
-	for _ in $(seq 1 20); do
-		[[ "$(saldo)" != "0" ]] && break
-		sleep 2
-	done
+	detail "Financiando o relayer com $RELAYER_SALDO (da alice, pela RPC EVM $XRPLEVM_RPC)..."
+	chave_alice="$(jq -r '.accounts[] | select(.name == "alice") | .private_key' "$XRPLEVM_MODULE/config/user-accounts.json")"
+	cast send "$conta_evm" --value "${RELAYER_SALDO%axrp}" --private-key "$chave_alice" \
+		--rpc-url "$XRPLEVM_RPC" --legacy >/dev/null
 	if [[ "$(saldo)" == "0" ]]; then
 		errorln "O relayer continua sem saldo na XRPLEVM ($destino)"
 		exit 1

@@ -86,10 +86,13 @@ yq_bin() {
 }
 
 instalar_rustup() (
-	local url sha instalador
+	local url sha pasta instalador
 	url="https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
-	instalador="$(mktemp "$DIR/.rustup-init.XXXXXX")"
-	trap 'rm -f "$instalador"' EXIT
+	# o rustup escolhe o que fazer pelo nome do executavel: tem de se chamar
+	# rustup-init (um nome temporario vira "unknown proxy name")
+	pasta="$(mktemp -d "$DIR/.rustup.XXXXXX")"
+	instalador="$pasta/rustup-init"
+	trap 'rm -f "$instalador"; rmdir "$pasta" 2>/dev/null' EXIT
 	sha="$(curl --proto '=https' --tlsv1.2 -fsSL "$url.sha256")"
 	sha="${sha%% *}"
 	[[ "$sha" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "Checksum rustup invalido." >&2; exit 1; }

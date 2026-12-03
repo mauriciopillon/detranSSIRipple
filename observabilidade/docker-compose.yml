@@ -47,6 +47,8 @@ services:
     command: ["python", "-u", "/app/recursos.py"]
     environment:
       RECURSOS_PORTA: ${RECURSOS_PORT:-8180}
+      # 0.0.0.0 na baia: o Prometheus da maquina do Fabric le o recursos das outras
+      RECURSOS_ENDERECO: ${EXPOR_BIND:-127.0.0.1}
     volumes:
       - ./recursos/recursos.py:/app/recursos.py:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro

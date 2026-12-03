@@ -20,8 +20,9 @@ WORKDIR /workspace/credenciais
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
 	--mount=type=cache,target=/usr/local/cargo/git \
 	--mount=type=cache,target=/workspace/credenciais/target \
-	cargo build --locked --release --bin servico --bin oraculo \
-	&& cp target/release/servico target/release/oraculo /
+	cargo build --locked --release --bin servico --bin oraculo --bin detran --bin did --bin carteira \
+	&& cp target/release/servico target/release/oraculo target/release/detran target/release/did \
+		target/release/carteira /
 
 # ==============================================================================
 # Runtime
@@ -32,8 +33,9 @@ RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates libssl3 curl \
 	&& rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /servico /oraculo /usr/local/bin/
+COPY --from=builder /servico /oraculo /detran /did /carteira /usr/local/bin/
 
-# o oraculo usa a mesma imagem com outro entrypoint (docker-compose.yml)
+# o oraculo e os comandos detran, did e carteira usam a mesma imagem com outro
+# entrypoint (docker-compose.yml e Makefile): nenhuma maquina precisa de Rust
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/servico"]

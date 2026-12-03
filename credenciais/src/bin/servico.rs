@@ -6,7 +6,7 @@
 //   GET  /artefatos                   artefatos do Detran lidos da indy_besu
 //   POST /artefatos                   publica (se a rede ainda nao tiver)
 //   GET  /carteiras                   carteiras de teste e suas credenciais
-//   POST /carteiras  {nome}
+//   POST /carteiras  {nome, recriar?}  recriar: troca uma carteira que sobrou de outra rede
 //   GET  /emitidas
 //   POST /emitir     {tipo, carteira, valores}
 //   POST /revogar    {tipo, indice}
@@ -100,7 +100,12 @@ impl Servico {
                 Ok((200, json!(lista)))
             }
             (Method::Post, "/carteiras") => {
-                let carteira = Carteira::nova(campo(corpo, "nome")?)?;
+                let nome = campo(corpo, "nome")?;
+                let carteira = if corpo["recriar"].as_bool() == Some(true) {
+                    Carteira::recriar(nome)?
+                } else {
+                    Carteira::nova(nome)?
+                };
                 Ok((201, carteira.resumo()))
             }
             (Method::Get, "/emitidas") => {

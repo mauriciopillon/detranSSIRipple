@@ -1,11 +1,16 @@
 .PHONY: env ferramentas up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
-	up-front down-front up-observabilidade down-observabilidade \
+	up-front down-front up-observabilidade down-observabilidade up-recursos down-recursos \
+	baia-configurar baia-limpar baia-mostrar baia-checar baia-checar-portas baia-client-fabric up-baia-indy up-baia-oraculo down-baia-indy up-baia-xrplevm \
+	baia-autorizar-fabric down-baia-xrplevm up-baia-fabric up-baia-fim down-baia-fabric channel-pagamento-handshake \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
-	up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
+	imagem-servico up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
+
+# enderecos entre maquinas (HOST_INDY, HOST_XRPLEVM, EXPOR_BIND): padrao local
+include enderecos.mk
 
 # -------------------------- Ferramentas --------------------------
 # forge/cast, go, node, jq e yq em versoes fixas no .tools (make env); na frente
@@ -37,7 +42,7 @@ INDY_NOS=$(INDY_DIR)/docker/docker-compose.nos.yml
 INDY_COMPOSE=INDY_UID=$(shell id -u) INDY_GID=$(shell id -g) docker compose \
 	-f $(INDY_DIR)/docker/docker-compose.yml -f $(INDY_NOS)
 INDY_GENESIS=src_codes/indy-besu/smart_contracts/ContractsGenesis.json
-INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=http://127.0.0.1:8645 MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(INDY_DIR)/deployments
+INDY_ENV=NETWORK_NAME=indy_besu RPC_URL=$(INDY_RPC) MNEMONIC_INDEX=0 DEPLOYMENTS_DIR=$(CURDIR)/$(INDY_DIR)/deployments
 # contratos e scripts de deploy da indy_besu
 CONTRATOS_DIR=contratos
 YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
@@ -46,7 +51,7 @@ YUI_SOLIDITY_DIR=src_codes/yui-ibc-solidity
 # chain do pagamento: quatro validadores e um observador RPC da xrplevm-a
 XRPLEVM_MODULE=src_codes/xrplevm-module
 XRPLEVM_CHAIN=xrplevm-a
-XRPLEVM_RPC=http://127.0.0.1:8545
+# RPC EVM (XRPLEVM_RPC) e CometBFT (XRPLEVM_COMET) do observador: enderecos.mk
 XRPLEVM_REDE=interoperability_network
 # imagem gerada pelo init na primeira vez; depois o init so sobe (--no-build)
 XRPLEVM_IMAGE=xrplevm-local:dev
@@ -66,20 +71,28 @@ RELAYER_COMPOSE=PROJETO=$(CURDIR) RELAYER_UID=$(shell id -u) RELAYER_GID=$(shell
 CREDENCIAIS_DIR=credenciais
 CARGO=cargo
 # servico e oraculo em container (mesma imagem: recompila so o que mudou)
+# RPCs vistos de dentro do container e a porta publicada (EXPOR_BIND na baia)
 SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell id -g) \
+	INDY_RPC=$(INDY_RPC_CONTAINER) XRPLEVM_RPC=$(XRPLEVM_RPC_CONTAINER) SERVICO_BIND=$(EXPOR_BIND) \
 	docker compose -f $(CREDENCIAIS_DIR)/docker/docker-compose.yml
+# comandos detran, did e carteira dentro da imagem do servico (sem Rust no host)
+CREDENCIAIS_CLI=$(SERVICO_COMPOSE) run --rm --no-deps --entrypoint /usr/local/bin/$(1) servico
+# servico visto pelo chaincode: pela rede Docker do Fabric na mesma maquina,
+# pelo IP da maquina da Indy na baia
+URL_SERVICO_CHAINCODE=$(if $(filter 127.0.0.1 localhost,$(HOST_INDY)),http://detran_servico:$(SERVICO_PORTA),$(SERVICO))
 
 # ----------------------------- Front -----------------------------
 FRONT_PORT=50000
 # desligada nos benchmarks de emissao e fluxo (caliper/comum/scripts/front-sem-escuta.sh)
 FRONT_ESCUTA ?= ligada
 FRONT_COMPOSE=PROJETO=$(CURDIR) FRONT_UID=$(shell id -u) FRONT_GID=$(shell id -g) FRONT_PORT=$(FRONT_PORT) \
-	PROMETHEUS_URL=http://127.0.0.1:$(PROMETHEUS_PORT) FRONT_ESCUTA=$(FRONT_ESCUTA) \
+	PROMETHEUS_URL=http://127.0.0.1:$(PROMETHEUS_PORT) FRONT_ESCUTA=$(FRONT_ESCUTA) SERVICO_CREDENCIAIS=$(SERVICO) \
 	docker compose -f frontend/docker-compose.yml
 
 # ------------------------ Observabilidade ------------------------
 # Prometheus, Pushgateway e recursos (CPU/memoria por container) na rede do
-# host, so em 127.0.0.1
+# host, so em 127.0.0.1 (o recursos em EXPOR_BIND: na baia, o Prometheus da
+# maquina do Fabric le o das outras)
 # (9090 e 9091 ficam com o Prometheus do mca e o gRPC da XRPLEVM no servidor)
 PROMETHEUS_PORT=9190
 PUSHGATEWAY_PORT=9191
@@ -113,7 +126,7 @@ $(VENV_OK): requirements.txt
 up: env
 	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-fabric-msp \
 		handshake-fabric-indy indy-deploy-emissor channel-emissao up-xrplevm channel-pagamento \
-		configurar-processo up-servico cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
+		up-servico configurar-processo cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
 		up-front
 
 # derruba tudo
@@ -143,8 +156,10 @@ gen-fabric-config:
 		-endorsement-policy "OR('DetranMSP.member')"
 
 # artefatos do Detran na indy_besu e Configurar do cc_transferencia  
-configurar-processo: detran-artefatos
-	@$(FABRIC_DIR)/identidades/configurar_processo.sh
+# artefatos do Detran (DID e CredDef da CRLV) pela API do servico, que os publica
+# se a rede ainda nao tiver: o servico deve estar no ar (make up-servico)
+configurar-processo:
+	@URL_SERVICO=$(URL_SERVICO_CHAINCODE) $(FABRIC_DIR)/identidades/configurar_processo.sh
 
 # clientes e veiculos ja cadastrados antes da AuthN/Z 
 cadastro-inicial:
@@ -168,10 +183,14 @@ channel-emissao:
 # pagamento: porta fabric-events do cc_ibc (remetente cc_transferencia), handshake
 # XRPLEVM <-> Fabric (home relayer/home/xrpl_fabric) e autorizacao do client do
 # Fabric na XRPLEVM por governanca (depois do up-xrplevm e do up-fabric)
-channel-pagamento: build-relayer gen-fabric-config
+channel-pagamento: channel-pagamento-handshake
+	@xrplevm/scripts/autorizar_client_fabric.sh
+
+# porta e handshake (maquina do Fabric); na baia, a autorizacao do client roda
+# na maquina da XRPLEVM (make baia-autorizar-fabric)
+channel-pagamento-handshake: build-relayer gen-fabric-config
 	@$(INVOCAR) cc_ibc '{"function":"BindPortaMensagens","Args":["fabric-events","$(REMETENTES)"]}'
 	@$(RELAYER_DIR)/scripts/xrpl_fabric/handshake.sh
-	@xrplevm/scripts/autorizar_client_fabric.sh
 
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
@@ -265,43 +284,48 @@ down-xrplevm: xrplevm-deps
 build-credenciais:
 	@cd $(CREDENCIAIS_DIR) && $(CARGO) build --release
 
-# DID, schemas CNH/CRLV, CredDefs e registros de revogacao do Detran na indy_besu
-detran-artefatos: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran artefatos
+# DID, schemas CNH/CRLV, CredDefs e registros de revogacao do Detran na indy_besu,
+# pelo servico (publica se a rede ainda nao tiver; o servico deve estar no ar)
+detran-artefatos:
+	@curl -sf -X POST $(SERVICO)/artefatos | jq . \
+		|| { echo "Servico de credenciais fora do ar em $(SERVICO): rode make up-servico" >&2; exit 1; }
 
 # le os artefatos do Detran direto dos registros da indy_besu
-detran-resolver: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran resolver
+detran-resolver: imagem-servico
+	@$(call CREDENCIAIS_CLI,detran) resolver
 
-did-novo: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/did novo
+did-novo: imagem-servico
+	@$(call CREDENCIAIS_CLI,did) novo
 
-did-resolver: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/did resolver $(DID)
+did-resolver: imagem-servico
+	@$(call CREDENCIAIS_CLI,did) resolver $(DID)
 
 # make carteira-nova NOME=ana
-carteira-nova: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/carteira nova $(NOME)
+carteira-nova: imagem-servico
+	@$(call CREDENCIAIS_CLI,carteira) nova $(NOME)
 
-carteira-mostrar: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/carteira mostrar $(NOME)
+carteira-mostrar: imagem-servico
+	@$(call CREDENCIAIS_CLI,carteira) mostrar $(NOME)
 
 # make detran-emitir TIPO=CNH CARTEIRA=ana ATRIBUTOS="categoria=B validade=20310101"
-detran-emitir: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran emitir $(TIPO) $(CARTEIRA) $(ATRIBUTOS)
+detran-emitir: imagem-servico
+	@$(call CREDENCIAIS_CLI,detran) emitir $(TIPO) $(CARTEIRA) $(ATRIBUTOS)
 
-detran-emitidas: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran emitidas
+detran-emitidas: imagem-servico
+	@$(call CREDENCIAIS_CLI,detran) emitidas
 
 # make detran-revogar TIPO=CRLV INDICE=1
-detran-revogar: build-credenciais
-	@$(CREDENCIAIS_DIR)/target/release/detran revogar $(TIPO) $(INDICE)
+detran-revogar: imagem-servico
+	@$(call CREDENCIAIS_CLI,detran) revogar $(TIPO) $(INDICE)
 
 # servico AnonCreds do Detran em container na rede do Fabric 
+imagem-servico:
+	@$(SERVICO_COMPOSE) build --quiet servico
+
 up-servico:
 	@mkdir -p $(CREDENCIAIS_DIR)/dados
 	@$(SERVICO_COMPOSE) up --detach --build --wait servico
-	@echo "Servico de credenciais em http://127.0.0.1:8080 (make logs-servico)"
+	@echo "Servico de credenciais em http://$(EXPOR_BIND):$(SERVICO_PORTA) (make logs-servico)"
 
 # so o container do servico: o oraculo usa o mesmo compose
 down-servico:
@@ -313,10 +337,18 @@ logs-servico:
 # oraculo emissor em container (mesma imagem do servico): escuta o
 # EmissaoSolicitada do DetranEmissor, revoga a CRLV anterior, emite a nova e
 # grava o ack (depois do indy-deploy-emissor)
+# o endereco do DetranEmissor vem da indy_besu (modulo da porta emissao no IBC
+# handler, endereco fixo do relayer/configs/chains/indy_besu.json): o oraculo nao
+# depende do deployments, que fica na maquina que fez o deploy
 up-oraculo:
 	@mkdir -p $(CREDENCIAIS_DIR)/dados
 	@$(SERVICO_COMPOSE) build --quiet servico
-	@$(SERVICO_COMPOSE) up --detach --wait oraculo
+	@ibc="$$(jq -r .chain.ibc_address $(RELAYER_DIR)/configs/chains/indy_besu.json)"; \
+	emissor="$$(cast call "$$ibc" 'getIBCModuleByPort(string)(address)' emissao --rpc-url $(INDY_RPC) 2>/dev/null)"; \
+	case "$$emissor" in ''|0x0000000000000000000000000000000000000000) \
+		echo "DetranEmissor nao encontrado na porta emissao da indy_besu em $(INDY_RPC): rode make indy-deploy-emissor" >&2; exit 1;; esac; \
+	echo "DetranEmissor em $$emissor"; \
+	DETRAN_EMISSOR="$$emissor" $(SERVICO_COMPOSE) up --detach --wait oraculo
 	@sleep 2
 	@[ "$$(docker inspect -f '{{.State.Status}}' detran_oraculo 2>/dev/null)" = running ] \
 		|| { echo "Oraculo nao subiu:"; docker logs --tail 5 detran_oraculo; exit 1; }
@@ -349,6 +381,98 @@ up-observabilidade: $(VENV_OK)
 
 down-observabilidade:
 	@$(OBS_COMPOSE) down
+
+
+# ===================== Babitonga ====================
+# so o coletor de CPU/memoria, nas maquinas sem o Prometheus (baia)
+up-recursos:
+	@$(OBS_COMPOSE) up --detach --wait recursos
+
+down-recursos:
+	@$(OBS_COMPOSE) rm --stop --force recursos
+
+# Maquina 1: Fabric, caliper, Relayers, front e observalidade 
+# Maquina 2: Indy-besu, servico de credenciais, oraculo 
+# Maquina 3: xrplevm
+#   1 indy:    make up-baia-indy
+#   2 xrplevm: make up-baia-xrplevm
+#   3 fabric:  make up-baia-fabric
+#   4 xrplevm: make baia-autorizar-fabric  e  indy: make up-baia-oraculo
+#   5 fabric:  make up-baia-fim
+# Antes, em cada maquina: make baia-configurar BAIA_PAPEL=... HOST_INDY=... HOST_XRPLEVM=... EXPOR_BIND=...
+CLIENT_FABRIC ?= fabric-msp-0
+# papel desta maquina na baia: fabric, indy ou xrplevm (baia-checar)
+BAIA_PAPEL ?=
+export BAIA_PAPEL
+REDE_FABRIC = DetranNetwork_net
+
+baia-configurar:
+	@printf 'BAIA_PAPEL ?= %s\nHOST_INDY ?= %s\nHOST_XRPLEVM ?= %s\nEXPOR_BIND ?= %s\n' \
+		"$(BAIA_PAPEL)" "$(HOST_INDY)" "$(HOST_XRPLEVM)" "$(EXPOR_BIND)" >$(BAIA_ENV)
+	@echo "Gravado em $(BAIA_ENV):"; cat $(BAIA_ENV)
+
+baia-limpar:
+	@rm -f -- $(BAIA_ENV)
+	@echo "Sem $(BAIA_ENV): enderecos locais (127.0.0.1)."
+
+baia-mostrar:
+	@echo "BAIA_PAPEL=$(BAIA_PAPEL) HOST_INDY=$(HOST_INDY) HOST_XRPLEVM=$(HOST_XRPLEVM) EXPOR_BIND=$(EXPOR_BIND)"
+	@echo "INDY_RPC=$(INDY_RPC) SERVICO=$(SERVICO) XRPLEVM_RPC=$(XRPLEVM_RPC) XRPLEVM_COMET=$(XRPLEVM_COMET)"
+
+# antes de subir: docker, relogio e as portas desta maquina livres
+baia-checar-portas:
+	@scripts/baia_checar.sh portas
+
+# com as outras maquinas no ar: os servicos delas respondem daqui
+baia-checar: env
+	@scripts/baia_checar.sh servicos
+
+# ---- maquina da Indy: indy_besu, servico (e o oraculo, depois do passo 3)
+# a rede Docker do Fabric nao existe aqui: o compose do servico usa uma vazia
+up-baia-indy: env
+	@docker network inspect $(REDE_FABRIC) >/dev/null 2>&1 || docker network create $(REDE_FABRIC) >/dev/null
+	@$(MAKE) --no-print-directory up-indy up-servico up-recursos
+	@echo "Proximo: make up-baia-xrplevm na maquina da XRPLEVM (passo 2)."
+
+up-baia-oraculo: env
+	@$(MAKE) --no-print-directory up-oraculo
+	@echo "Proximo (depois do baia-autorizar-fabric): make up-baia-fim na maquina do Fabric (passo 5)."
+
+down-baia-indy:
+	@$(MAKE) --no-print-directory down-oraculo down-servico down-indy down-recursos
+	@docker network rm $(REDE_FABRIC) >/dev/null 2>&1 || true
+
+# ---- maquina da XRPLEVM
+up-baia-xrplevm: env
+	@$(MAKE) --no-print-directory up-xrplevm up-recursos
+	@echo "Proximo: make up-baia-fabric na maquina do Fabric (passo 3)."
+
+baia-autorizar-fabric:
+	@xrplevm/scripts/autorizar_client_fabric.sh $(CLIENT_FABRIC)
+	@echo "Proximo: make up-baia-oraculo na maquina da Indy e make up-baia-fim na do Fabric."
+
+down-baia-xrplevm:
+	@$(MAKE) --no-print-directory down-xrplevm down-recursos
+
+# ---- maquina do Fabric: rede, contratos na Indy, canais, depois cadastro, relayers e front
+up-baia-fabric: env
+	@$(MAKE) --no-print-directory up-fabric indy-deploy-ibc indy-deploy-fabric-msp handshake-fabric-indy \
+		indy-deploy-emissor channel-emissao channel-pagamento-handshake
+	@client="$$($(MAKE) -s --no-print-directory baia-client-fabric)"; \
+	echo "Proximo (passo 4): make baia-autorizar-fabric CLIENT_FABRIC=$$client na maquina da XRPLEVM"; \
+	echo "                   e make up-baia-oraculo na maquina da Indy."
+
+# client do Fabric na XRPLEVM (passo 4); so o id, para scripts (baia_job.sh)
+baia-client-fabric:
+	@$(RELAYER_DIR)/build/yrly --home $(RELAYER_DIR)/home/xrpl_fabric paths list --json | \
+		jq -er '.["xrplevm-a-fabric-pagamento"].src["client-id"]'
+
+up-baia-fim:
+	@$(MAKE) --no-print-directory configurar-processo cadastro-inicial up-relayer up-relayer-pagamento \
+		up-front up-observabilidade
+
+down-baia-fabric:
+	@$(MAKE) --no-print-directory down-observabilidade down-front down-relayer down-fabric
 
 
 # ========================== Testes ==========================

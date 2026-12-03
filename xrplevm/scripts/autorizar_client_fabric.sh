@@ -5,11 +5,17 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# na baia o relayer fica na maquina do Fabric: a da XRPLEVM so usa o exrpd e
+# recebe o client por argumento
+RLY_OPCIONAL=1
 source "$SCRIPT_DIR/../../relayer/scripts/xrpl_fabric/env.sh"
 
-CLIENT_FABRIC="${1:-$("${RLY[@]}" paths list --json 2>/dev/null | jq -r --arg p "$PATH_NAME" '.[$p].src["client-id"] // empty')}"
+CLIENT_FABRIC="${1:-}"
+if [[ -z "$CLIENT_FABRIC" && -x "$RLY_BINARY" ]]; then
+	CLIENT_FABRIC="$("${RLY[@]}" paths list --json 2>/dev/null | jq -r --arg p "$PATH_NAME" '.[$p].src["client-id"] // empty')"
+fi
 if [[ -z "$CLIENT_FABRIC" ]]; then
-	errorln "Client do Fabric na XRPLEVM nao encontrado no path $PATH_NAME: rode o handshake antes"
+	errorln "Client do Fabric na XRPLEVM nao encontrado no path $PATH_NAME: rode o handshake antes (ou informe o client)"
 	exit 1
 fi
 EXECUTION_GAS_LIMIT="${EXECUTION_GAS_LIMIT:-1000000}"

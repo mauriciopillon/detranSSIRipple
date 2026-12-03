@@ -15,7 +15,7 @@ portas:
   rpc_http: 8645
   rpc_ws: 8646
   p2p: 30304
-  # metricas Prometheus: no i em metricas + i, publicadas so em 127.0.0.1
+  # metricas Prometheus: no i em metricas + i, publicadas em EXPOR_BIND (127.0.0.1; 0.0.0.0 na baia)
   metricas: 9561
 
 # conta pre-fundada no genesis, chave fixa de desenvolvimento

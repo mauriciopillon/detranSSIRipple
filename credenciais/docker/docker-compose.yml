@@ -24,7 +24,8 @@ services:
     extra_hosts:
       - host.docker.internal:host-gateway
     ports:
-      - "127.0.0.1:${SERVICO_PORTA:-8080}:8080"
+      # 127.0.0.1 nesta maquina; 0.0.0.0 na baia (o chaincode e o front estao em outra)
+      - "${SERVICO_BIND:-127.0.0.1}:${SERVICO_PORTA:-8080}:8080"
     volumes:
       - ${PROJETO}/credenciais/dados:${PROJETO}/credenciais/dados
       - ${PROJETO}/credenciais/config:${PROJETO}/credenciais/config:ro
@@ -49,7 +50,9 @@ services:
       DETRAN_DADOS: ${PROJETO}/credenciais/dados
       INDY_CONFIG: ${PROJETO}/credenciais/config/indy_besu.json
       INDY_BESU_DIR: ${PROJETO}/src_codes/indy-besu
-      INDY_DEPLOYMENTS: ${PROJETO}/indy-besu/deployments/indy_besu.json
+      # endereco do DetranEmissor, lido da indy_besu pelo make up-oraculo (porta emissao
+      # do IBC handler): nao depende do deployments, que fica na maquina do deploy
+      DETRAN_EMISSOR: ${DETRAN_EMISSOR:-}
       INDY_RPC: ${INDY_RPC:-http://host.docker.internal:8645}
     extra_hosts:
       - host.docker.internal:host-gateway
@@ -57,7 +60,6 @@ services:
       - ${PROJETO}/credenciais/dados:${PROJETO}/credenciais/dados
       - ${PROJETO}/credenciais/config:${PROJETO}/credenciais/config:ro
       - ${PROJETO}/src_codes/indy-besu/smart_contracts/artifacts:${PROJETO}/src_codes/indy-besu/smart_contracts/artifacts:ro
-      - ${PROJETO}/indy-besu/deployments:${PROJETO}/indy-besu/deployments:ro
     networks:
       - fabric
 

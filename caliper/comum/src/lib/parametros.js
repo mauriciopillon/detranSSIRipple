@@ -9,6 +9,8 @@ const inteiroPositivo = (valor) => Number.isSafeInteger(valor) && valor > 0;
 function lerParametros(pasta, exigidos = []) {
   const parametros = JSON.parse(fs.readFileSync(path.join(pasta, 'test-params.json'), 'utf8'));
   const config = parametros.configs || {};
+  // na baia o servico esta em outra maquina (caliper/Makefile, HOST_INDY)
+  if (process.env.CALIPER_SERVICO_URL) config.servicoUrl = process.env.CALIPER_SERVICO_URL;
   if (!inteiroPositivo(config.workers)) throw new Error('workers deve ser inteiro positivo.');
   if (!Array.isArray(config.rodadas) || !config.rodadas.length) throw new Error('rodadas deve ser uma lista.');
   for (const rodada of config.rodadas) {

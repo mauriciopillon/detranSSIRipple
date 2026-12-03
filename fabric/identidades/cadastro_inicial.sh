@@ -25,7 +25,6 @@ CLIENTES="${1:-$DADOS/clientes.csv}"
 VEICULOS="${2:-$DADOS/veiculos.csv}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 XRPLEVM_RPC="${XRPLEVM_RPC:-http://127.0.0.1:8545}"
-CARTEIRAS_DIR="$PROJETO/credenciais/dados/carteiras"
 export FABRIC_LOGGING_SPEC=ERROR
 
 # Uso: svc <metodo> <caminho> [json]
@@ -38,6 +37,10 @@ data() {
 	echo "${1//-/}"
 }
 
+command -v cast >/dev/null || {
+	errorln "cast nao encontrado no PATH: rode make env (o .tools entra no PATH pelo make)"
+	exit 1
+}
 if [[ "$(svc GET /saude | jq -r .ok 2>/dev/null)" != "true" ]]; then
 	errorln "Servico de credenciais fora do ar em $SERVICO: rode make up-servico"
 	exit 1
@@ -56,11 +59,12 @@ while IFS=, read -r nome categoria validade; do
 	[[ -z "$nome" ]] && continue
 	emitidas="$(svc GET /emitidas)"
 	tem_cnh="$(jq -r --arg c "$nome" '[.[] | select(.tipo == "CNH" and .carteira == $c and (.revogada | not))] | length' <<<"$emitidas")"
-	if [[ -f "$CARTEIRAS_DIR/$nome.json" && "$tem_cnh" == "0" ]]; then
+	# as carteiras ficam no servico (na baia, em outra maquina): so pela API
+	existe="$(svc GET /carteiras | jq -r --arg n "$nome" 'any(.[]; .nome == $n)')"
+	if [[ "$existe" == "true" && "$tem_cnh" == "0" ]]; then
 		detail "$nome: carteira sem CNH nesta rede, recriada"
-		rm -f "$CARTEIRAS_DIR/$nome.json"
-	fi
-	if [[ ! -f "$CARTEIRAS_DIR/$nome.json" ]]; then
+		svc POST /carteiras "$(jq -cn --arg n "$nome" '{nome: $n, recriar: true}')" >/dev/null
+	elif [[ "$existe" != "true" ]]; then
 		svc POST /carteiras "$(jq -cn --arg n "$nome" '{nome: $n}')" >/dev/null
 		tem_cnh=0
 	fi

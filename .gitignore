@@ -53,3 +53,4 @@ __pycache__/
 
 # PoC externa, so local
 /src_codes/poc_jota
+.baia.env
