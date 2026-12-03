@@ -2,7 +2,7 @@
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
 	up-front down-front up-observabilidade down-observabilidade up-recursos down-recursos \
-	baia-configurar baia-limpar baia-mostrar baia-checar baia-checar-portas up-baia-indy up-baia-oraculo down-baia-indy up-baia-xrplevm \
+	baia-configurar baia-limpar baia-mostrar baia-checar baia-checar-portas baia-client-fabric up-baia-indy up-baia-oraculo down-baia-indy up-baia-xrplevm \
 	baia-autorizar-fabric down-baia-xrplevm up-baia-fabric up-baia-fim down-baia-fabric channel-pagamento-handshake \
 	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
@@ -458,10 +458,14 @@ down-baia-xrplevm:
 up-baia-fabric: env
 	@$(MAKE) --no-print-directory up-fabric indy-deploy-ibc indy-deploy-fabric-msp handshake-fabric-indy \
 		indy-deploy-emissor channel-emissao channel-pagamento-handshake
-	@client="$$($(RELAYER_DIR)/build/yrly --home $(RELAYER_DIR)/home/xrpl_fabric paths list --json | \
-		jq -r '.["xrplevm-a-fabric-pagamento"].src["client-id"]')"; \
+	@client="$$($(MAKE) -s --no-print-directory baia-client-fabric)"; \
 	echo "Proximo (passo 4): make baia-autorizar-fabric CLIENT_FABRIC=$$client na maquina da XRPLEVM"; \
 	echo "                   e make up-baia-oraculo na maquina da Indy."
+
+# client do Fabric na XRPLEVM (passo 4); so o id, para scripts (baia_sbatch.sh)
+baia-client-fabric:
+	@$(RELAYER_DIR)/build/yrly --home $(RELAYER_DIR)/home/xrpl_fabric paths list --json | \
+		jq -er '.["xrplevm-a-fabric-pagamento"].src["client-id"]'
 
 up-baia-fim:
 	@$(MAKE) --no-print-directory configurar-processo cadastro-inicial up-relayer up-relayer-pagamento \
