@@ -83,6 +83,9 @@ class ConectorPedidos extends ConnectorBase {
       status.SetStatusFail();
     }
     registro.total_ms = performance.now() - inicio;
+    // tempo do sistema: sem as provas e a assinatura da VP (tempo do cliente na carteira)
+    const carteira = (registro.provas_ms || 0) + (registro.vp_ms || 0);
+    if (carteira) registro.sistema_ms = registro.total_ms - carteira;
     return this.finalizar(status, registro);
   }
 

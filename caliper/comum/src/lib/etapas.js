@@ -73,9 +73,18 @@ async function esperarAck(ctx, fase, porta, canal, sequencia, registro) {
 const lerPedido = (ctx, pedidoID) => avaliar(ctx.contrato, 'ConsultarPedido', [pedidoID]);
 
 // AuthN/Z: provas das carteiras e SolicitarTransferencia; devolve o id do pedido.
+// provas_ms soma as tentativas (prova refeita tambem e tempo da carteira).
 async function autorizar(ctx, par, registro) {
+  let provasMs = 0;
   const resposta = await comProvasAtuais(
-    () => medir(registro, 'provas', () => provasDoPar(ctx.servico, par)),
+    async () => {
+      try {
+        return await medir(registro, 'provas', () => provasDoPar(ctx.servico, par));
+      } finally {
+        provasMs += registro.provas_ms;
+        registro.provas_ms = provasMs;
+      }
+    },
     (provas) => medir(registro, 'solicitar', () => submeter(ctx.contrato, 'SolicitarTransferencia', [
       par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, ctx.config.valorVeiculo,
     ])),
@@ -85,9 +94,10 @@ async function autorizar(ctx, par, registro) {
 }
 
 // Pagamento: VP assinada pela carteira do comprador, EnviarPagamento e ack da XRPLEVM.
+// vp_ms e so a assinatura na carteira; a leitura do pedido conta como sistema.
 async function pagar(ctx, par, pedidoID, registro) {
+  const pedido = await medir(registro, 'ler_pedido', () => lerPedido(ctx, pedidoID));
   const vp = await medir(registro, 'vp', async () => {
-    const pedido = await lerPedido(ctx, pedidoID);
     const pago = await ctx.servico.pagar(par.comprador.nome, pedido.idPagamento, pedido.contaXRPLOrigem, pedido.valorVeiculo);
     return pago.vp;
   });

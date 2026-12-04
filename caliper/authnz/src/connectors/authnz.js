@@ -1,7 +1,11 @@
-// Uma TxStatus = AuthN/Z de um pedido, como no front: pedido de prova e prova
-// das carteiras do vendedor e do comprador, SolicitarTransferencia (endosso com
-// a verificacao das provas pelo servico) e commit. Cada transacao usa um par
-// vendedor/comprador e um veiculo so seus (comum/scripts/preparar-pares.sh).
+// Uma TxStatus = AuthN/Z de um pedido: SolicitarTransferencia com as provas ja
+// prontas (endosso com a verificacao das provas pelo servico) e commit. As
+// provas sao o tempo do cliente na carteira: cada worker gera as da rodada antes
+// dela (getContext), fora da medicao; pedidos_ms e provas_ms ficam no registro so
+// como informacao. Nada revoga durante o authnz, entao as provas seguem atuais;
+// se uma ficar desatualizada, e refeita dentro da medicao (registro.reprovas).
+// Cada transacao usa um par vendedor/comprador e um veiculo so seus
+// (comum/scripts/preparar-pares.sh).
 const fs = require('fs');
 const path = require('path');
 const { randomUUID } = require('crypto');
@@ -39,12 +43,27 @@ class AuthnzConnector extends ConnectorBase {
     if (!this.pares) {
       this.pares = paresDoWorker(this.workspace, this.workerIndex, this.config.workers);
     }
+    await this.gerarProvas(this.config.rodadas[roundIndex].tx / this.config.workers);
     if (!this.fabric) {
       const rede = JSON.parse(fs.readFileSync(path.join(this.workspace, '.runtime', 'fabric.json'), 'utf8'));
       this.fabric = conectarFabric(rede, this.config.timeoutMs);
       this.contrato = this.fabric.contrato('cc_transferencia');
     }
     return {};
+  }
+
+  // Provas dos proximos n pares (os desta rodada), antes da medicao. O pedido de
+  // prova vale 600 s no servico: por rodada, nao na preparacao.
+  async gerarProvas(n) {
+    this.prontas = new Map();
+    for (const par of this.pares.slice(0, n)) {
+      const tempos = {};
+      try {
+        this.prontas.set(par.indice, { provas: await provasDoPar(this.servico, par, tempos), tempos });
+      } catch {
+        this.prontas.set(par.indice, { tempos });
+      }
+    }
   }
 
   async releaseContext() {
@@ -69,9 +88,17 @@ class AuthnzConnector extends ConnectorBase {
     registro.inicio = Date.now();
     let fase = 'provas';
     try {
+      const pronta = this.prontas?.get(par.indice);
+      Object.assign(registro, pronta?.tempos);
+      if (!pronta?.provas) throw new Error('provas nao geradas antes da rodada');
+      let primeira = true;
       const resultado = await comProvasAtuais(() => {
         fase = 'provas';
-        return provasDoPar(this.servico, par, registro);
+        if (primeira) {
+          primeira = false;
+          return pronta.provas;
+        }
+        return provasDoPar(this.servico, par, {});
       }, async (provas) => {
         fase = 'endosso';
         const marcas = {};

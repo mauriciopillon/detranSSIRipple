@@ -8,7 +8,7 @@ Benchmarks do DETRAN com Hyperledger Caliper 0.7.1 em container temporário
 |---|---|
 | `smoke` | Consultas somente leitura no `cc_transferencia` (`smoke`; `consultas` com `BENCH=consultas PEDIDO_ID=TRF-...`) |
 | `pagamento` | Fabric → relayer → XRPLEVM → ACK no Fabric, direto pelo `cc_ibc` |
-| `authnz` | Provas das carteiras do vendedor e do comprador → `SolicitarTransferencia` (verificação das provas no endosso) |
+| `authnz` | `SolicitarTransferencia` com as provas das carteiras já prontas (geradas por worker antes de cada rodada, fora da medição; verificação das provas no endosso) |
 | `emissao` | Pedido já pago → `RegistrarPagamento` → CRLV emitida na Indy-Besu (ack) → `ConcluirTransferencia` → `CONCLUIDO` |
 | `fluxo` | AuthN/Z → pagamento pelo `cc_transferencia` → ack da XRPLEVM → emissão → `CONCLUIDO`, com o tempo de cada etapa |
 
@@ -133,15 +133,20 @@ p95 e p99 das transações com sucesso.
 
 | Etapa | Cenário | O que mede |
 |---|---|---|
-| `pedidos`, `provas` | `authnz` | Pedidos de prova e geração das provas das duas carteiras |
+| `pedidos`, `provas` | `authnz` | Pedidos de prova e geração das provas antes da rodada: só informação, fora do `total` |
 | `endosso`, `commit` | `authnz` | `SolicitarTransferencia`: endosso (com a verificação das provas) e commit |
 | `provas`, `solicitar` | `fluxo` | Provas das duas carteiras; `SolicitarTransferencia` até o commit |
-| `vp` | `fluxo` | Consulta do pedido e VP do pagamento assinada pela carteira do comprador |
+| `ler_pedido` | `fluxo` | Consulta do pedido antes da VP |
+| `vp` | `fluxo` | VP do pagamento assinada pela carteira do comprador |
 | `fila_pagamento`, `enviar` | `fluxo` | Espera da fila do canal de pagamento; `EnviarPagamento` até o commit |
 | `ack_pagamento` | `fluxo` | Do commit do envio até o ack da XRPLEVM no Fabric |
 | `fila_emissao`, `registrar` | `emissao`, `fluxo` | Espera da fila do canal de emissão; `RegistrarPagamento` (envia o pedido de emissão) |
 | `emissao` | `emissao`, `fluxo` | Até o ack do `DetranEmissor` no Fabric: CRLV emitida |
 | `concluir` | `emissao`, `fluxo` | `ConcluirTransferencia` até `CONCLUIDO` |
+| `sistema` | `fluxo` | `total` sem `provas` e `vp` (tempo do cliente na carteira) |
+
+Provas AnonCreds e assinatura da VP são tempo do cliente na carteira e ficam fora da medida do sistema:
+no `authnz` elas são geradas antes da rodada, e no `fluxo` o `sistema` desconta as duas do `total`.
 
 Os envios de pacote (`EnviarPagamento`, `RegistrarPagamento`) passam um de cada vez por
 canal (`.runtime/fabric-send-channel-N.lock/`); a espera fica em `fila_*`. A chegada dos
