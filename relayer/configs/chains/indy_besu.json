@@ -10,8 +10,8 @@
       "path": "m/44'/60'/0'/0/0"
     },
     "ibc_address": "0x30753E4A8aad7F8597332E813735Def5dD395028",
-    "average_block_time_msec": 1000,
-    "max_retry_for_inclusion": 5,
+    "average_block_time_msec": 250,
+    "max_retry_for_inclusion": 8,
     "gas_estimate_rate": {
       "numerator": 3,
       "denominator": 2

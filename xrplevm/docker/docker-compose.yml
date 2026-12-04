@@ -7,6 +7,7 @@ x-no: &no
   environment: &ambiente
     CHAIN_ID: ${XRPLEVM_CHAIN_ID:-xrplevm_1450001-1}
     HOMEDIR: /app/.exrpd
+    TIMEOUT_COMMIT: ${XRPLEVM_TIMEOUT_COMMIT:-1s}
   networks:
     - xrplevm_net
   depends_on:
