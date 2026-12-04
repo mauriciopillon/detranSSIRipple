@@ -62,7 +62,7 @@ func (s *SmartContract) SendPacket(ctx contractapi.TransactionContextInterface, 
 	if err != nil {
 		return "", fmt.Errorf("cc_ibc: dados em base64 invalidos: %w", err)
 	}
-	k, sdkCtx := newKeeper(ctx.GetStub())
+	k, sdkCtx := newKeeperEnvio(ctx.GetStub())
 	seq, err := k.SendMensagem(sdkCtx, porta, canal, dados, timeoutTimestamp)
 	if err != nil {
 		return "", err

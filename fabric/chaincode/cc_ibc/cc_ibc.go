@@ -89,12 +89,26 @@ type SmartContract struct {
 // Fabric + 1). Também carrega as capabilities e garante a porta transfer
 // ligada ao ICS-20.
 func newKeeper(stub shim.ChaincodeStubInterface) (*ibcadapter.Keeper, sdk.Context) {
+	seqValue, seqTimestamp := currentSequence(stub)
+	return montarKeeper(stub, seqValue, seqTimestamp)
+}
+
+// newKeeperEnvio e o newKeeper do envio de pacote pelos apps (pagamento e
+// mensagens): o SendPacket e o Status dos light clients so usam o tempo do
+// bloco, entao a sequencia do Fabric nao e lida. Ler a chave poria a tx em
+// conflito MVCC com o AdvanceSequence dos relayers no mesmo bloco. Sem a
+// sequencia, a altura fica 0 e o consenso proprio nao e achado (falha, nao
+// aceita estado errado).
+func newKeeperEnvio(stub shim.ChaincodeStubInterface) (*ibcadapter.Keeper, sdk.Context) {
+	return montarKeeper(stub, 0, 0)
+}
+
+func montarKeeper(stub shim.ChaincodeStubInterface, seqValue uint64, seqTimestamp int64) (*ibcadapter.Keeper, sdk.Context) {
 	db := fabricstore.NewFabricDB(stub)
 	keys := ibcadapter.StoreKeys()
 	memKeys := ibcadapter.MemStoreKeys()
 	ms := fabricstore.NewMultiStore(db, keys, memKeys)
 
-	seqValue, seqTimestamp := currentSequence(stub)
 	k := ibcadapter.NewKeeper(cdc, ms, keys, memKeys, seqValue, seqTimestamp, db)
 	k.SetupRouter(stub.SetEvent)
 

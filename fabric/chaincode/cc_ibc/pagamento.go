@@ -94,7 +94,7 @@ func (s *SmartContract) EnviarPagamento(ctx contractapi.TransactionContextInterf
 	if timeoutTimestamp == 0 || timeoutTimestamp <= uint64(agora.UnixNano()) {
 		return "", fmt.Errorf("pagamento: timeout IBC deve estar no futuro")
 	}
-	k, sdkCtx := newKeeper(ctx.GetStub())
+	k, sdkCtx := newKeeperEnvio(ctx.GetStub())
 	sdkCtx = sdkCtx.WithBlockTime(agora)
 	ch, found := k.ChannelKeeper.GetChannel(sdkCtx, ibcadapter.PortaPagamento, canal)
 	if !found || ch.State != channeltypes.OPEN || ch.Ordering != channeltypes.UNORDERED || ch.Version != ibcadapter.VersaoPagamento || ch.Counterparty.PortId != ibcadapter.PortaPagamento {
