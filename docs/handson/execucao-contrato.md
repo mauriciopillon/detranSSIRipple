@@ -16,6 +16,7 @@ Com o [pagamento](pagamento.md#subir-parte-por-parte) no ar:
 
 ```bash
 make indy-deploy-ibc          # IBCHandler e contratos IBC na Indy-Besu
+make indy-deploy-multicall3   # Multicall3 (endereco fixo): o relayer manda o lote numa tx
 make indy-deploy-fabric-msp   # client fabric-msp na Indy-Besu (verifica o endosso do Fabric)
 make handshake-fabric-indy    # clients e connection Fabric <-> Indy-Besu (relayer/home)
 make indy-deploy-emissor      # DetranEmissor ligado a porta emissao
