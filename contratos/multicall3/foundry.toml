@@ -1,0 +1,11 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["../../src_codes"]
+# Multicall3 oficial (pragma 0.8.12), do submodulo do relayer ethereum
+remappings = [
+    "ethereum-ibc-relay-chain/=../../src_codes/ethereum-ibc-relay-chain/",
+]
+
+[lint]
+lint_on_build = false

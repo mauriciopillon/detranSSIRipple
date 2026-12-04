@@ -4,7 +4,7 @@
 	up-front down-front up-observabilidade down-observabilidade up-recursos down-recursos \
 	baia-configurar baia-limpar baia-mostrar baia-checar baia-checar-portas baia-client-fabric up-baia-indy up-baia-oraculo down-baia-indy up-baia-xrplevm \
 	baia-autorizar-fabric down-baia-xrplevm up-baia-fabric up-baia-fim down-baia-fabric channel-pagamento-handshake \
-	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
+	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-multicall3 indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	imagem-servico up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
@@ -124,7 +124,7 @@ $(VENV_OK): requirements.txt
 # ========================== Aplicacao inteira =========================
 # sobe tudo, na ordem com cadastro inicial
 up: env
-	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-fabric-msp \
+	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-multicall3 indy-deploy-fabric-msp \
 		handshake-fabric-indy indy-deploy-emissor channel-emissao up-xrplevm channel-pagamento \
 		up-servico configurar-processo cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
 		up-front
@@ -244,6 +244,10 @@ yui-ibc-deps:
 # deploy dos contratos ibc na indy_besu
 indy-deploy-ibc: yui-ibc-deps
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_ibc.sh
+
+# Multicall3 em endereco fixo: o relayer junta o lote numa tx
+indy-deploy-multicall3:
+	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_multicall3.sh
 
 # deploy do fabricmspclient na indy_besu e registro do client 
 indy-deploy-fabric-msp:
@@ -456,7 +460,7 @@ down-baia-xrplevm:
 
 # ---- maquina do Fabric: rede, contratos na Indy, canais, depois cadastro, relayers e front
 up-baia-fabric: env
-	@$(MAKE) --no-print-directory up-fabric indy-deploy-ibc indy-deploy-fabric-msp handshake-fabric-indy \
+	@$(MAKE) --no-print-directory up-fabric indy-deploy-ibc indy-deploy-multicall3 indy-deploy-fabric-msp handshake-fabric-indy \
 		indy-deploy-emissor channel-emissao channel-pagamento-handshake
 	@client="$$($(MAKE) -s --no-print-directory baia-client-fabric)"; \
 	echo "Proximo (passo 4): make baia-autorizar-fabric CLIENT_FABRIC=$$client na maquina da XRPLEVM"; \
