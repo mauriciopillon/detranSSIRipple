@@ -24,7 +24,7 @@ use std::{
     env, fs,
     path::PathBuf,
     str::FromStr,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use web3::{
     ethabi::{self, ParamType, Token},
@@ -205,11 +205,15 @@ impl Oraculo {
         if situacao != PENDENTE {
             return Ok(false);
         }
+        // seq e duracao para separar o tempo do emissor na latencia da emissao
+        let inicio = Instant::now();
         let id = oraculo::atender(&self.ledger, s).await?;
         let tx = self.enviar("confirmarEmissao", &s.pedido_id, &id).await?;
         log(&format!(
-            "{}: {id} emitida, ack gravado (tx {tx:?})",
-            s.pedido_id
+            "{} (seq {}): {id} emitida, ack gravado em {} ms (tx {tx:?})",
+            s.pedido_id,
+            s.sequencia,
+            inicio.elapsed().as_millis()
         ));
         Ok(true)
     }
@@ -231,7 +235,10 @@ impl Oraculo {
             .map_err(|e| e.to_string())?;
         for l in logs {
             match decodificar(&l.data.0) {
-                Ok(s) => fila.incluir(s, agora()),
+                Ok(s) => {
+                    log(&format!("{} (seq {}): na fila", s.pedido_id, s.sequencia));
+                    fila.incluir(s, agora())
+                }
                 Err(e) => log(&format!(
                     "evento ilegivel no bloco {:?}: {e}",
                     l.block_number

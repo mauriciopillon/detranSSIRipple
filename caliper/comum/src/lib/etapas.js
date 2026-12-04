@@ -57,9 +57,14 @@ async function enviarPeloCanal(ctx, canal, fila, fase, funcao, argumentos, regis
   }
 }
 
+// Grava tambem a sequencia e os horarios absolutos (ms Unix) do commit do envio
+// e do ack, para casar com os logs dos relayers e do oraculo.
 async function esperarAck(ctx, fase, porta, canal, sequencia, registro) {
+  registro[`seq_${fase}`] = Number(sequencia);
+  registro[`${fase}_commit_em`] = Date.now();
   await medir(registro, fase, async () => {
     const ack = await ctx.acks.esperar(porta, canal, sequencia, ctx.config.ackTimeoutMs);
+    registro[`${fase}_ack_em`] = Date.now();
     registro[`consultas_${fase}`] = ack.consultas;
     if (ack.estado !== 'ACK') throw falha(ack.estado === 'TIMEOUT' ? `TIMEOUT_${fase.toUpperCase()}` : 'PRAZO_LOCAL');
   });

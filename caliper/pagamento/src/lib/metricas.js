@@ -7,7 +7,7 @@ function filtrarRegistro(registro, metricas) {
     preparationLatency: ['preparacao_ms'],
     fabricQueueLatency: ['fila_fabric_ms'],
     fabricCommitLatency: ['commit_fabric_ms'],
-    ackLatency: ['ate_ack_ms', 'observacao_ms'],
+    ackLatency: ['ate_ack_ms', 'observacao_ms', 'sequencia', 'commit_em', 'ack_em'],
     gasUsed: ['gas_used'],
     ackQueryCount: ['consultas'],
   };
