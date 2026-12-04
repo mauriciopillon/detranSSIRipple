@@ -18,7 +18,9 @@ services:
     environment:
       RLY_HOME: ${PROJETO:?PROJETO nao definido}/relayer/home/fabric_indy
       RELAY_PATH: ${RELAY_PATH:-fabric_detran-indy_besu-emissao}
-      RELAY_INTERVAL: ${RELAY_INTERVAL:-5s}
+      RELAY_INTERVAL: ${RELAY_INTERVAL:-2s}
+      RELAY_OTIMIZAR_INTERVALO: ${RELAY_OTIMIZAR_INTERVALO:-0s}
+      RELAY_OTIMIZAR_QTD: ${RELAY_OTIMIZAR_QTD:-1}
       RELAY_LOG: ${RELAY_LOG:-summary}
       RELAY_HEARTBEAT: ${RELAY_HEARTBEAT:-12}
     volumes:
@@ -38,7 +40,9 @@ services:
     environment:
       RLY_HOME: ${PROJETO:?PROJETO nao definido}/relayer/home/xrpl_fabric
       RELAY_PATH: ${RELAY_PATH_PAGAMENTO:-xrplevm-a-fabric-pagamento}
-      RELAY_INTERVAL: ${RELAY_INTERVAL:-5s}
+      RELAY_INTERVAL: ${RELAY_INTERVAL:-2s}
+      RELAY_OTIMIZAR_INTERVALO: ${RELAY_OTIMIZAR_INTERVALO:-0s}
+      RELAY_OTIMIZAR_QTD: ${RELAY_OTIMIZAR_QTD:-1}
       RELAY_LOG: ${RELAY_LOG:-summary}
       RELAY_HEARTBEAT: ${RELAY_HEARTBEAT:-12}
     volumes:

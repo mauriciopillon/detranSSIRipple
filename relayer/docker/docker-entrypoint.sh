@@ -8,7 +8,10 @@
 # Variaveis:
 #   RLY_HOME        home do relayer (obrigatoria)
 #   RELAY_PATH      path relayado (obrigatoria)
-#   RELAY_INTERVAL  intervalo do relay continuo (padrao 5s)
+#   RELAY_INTERVAL  intervalo do relay continuo (padrao 2s)
+#   RELAY_OTIMIZAR_INTERVALO  idade minima do pacote/ack mais antigo para relayar
+#                   (padrao 0s; o yrly usa 10s)
+#   RELAY_OTIMIZAR_QTD  ou quantidade minima pendente (padrao 1; o yrly usa 5)
 #   RELAY_LOG       summary (padrao): so as linhas [RELAY], erros e avisos;
 #                   full: log completo do yrly + as linhas [RELAY]
 #   RELAY_HEARTBEAT linha de vida a cada N ciclos sem relay (padrao 12; 0 desliga)
@@ -54,10 +57,18 @@ require_established_path() {
 case "$MODE" in
 	service)
 		require_established_path
-		infoln "Relay continuo do path $RELAY_PATH (intervalo ${RELAY_INTERVAL:-5s})"
+		intervalo="${RELAY_INTERVAL:-2s}"
+		otimizar_intervalo="${RELAY_OTIMIZAR_INTERVALO:-0s}"
+		otimizar_qtd="${RELAY_OTIMIZAR_QTD:-1}"
+		infoln "Relay continuo do path $RELAY_PATH (intervalo $intervalo, espera ate $otimizar_intervalo ou $otimizar_qtd pendentes)"
 		exec 3> >(relay_log_filter)
 		filter=$!
-		"${RLY[@]}" service start "$RELAY_PATH" --relay-interval "${RELAY_INTERVAL:-5s}" >&3 2>&3 &
+		# o yrly segura pacotes e acks ate terem a idade minima ou juntarem a
+		# quantidade minima, nos dois sentidos
+		"${RLY[@]}" service start "$RELAY_PATH" --relay-interval "$intervalo" \
+			--src-relay-optimize-interval "$otimizar_intervalo" --src-relay-optimize-count "$otimizar_qtd" \
+			--dst-relay-optimize-interval "$otimizar_intervalo" --dst-relay-optimize-count "$otimizar_qtd" \
+			>&3 2>&3 &
 		child=$!
 		stopping=0
 		trap 'stopping=1; kill -TERM "$child" 2>/dev/null' TERM INT
