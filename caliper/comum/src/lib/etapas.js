@@ -7,7 +7,7 @@ const { performance } = require('perf_hooks');
 const { conectarFabric, submeter, avaliar } = require('./fabric');
 const { adquirirEnvio } = require('./fila-fabric');
 const { escutaAcks } = require('./acks');
-const { servicoCredenciais, provasDoPar } = require('./credenciais');
+const { servicoCredenciais, provasDoPar, comProvasAtuais } = require('./credenciais');
 
 function falha(codigo) {
   const erro = new Error(codigo);
@@ -74,10 +74,13 @@ const lerPedido = (ctx, pedidoID) => avaliar(ctx.contrato, 'ConsultarPedido', [p
 
 // AuthN/Z: provas das carteiras e SolicitarTransferencia; devolve o id do pedido.
 async function autorizar(ctx, par, registro) {
-  const provas = await medir(registro, 'provas', () => provasDoPar(ctx.servico, par));
-  const resposta = await medir(registro, 'solicitar', () => submeter(ctx.contrato, 'SolicitarTransferencia', [
-    par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, ctx.config.valorVeiculo,
-  ]));
+  const resposta = await comProvasAtuais(
+    () => medir(registro, 'provas', () => provasDoPar(ctx.servico, par)),
+    (provas) => medir(registro, 'solicitar', () => submeter(ctx.contrato, 'SolicitarTransferencia', [
+      par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, ctx.config.valorVeiculo,
+    ])),
+    registro,
+  );
   return Buffer.from(resposta).toString('utf8');
 }
 

@@ -28,11 +28,14 @@ type ProvaParte struct {
 
 // resposta do servico
 type Veredito struct {
-	Valida    bool                         `json:"valida"`
-	Motivo    string                       `json:"motivo"`
-	Revelados map[string]map[string]string `json:"revelados"`
-	Titular   string                       `json:"titular"`
-	CredDefs  []CredDefVerificada          `json:"credDefs"`
+	Valida bool   `json:"valida"`
+	Motivo string `json:"motivo"`
+	// recusa so porque o registro de revogacao mudou depois da prova; o cliente
+	// refaz a prova com o estado novo
+	Desatualizada bool                         `json:"desatualizada"`
+	Revelados     map[string]map[string]string `json:"revelados"`
+	Titular       string                       `json:"titular"`
+	CredDefs      []CredDefVerificada          `json:"credDefs"`
 }
 
 type CredDefVerificada struct {
@@ -87,6 +90,9 @@ func verificarParte(
 	var v Veredito
 	if err := json.Unmarshal(dados, &v); err != nil {
 		return nil, fmt.Errorf("VERIFICACAO_FALHOU: veredito do %s ilegível: %v", papel, err)
+	}
+	if !v.Valida && v.Desatualizada {
+		return nil, fmt.Errorf("PROVA_DESATUALIZADA: %s: %s", papel, v.Motivo)
 	}
 	if !v.Valida {
 		return nil, fmt.Errorf("PROVA_RECUSADA: %s: %s", papel, v.Motivo)

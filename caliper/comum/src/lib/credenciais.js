@@ -1,6 +1,7 @@
 // Cliente do servico AnonCreds do Detran, como o front: pedido de prova do
 // papel, prova da carteira e pagamento. A verificacao fica no cc_transferencia.
 const { performance } = require('perf_hooks');
+const { motivoErro } = require('./fabric');
 
 function servicoCredenciais(url, timeoutMs) {
   async function chamar(caminho, corpo) {
@@ -45,4 +46,22 @@ async function provasDoPar(servico, par, tempos = {}) {
   return provas;
 }
 
-module.exports = { servicoCredenciais, provasDoPar };
+// Gera as provas e envia. Se o registro de revogacao ganhou uma entrada entre a
+// prova e a verificacao no endosso (PROVA_DESATUALIZADA), nada foi gravado: refaz
+// as provas com o estado novo e envia de novo. A verificacao continua exigindo
+// o estado mais recente. registro.reprovas conta as provas refeitas.
+const TENTATIVAS_PROVA = 3;
+
+async function comProvasAtuais(gerar, enviar, registro = {}) {
+  for (let tentativa = 1; ; tentativa += 1) {
+    const provas = await gerar();
+    try {
+      return await enviar(provas);
+    } catch (erro) {
+      if (tentativa >= TENTATIVAS_PROVA || motivoErro(erro) !== 'PROVA_DESATUALIZADA') throw erro;
+      registro.reprovas = tentativa;
+    }
+  }
+}
+
+module.exports = { servicoCredenciais, provasDoPar, comProvasAtuais };

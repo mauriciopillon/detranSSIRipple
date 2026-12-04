@@ -23,6 +23,10 @@ pub struct Veredito {
     pub valida: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub motivo: Option<String>,
+    // recusa so porque o registro de revogacao ganhou uma entrada depois da
+    // prova: o cliente pode refazer a prova com o estado novo
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub desatualizada: bool,
     pub revelados: BTreeMap<String, BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub titular: Option<String>,
@@ -60,6 +64,7 @@ impl Veredito {
         Veredito {
             valida: false,
             motivo: Some(motivo),
+            desatualizada: false,
             revelados: BTreeMap::new(),
             titular: None,
             cred_defs: Vec::new(),
@@ -131,10 +136,13 @@ impl Verifier {
             // revogacao posterior a prova a invalida
             let atual = ledger.get_rev_status(&rev_id.0, u64::MAX).await?;
             if momento < atual.timestamp {
-                return Ok(Veredito::recusa(format!(
-                    "estado de revogacao desatualizado em {} (prova de {momento}, ultima entrada {})",
-                    rev_id.0, atual.timestamp
-                )));
+                return Ok(Veredito {
+                    desatualizada: true,
+                    ..Veredito::recusa(format!(
+                        "estado de revogacao desatualizado em {} (prova de {momento}, ultima entrada {})",
+                        rev_id.0, atual.timestamp
+                    ))
+                });
             }
             if !rev_defs.contains_key(rev_id) {
                 let def = ledger.get_rev_reg_def(&rev_id.0, &id.cred_def_id.0).await?;
@@ -158,6 +166,7 @@ impl Verifier {
             Ok(true) => Ok(Veredito {
                 valida: true,
                 motivo: None,
+                desatualizada: false,
                 revelados,
                 titular: None,
                 cred_defs: Vec::new(),

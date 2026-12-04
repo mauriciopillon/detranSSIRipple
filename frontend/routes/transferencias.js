@@ -42,24 +42,32 @@ router.get('/pedidos/:id', async (req, res) => {
   }
 });
 
+// o registro de revogacao pode ganhar uma entrada entre a prova e a verificacao
+// no endosso (PROVA_DESATUALIZADA, nada gravado): refaz as provas com o estado
+// novo e envia de novo
+const TENTATIVAS_PROVA = 3;
+
 router.post('/pedidos', async (req, res) => {
   const { placa, carteiraVendedor, carteiraComprador, valorVeiculo } = req.body;
   try {
-    const vendedor = await credenciais.provarParte('vendedor', carteiraVendedor, placa);
-    if (vendedor.erro) return res.status(422).json({ erro: vendedor.erro, etapa: 'vendedor' });
-    const comprador = await credenciais.provarParte('comprador', carteiraComprador);
-    if (comprador.erro) return res.status(422).json({ erro: comprador.erro, etapa: 'comprador' });
-    const usadas = { vendedor: vendedor.usadas, comprador: comprador.usadas };
+    for (let tentativa = 1; ; tentativa += 1) {
+      const vendedor = await credenciais.provarParte('vendedor', carteiraVendedor, placa);
+      if (vendedor.erro) return res.status(422).json({ erro: vendedor.erro, etapa: 'vendedor' });
+      const comprador = await credenciais.provarParte('comprador', carteiraComprador);
+      if (comprador.erro) return res.status(422).json({ erro: comprador.erro, etapa: 'comprador' });
+      const usadas = { vendedor: vendedor.usadas, comprador: comprador.usadas };
 
-    try {
-      const id = await submit(
-        'cc_transferencia', 'SolicitarTransferencia',
-        placa, 'ANONCREDS', JSON.stringify(vendedor.prova), JSON.stringify(comprador.prova),
-        String(valorVeiculo),
-      );
-      res.json({ ok: true, pedidoID: id, usadas });
-    } catch (err) {
-      res.status(400).json({ erro: err.message, usadas });
+      try {
+        const id = await submit(
+          'cc_transferencia', 'SolicitarTransferencia',
+          placa, 'ANONCREDS', JSON.stringify(vendedor.prova), JSON.stringify(comprador.prova),
+          String(valorVeiculo),
+        );
+        return res.json({ ok: true, pedidoID: id, usadas });
+      } catch (err) {
+        if (tentativa < TENTATIVAS_PROVA && /PROVA_DESATUALIZADA:/.test(err.message)) continue;
+        return res.status(400).json({ erro: err.message, usadas });
+      }
     }
   } catch (err) {
     res.status(400).json({ erro: err.message });

@@ -8,7 +8,7 @@ const { randomUUID } = require('crypto');
 const { performance } = require('perf_hooks');
 const { ConnectorBase, TxStatus, CaliperUtils } = require('@hyperledger/caliper-core');
 const { conectarFabric, submeter, motivoErro } = require('../../../comum/src/lib/fabric');
-const { servicoCredenciais, provasDoPar } = require('../../../comum/src/lib/credenciais');
+const { servicoCredenciais, provasDoPar, comProvasAtuais } = require('../../../comum/src/lib/credenciais');
 const { paresDoWorker, registrarUso } = require('../../../comum/src/lib/pares');
 const { pastaResultados } = require('../../../comum/src/lib/resultados');
 
@@ -69,15 +69,20 @@ class AuthnzConnector extends ConnectorBase {
     registro.inicio = Date.now();
     let fase = 'provas';
     try {
-      const provas = await provasDoPar(this.servico, par, registro);
-      fase = 'endosso';
-      const marcas = {};
-      const t2 = performance.now();
-      const resultado = await submeter(this.contrato, 'SolicitarTransferencia', [
-        par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, this.config.valorVeiculo,
-      ], (tx) => { registro.fabric_tx = tx; }, marcas);
-      registro.endosso_ms = marcas.endossado - t2;
-      registro.commit_ms = performance.now() - marcas.endossado;
+      const resultado = await comProvasAtuais(() => {
+        fase = 'provas';
+        return provasDoPar(this.servico, par, registro);
+      }, async (provas) => {
+        fase = 'endosso';
+        const marcas = {};
+        const t2 = performance.now();
+        const r = await submeter(this.contrato, 'SolicitarTransferencia', [
+          par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, this.config.valorVeiculo,
+        ], (tx) => { registro.fabric_tx = tx; }, marcas);
+        registro.endosso_ms = marcas.endossado - t2;
+        registro.commit_ms = performance.now() - marcas.endossado;
+        return r;
+      }, registro);
       registro.pedido = Buffer.from(resultado).toString('utf8');
       registro.resultado = 'success';
       status.SetStatusSuccess();
