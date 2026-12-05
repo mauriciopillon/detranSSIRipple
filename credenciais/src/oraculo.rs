@@ -202,10 +202,7 @@ fn valor<'a>(e: &'a Emitida, nome: &str) -> &'a str {
 
 // carteira do titular pelo DID (na poc as carteiras ficam no servico)
 pub fn carteira_do_did(did: &str) -> Result<Carteira, String> {
-    Carteira::listar()?
-        .into_iter()
-        .find(|c| c.did.eq_ignore_ascii_case(did))
-        .ok_or_else(|| format!("nenhuma carteira com o DID {did}"))
+    Carteira::do_did(did)?.ok_or_else(|| format!("nenhuma carteira com o DID {did}"))
 }
 
 // pedido do lote pronto para a transacao de confirmacao
