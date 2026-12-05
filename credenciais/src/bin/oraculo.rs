@@ -10,7 +10,9 @@
 //   INDY_RPC               no da indy_besu (padrao http://127.0.0.1:8645)
 //   DETRAN_EMISSOR         endereco do DetranEmissor (padrao: deployments da indy_besu)
 //   INDY_DEPLOYMENTS       arquivo de deployments da indy_besu (padrao indy-besu/deployments/indy_besu.json)
-//   ORACULO_INTERVALO_SEG  intervalo entre as leituras e espera da 1a nova tentativa (padrao 3)
+//   ORACULO_INTERVALO_MS   intervalo entre as leituras dos eventos e entre as
+//                          consultas do recibo (padrao 250; o bloco da indy_besu e de 1 s)
+//   ORACULO_ESPERA_SEG     espera da 1a nova tentativa de um pedido que falhou (padrao 3)
 //   ORACULO_ESPERA_MAX_SEG espera maxima entre tentativas do mesmo pedido (padrao 60)
 //
 // So atende pedido PENDENTE no contrato; ao subir, le os eventos desde o bloco 0
@@ -47,11 +49,15 @@ use web3::{
 const PENDENTE: u64 = 1;
 const CONFIRMADA: u64 = 2;
 const GAS: u64 = 3_000_000;
+// quanto a transacao espera pelo recibo antes de virar falha (nova tentativa)
+const RECIBO_MAX: Duration = Duration::from_secs(60);
 // o Besu limita o intervalo do eth_getLogs (padrao 5000 blocos): le em janelas
 const JANELA: u64 = 1000;
 const EVENTO: &str = "EmissaoSolicitada(bytes32,string,string,string,string,string,string,uint64)";
 
 struct Oraculo {
+    // entre as consultas do recibo
+    intervalo: Duration,
     // acertar o acumulador local com a rede no proximo preparo (ao subir e
     // depois de uma falha)
     sincronizar: Cell<bool>,
@@ -73,7 +79,7 @@ fn agora() -> u64 {
         .unwrap_or_default()
 }
 
-fn env_seg(nome: &str, padrao: u64) -> u64 {
+fn env_num(nome: &str, padrao: u64) -> u64 {
     env::var(nome)
         .ok()
         .and_then(|s| s.parse().ok())
@@ -241,7 +247,8 @@ impl Oraculo {
             .send_raw_transaction(assinada.raw_transaction)
             .await
             .map_err(|e| e.to_string())?;
-        for _ in 0..60 {
+        let inicio = Instant::now();
+        while inicio.elapsed() < RECIBO_MAX {
             if let Some(recibo) = self
                 .web3
                 .eth()
@@ -254,7 +261,7 @@ impl Oraculo {
                 }
                 return Ok(hash);
             }
-            async_std::task::sleep(Duration::from_secs(1)).await;
+            async_std::task::sleep(self.intervalo).await;
         }
         Err(format!("{funcao} sem recibo (tx {hash:?})"))
     }
@@ -400,8 +407,11 @@ async fn main() {
 
 async fn rodar() -> Result<(), String> {
     let rpc = env::var("INDY_RPC").unwrap_or_else(|_| "http://127.0.0.1:8645".to_string());
-    let intervalo = env_seg("ORACULO_INTERVALO_SEG", 3);
-    let mut fila = Fila::nova(intervalo, env_seg("ORACULO_ESPERA_MAX_SEG", 60));
+    let intervalo = Duration::from_millis(env_num("ORACULO_INTERVALO_MS", 250).max(1));
+    let mut fila = Fila::nova(
+        env_num("ORACULO_ESPERA_SEG", 3),
+        env_num("ORACULO_ESPERA_MAX_SEG", 60),
+    );
     let web3 = Web3::new(Http::new(&rpc).map_err(|e| e.to_string())?);
     let chain_id = web3
         .eth()
@@ -413,6 +423,7 @@ async fn rodar() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let oraculo = Oraculo {
         sincronizar: Cell::new(true),
+        intervalo,
         web3,
         ledger: BesuLedger::new().await?,
         contrato: endereco_emissor()?,
@@ -420,8 +431,9 @@ async fn rodar() -> Result<(), String> {
         chain_id,
     };
     log(&format!(
-        "escutando o DetranEmissor {:?} em {rpc}",
-        oraculo.contrato
+        "escutando o DetranEmissor {:?} em {rpc} a cada {} ms",
+        oraculo.contrato,
+        intervalo.as_millis()
     ));
 
     // os blocos sempre avancam depois de lidos: a nova tentativa e por pedido
@@ -444,6 +456,6 @@ async fn rodar() -> Result<(), String> {
             Err(e) => log(&format!("indy_besu fora do ar: {e}")),
         }
         oraculo.tentar(&mut fila).await;
-        async_std::task::sleep(Duration::from_secs(intervalo)).await;
+        async_std::task::sleep(intervalo).await;
     }
 }
