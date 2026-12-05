@@ -181,16 +181,12 @@ func (r *msgResult) Events() []core.MsgEventLog { return r.events }
 
 var _ core.MsgResult = (*msgResult)(nil)
 
-// SendMsgs envia as Msgs uma a uma (cada uma é uma transação) e avisa o
+// SendMsgs envia as Msgs (cada uma e uma transacao, ver enviarMsgs) e avisa o
 // listener.
 func (c *Chain) SendMsgs(ctx context.Context, msgs []sdk.Msg) ([]core.MsgID, error) {
-	ids := make([]core.MsgID, 0, len(msgs))
-	for _, msg := range msgs {
-		id, err := c.sendMsg(ctx, msg)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
+	ids, err := enviarMsgs(ctx, msgs, c.sendMsg)
+	if err != nil {
+		return nil, err
 	}
 	if c.listener != nil {
 		if err := c.listener.OnSentMsg(ctx, msgs); err != nil {
