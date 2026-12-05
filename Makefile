@@ -193,14 +193,16 @@ channel-pagamento-handshake: build-relayer gen-fabric-config
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
 
-# relay continuo da emissao (gera a imagem na primeira vez)
+# relay continuo da emissao; a imagem e refeita sempre (com o cache do Docker
+# so recompila se o codigo mudou), para nao subir um relayer de outro commit
+# que ficou na maquina
 up-relayer:
-	@docker image inspect $(RELAYER_IMAGE) >/dev/null 2>&1 || $(MAKE) --no-print-directory build-relayer-image
+	@docker build --quiet -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) . >/dev/null
 	@$(RELAYER_COMPOSE) up --detach relayer_fabric_indy
 
 # relay continuo do pagamento (depois do channel-pagamento)
 up-relayer-pagamento:
-	@docker image inspect $(RELAYER_IMAGE) >/dev/null 2>&1 || $(MAKE) --no-print-directory build-relayer-image
+	@docker build --quiet -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) . >/dev/null
 	@$(RELAYER_COMPOSE) up --detach relayer_xrpl_fabric
 
 # derruba os dois relayers
