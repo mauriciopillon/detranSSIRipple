@@ -1,6 +1,6 @@
 [submodule "src_codes/yui-relayer"]
 	path = src_codes/yui-relayer
-	url = https://github.com/brunolima2696/yui-relayer.git
+	url = https://github.com/RianValcanaia/yui-relayer.git
 [submodule "src_codes/ethereum-ibc-relay-chain"]
 	path = src_codes/ethereum-ibc-relay-chain
 	url = https://github.com/RianValcanaia/ethereum-ibc-relay-chain.git
