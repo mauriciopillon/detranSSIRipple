@@ -16,6 +16,7 @@ services:
     restart: unless-stopped
     environment:
       SERVICO_ADDR: 0.0.0.0:8080
+      SERVICO_THREADS: ${SERVICO_THREADS:-8}
       DETRAN_DADOS: ${PROJETO}/credenciais/dados
       INDY_CONFIG: ${PROJETO}/credenciais/config/indy_besu.json
       INDY_BESU_DIR: ${PROJETO}/src_codes/indy-besu

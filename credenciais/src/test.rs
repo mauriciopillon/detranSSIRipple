@@ -398,15 +398,17 @@ fn verificacao_idempotente() {
     let resposta = json!({"valida": true, "titular": "did:ethr:0xa1"});
     match pedidos.verificar("1", &r, 110).unwrap() {
         Verificacao::Nova { pedido: p, .. } => assert_eq!(p, pedido),
-        Verificacao::Repetida(_) => panic!("primeira verificacao nao e repetida"),
+        outra => panic!("primeira verificacao deveria ser nova: {outra:?}"),
     }
+    // outra thread com o mesmo pedido antes do veredito: espera
+    assert!(matches!(pedidos.verificar("1", &r, 115).unwrap(), Verificacao::EmAndamento));
     pedidos.registrar("1", &r, resposta.clone(), 120);
 
     // mesma prova: mesma resposta, quantas vezes for
     for _ in 0..2 {
         match pedidos.verificar("1", &r, 130).unwrap() {
             Verificacao::Repetida(guardada) => assert_eq!(guardada, resposta),
-            Verificacao::Nova { .. } => panic!("deveria devolver o veredito guardado"),
+            outra => panic!("deveria devolver o veredito guardado: {outra:?}"),
         }
     }
     // outra prova para o mesmo pedido
@@ -423,6 +425,7 @@ fn verificacao_idempotente() {
     let Verificacao::Nova { pedido: p, criado } = pedidos.verificar("2", &r, 210).unwrap() else {
         panic!("esperava a primeira verificacao")
     };
+    assert!(matches!(pedidos.verificar("2", &r, 215).unwrap(), Verificacao::EmAndamento));
     pedidos.devolver("2", p, criado);
     assert!(matches!(pedidos.verificar("2", &r, 220).unwrap(), Verificacao::Nova { .. }));
 
