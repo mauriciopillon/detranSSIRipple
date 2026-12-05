@@ -3,8 +3,10 @@
 # Autenticação (AuthN/Z)
 
 O comprador pede a transferência, o vendedor prova com AnonCreds que tem CNH e a CRLV da
-placa (o comprador, só a CNH), o `cc_transferencia` verifica as provas no serviço de
-credenciais e o `cc_veiculo` reserva o veículo. O pedido termina em `AGUARDANDO_PAGAMENTO`.
+placa (o comprador, só a CNH), o front verifica as provas no serviço de credenciais, que
+devolve os atestados (vereditos assinados com Ed25519), o `cc_transferencia` confere a
+assinatura com a chave do serviço na Config e o `cc_veiculo` reserva o veículo. O pedido
+termina em `AGUARDANDO_PAGAMENTO`.
 
 ![AuthN/Z](../svgs/authNZ.svg)
 
@@ -81,6 +83,11 @@ responder() {
 	r="$(svc POST /provar "$(jq -cn --arg c "$1" --argjson p "$(jq -c .pedido <<<"$2")" '{carteira: $c, pedido: $p}')")"
 	jq -cn --arg id "$(jq -r .id <<<"$2")" --argjson r "$r" '{pedido: $id, prova: $r.prova, assinatura: $r.assinatura}'
 }
+
+# verificacao da resposta no servico: o atestado (veredito assinado) vai ao chaincode
+atestar() {
+	svc POST /verificar "$1" | jq -c '.atestado // .'
+}
 ```
 
 **2. Cadastro (antes do AuthN/Z)**
@@ -117,34 +124,43 @@ VALOR=1000000000000000000
 # pedido de prova do vendedor (CNH e CRLV)
 PED_V="$(svc POST /pedidos "{\"papel\":\"vendedor\",\"placa\":\"$PLACA\"}")"
 
-# pedido de prova do comprador (CNH)
-PED_C="$(svc POST /pedidos '{"papel":"comprador"}')"
+# pedido de prova do comprador (CNH); a placa vai no pedido que ele assina
+PED_C="$(svc POST /pedidos "{\"papel\":\"comprador\",\"placa\":\"$PLACA\"}")"
 ```
 
 **5. Vendedor responde com a VP (passos 3 e 4)**
 
 ```bash
-# prova da CNH e da CRLV da placa + nonce assinado com a chave do DID
+# prova da CNH e da CRLV da placa + pedido (papel, placa e nonce) assinado com a chave do DID
 PV="$(responder vendedor "$PED_V")"
 ```
 
 **6. Comprador responde com a VP (passos 5 e 6)**
 
 ```bash
-# prova da CNH + nonce assinado com a chave do DID
+# prova da CNH + pedido (papel, placa e nonce) assinado com a chave do DID
 PC="$(responder comprador "$PED_C")"
 ```
 
-**7. SolicitarTransferencia, verificação e reserva (passos 7 a 16)**
+**7. Verificação, SolicitarTransferencia e reserva (passos 7 a 16)**
 
 ```bash
-# o cc_transferencia chama POST /verificar para cada prova (o servico resolve schema,
-# CredDef e revogacao na Indy-Besu) e o cc_veiculo reserva o veiculo
-$INVOCAR svc-detran cc_transferencia "$(jq -cn --arg p "$PLACA" --arg pv "$PV" --arg pc "$PC" --arg v "$VALOR" \
+# POST /verificar para cada prova: o servico resolve schema, CredDef e revogacao na
+# Indy-Besu e devolve o atestado (papel, placa e nonce do pedido, titular, CredDefs,
+# validade de 120 s), assinado com a chave Ed25519 do servico
+AV="$(atestar "$PV")"
+AC="$(atestar "$PC")"
+jq -r .dados <<<"$AV" | jq
+
+# o cc_transferencia confere a assinatura com a chaveServico da Config (sem chamar o
+# servico), o papel, a placa, a validade e o nonce ainda nao usado; o cc_veiculo
+# reserva o veiculo
+$INVOCAR svc-detran cc_transferencia "$(jq -cn --arg p "$PLACA" --arg pv "$AV" --arg pc "$AC" --arg v "$VALOR" \
 	'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, $v]}')"
 
-# as duas chamadas POST /verificar no log do servico (Ctrl+C sai)
-make logs-servico
+# a chave que o chaincode usa e a do servico
+$INVOCAR svc-detran cc_transferencia '{"function":"ConsultarConfig","Args":[]}' query | jq -r .chaveServico
+svc GET /chave | jq -r .chave
 ```
 
 **8. Pedido criado (passos 17 e 18)**
@@ -157,10 +173,13 @@ $INVOCAR svc-detran cc_transferencia '{"function":"ListarPedidos","Args":[]}' qu
 $INVOCAR svc-detran cc_veiculo "{\"function\":\"GetVeiculo\",\"Args\":[\"$PLACA\"]}" query | jq
 ```
 
-O pedido sai em `AGUARDANDO_PAGAMENTO` e o veículo, `Em Transferência`. A solicitação é
-recusada (`PROVA_RECUSADA`) se uma credencial estiver revogada ou vencida, se o DID estiver
-desativado na Indy-Besu ou se o comprador não tiver carteira no serviço; e `VEICULO_RESERVADO`
-se a placa já tiver pedido aberto.
+O pedido sai em `AGUARDANDO_PAGAMENTO` e o veículo, `Em Transferência`. O serviço recusa a
+prova (sem atestado) se uma credencial estiver revogada ou vencida, se o DID estiver
+desativado na Indy-Besu ou se o comprador não tiver carteira no serviço. O `cc_transferencia`
+recusa o atestado adulterado, de outro papel ou de outra chave (`ATESTADO_INVALIDO`), de
+outra placa (`PLACA_DIVERGENTE`), vencido (`ATESTADO_EXPIRADO`) ou com o pedido de prova já
+usado em outra transferência (`PROVA_REUTILIZADA`); e `VEICULO_RESERVADO` se a placa já
+tiver pedido aberto.
 
 ## Testes
 
@@ -168,8 +187,8 @@ se a placa já tiver pedido aberto.
 |---|---|---|
 | `make test-credenciais` | Emissão, prova, revogação e verificação AnonCreds, sem rede | nada |
 | `make teste-emissao` | Emissão, provas e revogação contra a Indy-Besu | `up-indy` |
-| `make teste-servico` | Serviço por HTTP: prova válida, assinatura de outra carteira, predicado falso, revogada | `up-indy`, `up-fabric`, `up-servico` |
-| `make fluxo-feliz` | AuthN/Z nos chaincodes: CNH revogada, DID desativado e comprador sem carteira recusados; pedido criado; segunda reserva recusada | `up-indy`, `up-fabric`, `configurar-processo`, `up-servico` |
+| `make teste-servico` | Serviço por HTTP: prova válida e atestado, assinatura de outra carteira ou só do nonce, pedido sem placa, predicado falso, revogada | `up-indy`, `up-fabric`, `up-servico` |
+| `make fluxo-feliz` | AuthN/Z: CNH revogada, DID desativado e comprador sem carteira recusados pelo serviço; atestado adulterado, de outro papel, de outra placa e reutilizado recusados pelo chaincode; pedido criado; segunda reserva recusada | `up-indy`, `up-fabric`, `configurar-processo`, `up-servico` |
 
 ## Derrubar
 

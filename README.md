@@ -191,7 +191,7 @@ Os benchmarks ficam em [`caliper/`](caliper/README.md), um cenário por pasta, c
 |---|---|
 | `smoke` | Consultas somente leitura no `cc_transferencia` |
 | `pagamento` | Pagamento direto pelo `cc_ibc` até o ack da XRPLEVM |
-| `authnz` | Provas das carteiras e `SolicitarTransferencia` |
+| `authnz` | Provas das carteiras, verificação no serviço e `SolicitarTransferencia` |
 | `emissao` | Pedido pago até a CRLV emitida e `CONCLUIDO` |
 | `fluxo` | Da AuthN/Z ao `CONCLUIDO`, com o tempo de cada etapa |
 

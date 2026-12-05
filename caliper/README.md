@@ -8,7 +8,7 @@ Benchmarks do DETRAN com Hyperledger Caliper 0.7.1 em container temporário
 |---|---|
 | `smoke` | Consultas somente leitura no `cc_transferencia` (`smoke`; `consultas` com `BENCH=consultas PEDIDO_ID=TRF-...`) |
 | `pagamento` | Fabric → relayer → XRPLEVM → ACK no Fabric, direto pelo `cc_ibc` |
-| `authnz` | `SolicitarTransferencia` com as provas das carteiras já prontas (geradas por worker antes de cada rodada, fora da medição; verificação das provas no endosso) |
+| `authnz` | Verificação no serviço (atestados) e `SolicitarTransferencia` com as provas das carteiras já prontas (geradas por worker antes de cada rodada, fora da medição); o endosso só confere a assinatura dos atestados |
 | `emissao` | Pedido já pago → `RegistrarPagamento` → CRLV emitida na Indy-Besu (ack) → `ConcluirTransferencia` → `CONCLUIDO` |
 | `fluxo` | AuthN/Z → pagamento pelo `cc_transferencia` → ack da XRPLEVM → emissão → `CONCLUIDO`, com o tempo de cada etapa |
 
@@ -134,7 +134,8 @@ p95 e p99 das transações com sucesso.
 | Etapa | Cenário | O que mede |
 |---|---|---|
 | `pedidos`, `provas` | `authnz` | Pedidos de prova e geração das provas antes da rodada: só informação, fora do `total` |
-| `endosso`, `commit` | `authnz` | `SolicitarTransferencia`: endosso (com a verificação das provas) e commit |
+| `verificar` | `authnz`, `fluxo` | `POST /verificar` das duas provas no serviço (em paralelo), que devolve os atestados |
+| `endosso`, `commit` | `authnz` | `SolicitarTransferencia`: endosso (confere os atestados, sem chamar o serviço) e commit |
 | `provas`, `solicitar` | `fluxo` | Provas das duas carteiras; `SolicitarTransferencia` até o commit |
 | `ler_pedido` | `fluxo` | Consulta do pedido antes da VP |
 | `vp` | `fluxo` | VP do pagamento assinada pela carteira do comprador |
