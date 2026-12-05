@@ -479,3 +479,57 @@ fn falha_de_rpc_da_indy_besu_e_transitoria() {
     assert!(!transitorio("CredDef x: Contract: Invalid response data: not found"));
     assert!(!transitorio("pedido x desconhecido ou expirado"));
 }
+
+// o titular assina o nome do pedido (papel e placa) com o nonce: a mesma
+// assinatura nao vale para outro veiculo nem para o nonce sozinho
+#[test]
+fn titular_assina_papel_placa_e_nonce() {
+    use crate::assinatura::{assinar, signatario};
+    let pedido = json!({"name": "transferencia-comprador ABC1D23", "nonce": "42"});
+    let mensagem = Verifier::mensagem_do_titular(&pedido).unwrap();
+    assert_eq!(mensagem, "Detran: transferencia-comprador ABC1D23\nnonce: 42");
+    let outra = json!({"name": "transferencia-comprador XYZ9Z99", "nonce": "42"});
+    assert_ne!(mensagem, Verifier::mensagem_do_titular(&outra).unwrap());
+
+    let chave = "0x8f2a55949038a9610f50fb23b5883af3b4ecb3c3bb792cbcefbd1542c692be63";
+    let did = "did:ethr:0xfe3b557e8fb62b89f4916b721be55ceb828dbd73";
+    let assinatura = assinar(chave, &mensagem).unwrap();
+    assert_eq!(signatario(&mensagem, &assinatura).unwrap(), did);
+    assert_ne!(signatario("42", &assinatura).unwrap(), did);
+    assert!(Verifier::mensagem_do_titular(&json!({"nonce": "42"})).is_err());
+}
+
+// atestado: assinatura sobre o rotulo e os bytes exatos dos dados; qualquer
+// alteracao (dados, assinatura ou chave) e recusada
+#[test]
+fn atestado_assinado_e_conferido() {
+    use crate::atestado::{atestar, chave_publica, conferir, VALIDADE_SEG, VERSAO};
+    use ed25519_dalek::SigningKey;
+
+    let chave = SigningKey::from_bytes(&[7u8; 32]);
+    let resposta = json!({
+        "valida": true, "titular": "did:ethr:0xaa",
+        "revelados": {"cnh": {"did_titular": "did:ethr:0xaa"}},
+        "credDefs": [{"id": "cd", "hash": "0x01", "emissor": "did:ethr:0xdetran"}],
+        "hashDocumento": "0x02",
+    });
+    let a = atestar(&chave, "comprador", "ABC1D23", "42", &resposta, 1000);
+    let dados = conferir(&chave_publica(&chave), &a).unwrap();
+    assert_eq!(dados["versao"], VERSAO);
+    assert_eq!(dados["papel"], "comprador");
+    assert_eq!(dados["placa"], "ABC1D23");
+    assert_eq!(dados["nonce"], "42");
+    assert_eq!(dados["titular"], resposta["titular"]);
+    assert_eq!(dados["credDefs"], resposta["credDefs"]);
+    assert_eq!(dados["expiraEm"], json!(1000 + VALIDADE_SEG));
+
+    let mut adulterado = a.clone();
+    adulterado["dados"] = json!(a["dados"].as_str().unwrap().replace("ABC1D23", "XYZ9Z99"));
+    assert!(conferir(&chave_publica(&chave), &adulterado).is_err());
+    // mesmo JSON com outra formatacao: outros bytes, assinatura nao confere
+    let mut reformatado = a.clone();
+    reformatado["dados"] = json!(serde_json::to_string_pretty(&dados).unwrap());
+    assert!(conferir(&chave_publica(&chave), &reformatado).is_err());
+    let outra = SigningKey::from_bytes(&[8u8; 32]);
+    assert!(conferir(&chave_publica(&outra), &a).is_err());
+}

@@ -1,5 +1,5 @@
 // Uma TxStatus = o fluxo inteiro de um pedido, como pelo front: AuthN/Z
-// (provas e SolicitarTransferencia), pagamento (VP do comprador,
+// (provas, verificacao e SolicitarTransferencia), pagamento (VP do comprador,
 // EnviarPagamento pelo cc_transferencia e ack da XRPLEVM) e execucao
 // (RegistrarPagamento, CRLV emitida e ConcluirTransferencia -> CONCLUIDO).
 // O front fica parado: so este conector fecha os pedidos.

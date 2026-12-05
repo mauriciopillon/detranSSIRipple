@@ -7,7 +7,7 @@ const { performance } = require('perf_hooks');
 const { conectarFabric, submeter, avaliar } = require('./fabric');
 const { adquirirEnvio } = require('./fila-fabric');
 const { escutaAcks } = require('./acks');
-const { servicoCredenciais, provasDoPar, comProvasAtuais } = require('./credenciais');
+const { servicoCredenciais, provasDoPar, atestadosDoPar, comProvasAtuais } = require('./credenciais');
 
 function falha(codigo) {
   const erro = new Error(codigo);
@@ -72,7 +72,8 @@ async function esperarAck(ctx, fase, porta, canal, sequencia, registro) {
 
 const lerPedido = (ctx, pedidoID) => avaliar(ctx.contrato, 'ConsultarPedido', [pedidoID]);
 
-// AuthN/Z: provas das carteiras e SolicitarTransferencia; devolve o id do pedido.
+// AuthN/Z: provas das carteiras, verificacao no servico (atestados) e
+// SolicitarTransferencia; devolve o id do pedido.
 // provas_ms soma as tentativas (prova refeita tambem e tempo da carteira).
 async function autorizar(ctx, par, registro) {
   let provasMs = 0;
@@ -85,9 +86,12 @@ async function autorizar(ctx, par, registro) {
         registro.provas_ms = provasMs;
       }
     },
-    (provas) => medir(registro, 'solicitar', () => submeter(ctx.contrato, 'SolicitarTransferencia', [
-      par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, ctx.config.valorVeiculo,
-    ])),
+    async (provas) => {
+      const atestados = await medir(registro, 'verificar', () => atestadosDoPar(ctx.servico, provas));
+      return medir(registro, 'solicitar', () => submeter(ctx.contrato, 'SolicitarTransferencia', [
+        par.placa, 'ANONCREDS', atestados.vendedor, atestados.comprador, ctx.config.valorVeiculo,
+      ]));
+    },
     registro,
   );
   return Buffer.from(resposta).toString('utf8');

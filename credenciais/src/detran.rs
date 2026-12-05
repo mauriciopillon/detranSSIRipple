@@ -519,10 +519,11 @@ pub fn hoje() -> u32 {
 // pedido de prova do vendedor: CNH e CRLV da placa, as duas do Detran,
 // validas hoje e nao revogadas; revela o DID das duas e a placa
 pub fn pedido_vendedor(artefatos: &ArtefatosDetran, placa: &str) -> Result<Value, String> {
+    let placa = placa_do_pedido(placa)?;
     let cnh = restricao(artefatos, "CNH", None)?;
     let crlv = restricao(artefatos, "CRLV", Some(placa))?;
     pedido(
-        "transferencia-vendedor",
+        &format!("transferencia-vendedor {placa}"),
         json!({
             "cnh": {"names": ["did_titular"], "restrictions": [cnh]},
             "crlv": {"names": ["did_titular", "placa"], "restrictions": [crlv]},
@@ -534,14 +535,25 @@ pub fn pedido_vendedor(artefatos: &ArtefatosDetran, placa: &str) -> Result<Value
     )
 }
 
-// pedido de prova do comprador: CNH do Detran valida hoje e nao revogada
-pub fn pedido_comprador(artefatos: &ArtefatosDetran) -> Result<Value, String> {
+// pedido de prova do comprador: CNH do Detran valida hoje e nao revogada. A
+// placa vai no nome do pedido: o comprador assina o nome com o nonce
+// (Verifier::mensagem_do_titular), entao a prova vale so para este veiculo
+pub fn pedido_comprador(artefatos: &ArtefatosDetran, placa: &str) -> Result<Value, String> {
+    let placa = placa_do_pedido(placa)?;
     let cnh = restricao(artefatos, "CNH", None)?;
     pedido(
-        "transferencia-comprador",
+        &format!("transferencia-comprador {placa}"),
         json!({"cnh": {"names": ["did_titular"], "restrictions": [cnh]}}),
         json!({"cnh_validade": validade(&cnh)}),
     )
+}
+
+// placa sem espacos nem separadores: vai no nome do pedido e no veredito
+fn placa_do_pedido(placa: &str) -> Result<&str, String> {
+    if placa.is_empty() || placa.len() > 16 || !placa.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err(format!("placa invalida: {placa:?}"));
+    }
+    Ok(placa)
 }
 
 fn restricao(

@@ -63,6 +63,15 @@ func (s *Stub) PutState(chave string, valor []byte) error {
 
 func (s *Stub) DelState(chave string) error { delete(s.Estado, chave); return nil }
 
+// chave composta no formato do shim: \x00 tipo \x00 atributo \x00 ...
+func (s *Stub) CreateCompositeKey(tipo string, atributos []string) (string, error) {
+	chave := "\x00" + tipo + "\x00"
+	for _, a := range atributos {
+		chave += a + "\x00"
+	}
+	return chave, nil
+}
+
 // GetStateByRange devolve as chaves de [inicio, fim) em ordem, como o peer
 func (s *Stub) GetStateByRange(inicio, fim string) (shim.StateQueryIteratorInterface, error) {
 	var chaves []string

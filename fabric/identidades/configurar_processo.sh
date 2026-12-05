@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Configura o processo de transferencia no cc_transferencia: DID do
-# Detran (dos artefatos publicados), conta e taxa do Detran, prazo de pagamento
-# URL do servico de credenciais que verifica as provas, a emissao da nova CRLV
+# Detran (dos artefatos publicados), conta e taxa do Detran, prazo de pagamento,
+# chave publica dos atestados do servico de credenciais (o cc_transferencia
+# confere a assinatura do veredito com ela), a emissao da nova CRLV
 # por IBC (CredDef da CRLV, porta, canal e timeout) e o pagamento na XRPLEVM
 # (porta, canal, timeout e chainId). Feito na subida do ambiente, antes do front;
 # os channels vem dos paths do relayer (make channel-emissao e channel-pagamento)
@@ -24,9 +25,6 @@ SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 CONTA_XRPL_DETRAN="${CONTA_XRPL_DETRAN:-rDetranTaxa}"
 TAXA_DETRAN="${TAXA_DETRAN:-1000000}"
 PRAZO_PAGAMENTO_SEG="${PRAZO_PAGAMENTO_SEG:-86400}"
-# os chaincodes e o servico (make up-servico) rodam em containers na rede do
-# Fabric: o servico e chamado pelo nome do container
-URL_SERVICO="${URL_SERVICO:-http://detran_servico:8080}"
 # emissao da nova CRLV: o canal so existe depois do handshake (fica vazio ate la)
 PORTA_EMISSAO="${PORTA_EMISSAO:-emissao}"
 EMISSAO_PATH_NAME="${EMISSAO_PATH_NAME:-fabric_detran-indy_besu-emissao}"
@@ -63,22 +61,28 @@ if ! ARTEFATOS="$(curl -sf -X POST "$SERVICO/artefatos")"; then
 fi
 DID_DETRAN="$(jq -r .did <<<"$ARTEFATOS")"
 CRED_DEF_CRLV="$(jq -r '.credenciais[] | select(.nome == "CRLV") | .credDef.id' <<<"$ARTEFATOS")"
+# chave publica Ed25519 dos atestados (gerada pelo servico em credenciais/dados)
+CHAVE_SERVICO="$(curl -sf "$SERVICO/chave" | jq -r '.chave // empty')"
+if [[ -z "$CHAVE_SERVICO" ]]; then
+	errorln "Chave dos atestados indisponivel em $SERVICO/chave"
+	exit 1
+fi
 if [[ -z "$CRED_DEF_CRLV" ]]; then
 	errorln "CredDef da CRLV nao encontrada nos artefatos do Detran em $SERVICO"
 	exit 1
 fi
 
 CONFIG="$(jq -cn --arg did "$DID_DETRAN" --arg conta "$CONTA_XRPL_DETRAN" --arg taxa "$TAXA_DETRAN" \
-	--argjson prazo "$PRAZO_PAGAMENTO_SEG" --arg url "$URL_SERVICO" --arg crlv "$CRED_DEF_CRLV" \
+	--argjson prazo "$PRAZO_PAGAMENTO_SEG" --arg chave "$CHAVE_SERVICO" --arg crlv "$CRED_DEF_CRLV" \
 	--arg porta "$PORTA_EMISSAO" --arg canal "$CANAL_EMISSAO" --argjson timeout "$TIMEOUT_PACOTE_SEG" \
 	--arg portaPag "$PORTA_PAGAMENTO" --arg canalPag "$CANAL_PAGAMENTO" \
 	--argjson timeoutPag "$TIMEOUT_PAGAMENTO_SEG" --argjson chainPag "$CHAIN_ID_PAGAMENTO" '{
 	didDetran: $did, contaXRPLDetran: $conta, taxaDetran: $taxa, prazoPagamentoSeg: $prazo,
-	urlServico: $url, credDefCRLV: $crlv, portaEmissao: $porta, canalEmissao: $canal,
+	chaveServico: $chave, credDefCRLV: $crlv, portaEmissao: $porta, canalEmissao: $canal,
 	timeoutPacoteSeg: $timeout, portaPagamento: $portaPag, canalPagamento: $canalPag,
 	timeoutPagamentoSeg: $timeoutPag, chainIdPagamento: $chainPag}')"
 
-infoln "Configurando o processo (Detran $DID_DETRAN, servico em $URL_SERVICO, emissao em ${CANAL_EMISSAO:-<sem channel>}, pagamento em ${CANAL_PAGAMENTO:-<sem channel>})..."
+infoln "Configurando o processo (Detran $DID_DETRAN, chave do servico ${CHAVE_SERVICO:0:16}..., emissao em ${CANAL_EMISSAO:-<sem channel>}, pagamento em ${CANAL_PAGAMENTO:-<sem channel>})..."
 FABRIC_LOGGING_SPEC=ERROR "$INVOCAR" svc-detran cc_transferencia \
 	"$(jq -cn --arg c "$CONFIG" '{function: "Configurar", Args: [$c]}')" >/dev/null
 "$INVOCAR" svc-detran cc_transferencia '{"function":"ConsultarConfig","Args":[]}' query 2>/dev/null | jq .

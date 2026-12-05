@@ -48,6 +48,11 @@ verificar() {
 	chama POST /verificar "$(jq -cn --arg id "$1" --argjson prova "$2" --arg a "$3" '{pedido: $id, prova: $prova, assinatura: $a}')"
 }
 
+# Uso: mensagem <{id, pedido}> -> texto que o titular assina (nome do pedido e nonce)
+mensagem() {
+	jq -r '"Detran: \(.pedido.name)\nnonce: \(.pedido.nonce)"' <<<"$1"
+}
+
 # veredito resumido: "true" ou o motivo/erro
 resumo() {
 	jq -r 'if .valida == true then "true" elif .motivo then .motivo else .erro end'
@@ -72,31 +77,50 @@ R="$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")")"
 confere "credenciais usadas" "$(jq -r '[.usadas[].tipo] | sort | join(",")' <<<"$R")" "CNH,CRLV"
 V="$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")")"
 confere "veredito" "$(resumo <<<"$V")" "true"
-confere "titular (quem assinou o nonce)" "$(jq -r .titular <<<"$V")" "$DID_VENDEDOR"
+confere "titular (quem assinou o pedido)" "$(jq -r .titular <<<"$V")" "$DID_VENDEDOR"
 confere "placa revelada" "$(jq -r .revelados.crlv.placa <<<"$V")" "$PLACA"
 confere "CredDefs emitidas pelo Detran" "$(jq -r '[.credDefs[].emissor] | unique | join(",")' <<<"$V")" "$DID_DETRAN"
 confere "hash da CredDef = keccak do id" "$(jq -r '.credDefs[0].hash' <<<"$V")" "$(cast keccak "$(jq -r '.credDefs[0].id' <<<"$V")")"
 confere "hash do documento do titular" "$(jq -r .hashDocumento <<<"$V")" "$(chama GET "/dids/$DID_VENDEDOR" | jq -r .hashDocumento)"
 
+infoln "Atestado (veredito assinado para o cc_transferencia)"
+CHAVE="$(chama GET /chave)"
+confere "chave ed25519 de 32 bytes" "$(jq -r '"\(.algoritmo) \(.chave | length)"' <<<"$CHAVE")" "ed25519 64"
+A="$(jq -r .atestado.dados <<<"$V")"
+confere "papel, placa e nonce do pedido" "$(jq -r '"\(.versao) \(.papel) \(.placa) \(.nonce)"' <<<"$A")" "detran-veredito-v1 vendedor $PLACA $ID"
+confere "titular e CredDefs do veredito" "$(jq -c '[.titular, .credDefs]' <<<"$A")" "$(jq -c '[.titular, .credDefs]' <<<"$V")"
+confere "validade de 120 s" "$(jq -r '.expiraEm - .emitidoEm' <<<"$A")" "120"
+confere "assinatura de 64 bytes" "$(jq -r '.atestado.assinatura | length' <<<"$V")" "128"
+
 infoln "Verificacao idempotente"
 confere "mesma prova de novo: mesma resposta" \
 	"$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$(jq -r .assinatura <<<"$R")" | jq -Sc .)" "$(jq -Sc . <<<"$V")"
 CHAVE_COMPRADOR="$(jq -r .chave "$DADOS/carteiras/$COMPRADOR.json")"
-OUTRA="$(cast wallet sign --private-key "$CHAVE_COMPRADOR" "$(jq -r .pedido.nonce <<<"$P")")"
+OUTRA="$(cast wallet sign --private-key "$CHAVE_COMPRADOR" "$(mensagem "$P")")"
 confere "outra prova para o mesmo pedido" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$OUTRA" | resumo)" \
 	"pedido $ID ja verificado com outra prova"
 
 infoln "Recusas"
-# o comprador assina o nonce do pedido do vendedor
+confere "pedido sem placa" "$(chama POST /pedidos '{"papel":"comprador"}' | resumo)" "campo placa obrigatorio"
+
+# o comprador assina o pedido do vendedor
 P="$(pedido vendedor "$PLACA")"
 ID="$(jq -r .id <<<"$P")"
 R="$(provar "$VENDEDOR" "$(jq -c .pedido <<<"$P")")"
-OUTRA="$(cast wallet sign --private-key "$CHAVE_COMPRADOR" "$(jq -r .pedido.nonce <<<"$P")")"
-confere "nonce assinado por outra carteira" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$OUTRA" | resumo)" \
-	"nonce assinado por $DID_COMPRADOR, mas a credencial e de $DID_VENDEDOR"
+OUTRA="$(cast wallet sign --private-key "$CHAVE_COMPRADOR" "$(mensagem "$P")")"
+confere "pedido assinado por outra carteira" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$OUTRA" | resumo)" \
+	"pedido assinado por $DID_COMPRADOR, mas a credencial e de $DID_VENDEDOR"
+
+# assinatura so do nonce, sem o nome do pedido (papel e placa): outro signatario
+P="$(pedido comprador "$PLACA")"
+ID="$(jq -r .id <<<"$P")"
+R="$(provar "$COMPRADOR" "$(jq -c .pedido <<<"$P")")"
+SO_NONCE="$(cast wallet sign --private-key "$CHAVE_COMPRADOR" "$(jq -r .pedido.nonce <<<"$P")")"
+confere "assinatura so do nonce" "$(verificar "$ID" "$(jq -c .prova <<<"$R")" "$SO_NONCE" | resumo | cut -d' ' -f1-3)" \
+	"pedido assinado por"
 
 # predicado falso: a carteira prova validade >= 20200101 em vez de >= hoje
-P="$(pedido comprador)"
+P="$(pedido comprador "$PLACA")"
 ID="$(jq -r .id <<<"$P")"
 FALSO="$(jq -c '.pedido | .requested_predicates.cnh_validade.p_value = 20200101' <<<"$P")"
 R="$(provar "$COMPRADOR" "$FALSO")"

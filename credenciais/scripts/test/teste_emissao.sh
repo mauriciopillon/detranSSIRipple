@@ -63,7 +63,7 @@ REVELADO="$("$BIN/detran" verificar "$TMP/pv.json" "$TMP/prova_v.json" | jq -c .
 confere "DID na CNH" "$(jq -r .cnh.did_titular <<<"$REVELADO")" "$DID_VENDEDOR"
 confere "DID na CRLV" "$(jq -r .crlv.did_titular <<<"$REVELADO")" "$DID_VENDEDOR"
 confere "placa" "$(jq -r .crlv.placa <<<"$REVELADO")" "$PLACA"
-"$BIN/detran" pedido comprador >"$TMP/pc.json"
+"$BIN/detran" pedido comprador "$PLACA" >"$TMP/pc.json"
 "$BIN/carteira" provar "$COMPRADOR" "$TMP/pc.json" "$TMP/prova_c.json"
 confere "prova do comprador" "$(veredito "$TMP/pc.json" "$TMP/prova_c.json")" "true"
 confere "DID do comprador" "$("$BIN/detran" verificar "$TMP/pc.json" "$TMP/prova_c.json" | jq -r .revelados.cnh.did_titular)" "$DID_COMPRADOR"
@@ -97,7 +97,7 @@ jq ".non_revoked.to = $ANTES" "$TMP/pv2.json" >"$TMP/pv2_antigo.json"
 "$BIN/carteira" provar "$VENDEDOR" "$TMP/pv2_antigo.json" "$TMP/prova_antiga.json"
 confere "estado anterior a revogacao" "$(veredito "$TMP/pv2.json" "$TMP/prova_antiga.json" | cut -d' ' -f1-4)" \
 	"estado de revogacao desatualizado"
-"$BIN/detran" pedido comprador >"$TMP/pc2.json"
+"$BIN/detran" pedido comprador "$PLACA" >"$TMP/pc2.json"
 "$BIN/carteira" provar "$VENDEDOR" "$TMP/pc2.json" "$TMP/prova_cnh.json"
 confere "CNH do vendedor depois da revogacao da CRLV" "$(veredito "$TMP/pc2.json" "$TMP/prova_cnh.json")" "true"
 

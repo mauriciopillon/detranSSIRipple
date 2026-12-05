@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # Fluxo da execucao do contrato de ponta a ponta, com o relayer em container e o
 # oraculo emissor no ar:
-#   AuthN/Z (carteiras, CriarVeiculo, provas, SolicitarTransferencia) ->
+#   AuthN/Z (carteiras, CriarVeiculo, provas, atestados, SolicitarTransferencia) ->
 #   pagamento na XRPLEVM pela carteira do comprador e registrado (pacote
 #   SolicitaEmissaoCRLV pelo channel da emissao) ->
 #   relayer entrega -> oraculo revoga a CRLV anterior, emite a nova e grava o
 #   ack -> relayer traz o ack (AckRecebido) -> ConcluirTransferencia (novo dono
 #   e nova CRLV no cc_veiculo, pedido CONCLUIDO)
-# Depois: a CRLV antiga nao prova mais, a nova prova; a prova antiga do antigo
-# dono reapresentada e barrada pelo cc_veiculo (PROPRIETARIO_DIVERGENTE) e o
-# novo dono abre outra transferencia como vendedor.
+# Depois: a CRLV antiga nao prova mais, a nova prova; o atestado antigo do
+# antigo dono reapresentado e barrado pelo cc_transferencia (PROVA_REUTILIZADA)
+# e o novo dono abre outra transferencia como vendedor.
 # Auditoria: validades das credenciais e ids das CNHs fora das tres chains; DIDs,
 # placa e ids das CRLVs aparecem nos pacotes da emissao por desenho, mas nao na
 # XRPLEVM, que so ve a VP do pagamento (id do pagamento e transacao assinada, com
@@ -52,7 +52,7 @@ pedido_prova() {
 	chama POST /pedidos "$(jq -cn --arg p "$1" --arg placa "$PLACA" '{papel: $p, placa: $placa}')"
 }
 
-# prova da carteira no papel, como vai para o chaincode: {pedido, prova, assinatura};
+# prova da carteira no papel, como vai ao servico: {pedido, prova, assinatura};
 # sem prova possivel, imprime o erro do servico
 prova() {
 	local p r
@@ -63,6 +63,11 @@ prova() {
 		return
 	fi
 	jq -cn --arg id "$(jq -r .id <<<"$p")" --argjson r "$r" '{pedido: $id, prova: $r.prova, assinatura: $r.assinatura}'
+}
+
+# atestado do servico para a prova (veredito assinado que vai para o chaincode)
+atestado_de() {
+	veredito "$1" | jq -c '.atestado // empty'
 }
 
 # veredito do servico para uma prova {pedido, prova, assinatura}
@@ -87,7 +92,7 @@ pedido_da_placa_em() {
 		jq -r --arg p "$1" --arg e "$2" '[.[] | select(.placa == $p and .estado == $e)][0].id // empty'
 }
 
-# Uso: solicitar <prova do vendedor> <prova do comprador>
+# Uso: solicitar <atestado do vendedor> <atestado do comprador>
 solicitar() {
 	cc_invoke cc_transferencia "$(jq -cn --arg p "$PLACA" --arg pv "$1" --arg pc "$2" \
 		'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000"]}')"
@@ -131,8 +136,8 @@ detail "vendedor $DID_VENDEDOR ($CNH_V, $CRLV), comprador $DID_COMPRADOR ($CNH_C
 cc_invoke cc_veiculo "$(jq -cn --arg p "$PLACA" --arg d "$DID_VENDEDOR" --arg c "$CRLV" \
 	'{function: "CriarVeiculo", Args: [$p, "Gol", "2020", "Prata", $d, $c]}')"
 
-P_VENDEDOR="$(prova "$VENDEDOR" vendedor)"
-solicitar "$P_VENDEDOR" "$(prova "$COMPRADOR" comprador)"
+A_VENDEDOR="$(atestado_de "$(prova "$VENDEDOR" vendedor)")"
+solicitar "$A_VENDEDOR" "$(atestado_de "$(prova "$COMPRADOR" comprador)")"
 PEDIDO="$(pedido_da_placa_em "$PLACA" AGUARDANDO_PAGAMENTO)"
 detail "pedido $PEDIDO"
 confere "CRLV anterior no pedido" "$(pedido "$PEDIDO" | jq -r .crlvAnterior)" "$CRLV"
@@ -174,14 +179,14 @@ confere "CRLVs no servico" \
 infoln "Depois da transferencia"
 confere "prova do antigo dono com a CRLV antiga" "$(veredito "$(prova "$VENDEDOR" vendedor)" | jq -r '.valida // false')" "false"
 confere "prova do novo dono com a CRLV nova" "$(veredito "$(prova "$COMPRADOR" vendedor)" | jq -r '.valida // false')" "true"
-# a prova de antes da venda ainda tem veredito guardado no servico: quem barra e o cc_veiculo
-if solicitar "$P_VENDEDOR" "$(prova "$COMPRADOR" comprador)"; then
-	errorln "a prova antiga do antigo dono deveria ser barrada"
+# o atestado de antes da venda ja foi usado: o cc_transferencia recusa
+if solicitar "$A_VENDEDOR" "$(atestado_de "$(prova "$COMPRADOR" comprador)")"; then
+	errorln "o atestado antigo do antigo dono deveria ser barrado"
 	FALHAS=$((FALHAS + 1))
 else
-	confere "prova antiga do antigo dono" "$(grep -o 'PROPRIETARIO_DIVERGENTE' "$LOG" | tail -1)" "PROPRIETARIO_DIVERGENTE"
+	confere "atestado antigo do antigo dono" "$(grep -o 'PROVA_REUTILIZADA' "$LOG" | tail -1)" "PROVA_REUTILIZADA"
 fi
-solicitar "$(prova "$COMPRADOR" vendedor)" "$(prova "$VENDEDOR" comprador)"
+solicitar "$(atestado_de "$(prova "$COMPRADOR" vendedor)")" "$(atestado_de "$(prova "$VENDEDOR" comprador)")"
 PEDIDO2="$(pedido_da_placa_em "$PLACA" AGUARDANDO_PAGAMENTO)"
 confere "novo dono vende (pedido $PEDIDO2)" "$(pedido "$PEDIDO2" | jq -r '"\(.didOrigem) \(.crlvAnterior)"')" "$DID_COMPRADOR $CRLV_NOVA"
 confere "situacao" "$(veiculo "$PLACA" | jq -r .situacao)" "Em Transferência"

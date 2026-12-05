@@ -12,10 +12,15 @@
 //   GET  /emitidas
 //   POST /emitir     {tipo, carteira, valores}
 //   POST /revogar    {tipo, indice}
-//   POST /pedidos    {papel: vendedor|comprador, placa?}   -> {id, pedido}
-//   POST /provar     {carteira, pedido}  carteira de teste: prova + assinatura do nonce
+//   GET  /chave                       chave publica Ed25519 dos atestados
+//   POST /pedidos    {papel: vendedor|comprador, placa}    -> {id, pedido}
+//                    a placa vai no nome do pedido, que o titular assina
+//   POST /provar     {carteira, pedido}  carteira de teste: prova + assinatura
+//                    do pedido (nome e nonce) com a chave do DID
 //   POST /verificar  {pedido: id, prova, assinatura}        pedido de uso unico;
-//                    a mesma prova verificada de novo devolve a mesma resposta
+//                    a mesma prova verificada de novo devolve a mesma resposta.
+//                    Veredito aceito traz o atestado (veredito assinado, com
+//                    papel e placa do pedido) que vai para o cc_transferencia
 //   GET  /dids/<did>                  documento do DID, metadados (deactivated) e o hash
 //   POST /pagar      {carteira, idPagamento, destino, valor}  -> {vp, hash, conta}
 //                    a carteira assina o pagamento na XRPLEVM (RPC em XRPLEVM_RPC,
@@ -25,6 +30,7 @@
 // prova e a assinatura sairiam do dispositivo do titular.
 
 use detran_credenciais::{
+    atestado,
     carteira::{agora, Carteira},
     detran::{self, id_credencial, ArtefatosDetran},
     ledger::{self, BesuLedger},
@@ -32,6 +38,7 @@ use detran_credenciais::{
     pedidos::{self, Pedidos, Verificacao},
     verifier::{Veredito, Verifier},
 };
+use ed25519_dalek::SigningKey;
 use futures::FutureExt;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -106,6 +113,8 @@ struct Comum {
 struct Servico {
     ledger: BesuLedger,
     comum: Arc<Comum>,
+    // assina os atestados (atestado::carregar_chave)
+    chave: Arc<SigningKey>,
 }
 
 // trava sem envenenamento: um panic com a trava (ja tratado em protegido) nao
@@ -272,11 +281,17 @@ impl Servico {
                     json!({"id": id_credencial(tipo, indice), "revogada": true}),
                 ))
             }
+            (Method::Get, "/chave") => Ok((
+                200,
+                json!({"algoritmo": "ed25519", "versao": atestado::VERSAO,
+                       "chave": atestado::chave_publica(&self.chave)}),
+            )),
             (Method::Post, "/pedidos") => {
                 let artefatos = self.artefatos().await?;
-                let pedido = match campo(corpo, "papel")? {
-                    "vendedor" => detran::pedido_vendedor(&artefatos, campo(corpo, "placa")?)?,
-                    "comprador" => detran::pedido_comprador(&artefatos)?,
+                let (papel, placa) = (campo(corpo, "papel")?, campo(corpo, "placa")?);
+                let pedido = match papel {
+                    "vendedor" => detran::pedido_vendedor(&artefatos, placa)?,
+                    "comprador" => detran::pedido_comprador(&artefatos, placa)?,
                     outro => {
                         return Err(format!(
                             "papel {outro} desconhecido (vendedor ou comprador)"
@@ -284,17 +299,19 @@ impl Servico {
                     }
                 };
                 let id = pedido["nonce"].as_str().unwrap_or_default().to_string();
-                travar(&self.comum.pedidos).emitir(&id, pedido.clone(), agora());
+                // papel e placa ficam no servico: o atestado usa estes, nao os do cliente
+                let guardado = json!({"pedido": pedido, "papel": papel, "placa": placa});
+                travar(&self.comum.pedidos).emitir(&id, guardado, agora());
                 Ok((201, json!({"id": id, "pedido": pedido})))
             }
             (Method::Post, "/provar") => {
                 let carteira = Carteira::carregar(campo(corpo, "carteira")?)?;
                 let pedido = corpo.get("pedido").ok_or("campo pedido obrigatorio")?;
-                let nonce = campo(pedido, "nonce")?;
+                let mensagem = Verifier::mensagem_do_titular(pedido)?;
                 let (prova, usadas) = carteira.provar(&self.ledger, pedido).await?;
                 Ok((
                     200,
-                    json!({"prova": prova, "assinatura": carteira.assinar(nonce)?, "usadas": usadas}),
+                    json!({"prova": prova, "assinatura": carteira.assinar(&mensagem)?, "usadas": usadas}),
                 ))
             }
             (Method::Post, "/verificar") => {
@@ -302,15 +319,30 @@ impl Servico {
                 let assinatura = campo(corpo, "assinatura")?;
                 let prova_json = corpo.get("prova").cloned().unwrap_or_default();
                 let resumo = pedidos::resumo(&prova_json, assinatura);
-                let (pedido, criado) = match self.reservar(id, &resumo).await? {
+                let (guardado, criado) = match self.reservar(id, &resumo).await? {
                     Verificacao::Nova { pedido, criado } => (pedido, criado),
                     Verificacao::Repetida(resposta) => return Ok((200, resposta)),
                     Verificacao::EmAndamento => unreachable!("reservar espera o andamento"),
                 };
                 // o pedido ja saiu dos emitidos: as novas tentativas ficam aqui
                 // dentro, e sem veredito ele volta (devolver)
-                match com_retentativa!(self.veredito(&pedido, prova_json.clone(), assinatura)) {
-                    Ok(resposta) => {
+                let veredito = com_retentativa!(self.veredito(
+                    &guardado["pedido"],
+                    prova_json.clone(),
+                    assinatura
+                ));
+                match veredito {
+                    Ok(mut resposta) => {
+                        if resposta["valida"] == json!(true) {
+                            resposta["atestado"] = atestado::atestar(
+                                &self.chave,
+                                guardado["papel"].as_str().unwrap_or_default(),
+                                guardado["placa"].as_str().unwrap_or_default(),
+                                id,
+                                &resposta,
+                                agora(),
+                            );
+                        }
                         travar(&self.comum.pedidos).registrar(
                             id,
                             &resumo,
@@ -320,7 +352,7 @@ impl Servico {
                         Ok((200, resposta))
                     }
                     Err(e) => {
-                        travar(&self.comum.pedidos).devolver(id, pedido, criado);
+                        travar(&self.comum.pedidos).devolver(id, guardado, criado);
                         Err(e)
                     }
                 }
@@ -459,11 +491,16 @@ fn main() {
     let addr = std::env::var("SERVICO_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
     let server = Arc::new(Server::http(&addr).expect("nao foi possivel iniciar o HTTP"));
     let comum = Arc::new(Comum::default());
+    let chave = Arc::new(atestado::carregar_chave().unwrap_or_else(|e| {
+        eprintln!("chave dos atestados: {e}");
+        std::process::exit(1)
+    }));
     let n = threads();
     let atendentes: Vec<_> = (0..n)
         .map(|i| {
             let server = Arc::clone(&server);
             let comum = Arc::clone(&comum);
+            let chave = Arc::clone(&chave);
             thread::Builder::new()
                 .name(format!("atendente-{i}"))
                 .spawn(move || {
@@ -474,7 +511,11 @@ fn main() {
                             eprintln!("{e}");
                             std::process::exit(1)
                         });
-                        let servico = Servico { ledger, comum };
+                        let servico = Servico {
+                            ledger,
+                            comum,
+                            chave,
+                        };
                         for request in server.incoming_requests() {
                             servico.atender(request).await;
                         }
@@ -483,7 +524,10 @@ fn main() {
                 .expect("nao foi possivel criar a thread de atendimento")
         })
         .collect();
-    println!("Servico AnonCreds do Detran em http://{addr} ({n} threads)");
+    println!(
+        "Servico AnonCreds do Detran em http://{addr} ({n} threads, atestados com a chave {})",
+        atestado::chave_publica(&chave)
+    );
     for atendente in atendentes {
         let _ = atendente.join();
     }

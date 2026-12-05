@@ -77,9 +77,6 @@ SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell
 	docker compose -f $(CREDENCIAIS_DIR)/docker/docker-compose.yml
 # comandos detran, did e carteira dentro da imagem do servico (sem Rust no host)
 CREDENCIAIS_CLI=$(SERVICO_COMPOSE) run --rm --no-deps --entrypoint /usr/local/bin/$(1) servico
-# servico visto pelo chaincode: pela rede Docker do Fabric na mesma maquina,
-# pelo IP da maquina da Indy na baia
-URL_SERVICO_CHAINCODE=$(if $(filter 127.0.0.1 localhost,$(HOST_INDY)),http://detran_servico:$(SERVICO_PORTA),$(SERVICO))
 
 # ----------------------------- Front -----------------------------
 FRONT_PORT=50000
@@ -156,10 +153,11 @@ gen-fabric-config:
 		-endorsement-policy "OR('DetranMSP.member')"
 
 # artefatos do Detran na indy_besu e Configurar do cc_transferencia  
-# artefatos do Detran (DID e CredDef da CRLV) pela API do servico, que os publica
-# se a rede ainda nao tiver: o servico deve estar no ar (make up-servico)
+# artefatos do Detran (DID e CredDef da CRLV) e chave dos atestados pela API do
+# servico, que publica os artefatos se a rede ainda nao tiver: o servico deve
+# estar no ar (make up-servico)
 configurar-processo:
-	@URL_SERVICO=$(URL_SERVICO_CHAINCODE) $(FABRIC_DIR)/identidades/configurar_processo.sh
+	@SERVICO=$(SERVICO) $(FABRIC_DIR)/identidades/configurar_processo.sh
 
 # clientes e veiculos ja cadastrados antes da AuthN/Z 
 cadastro-inicial:

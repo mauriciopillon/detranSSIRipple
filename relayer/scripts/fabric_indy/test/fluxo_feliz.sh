@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Fluxo feliz da AuthN/Z com AnonCreds:
 #   config da subida -> carteiras e emissao pelo servico -> CriarVeiculo ->
-#   provas das carteiras -> SolicitarTransferencia (o cc_transferencia verifica
-#   as provas pelo servico; pedido ja em AGUARDANDO_PAGAMENTO, veiculo
-#   reservado) -> segunda reserva recusada
-# Antes do fluxo feliz, recusados pelo chaincode sem reservar o veiculo: CNH do
-# comprador revogada depois da prova, DID do comprador desativado na indy_besu e
-# (so na poc) comprador sem carteira no servico; a emissao da nova CRLV depois
-# do pagamento exige DIDs ativos e a carteira do comprador.
+#   provas das carteiras -> verificacao no servico (atestados) ->
+#   SolicitarTransferencia (o cc_transferencia confere a assinatura do servico;
+#   pedido ja em AGUARDANDO_PAGAMENTO, veiculo reservado) -> segunda reserva
+#   recusada
+# Antes do fluxo feliz, recusados pelo servico (sem atestado): CNH do comprador
+# revogada depois da prova, DID do comprador desativado na indy_besu e (so na
+# poc) comprador sem carteira no servico; a emissao da nova CRLV depois do
+# pagamento exige DIDs ativos e a carteira do comprador. Recusados pelo
+# chaincode sem reservar o veiculo: atestado adulterado, atestado de outro papel
+# ou de outra placa e atestado ja usado.
 # Uso: ./fluxo_feliz.sh   (make configurar-processo e make up-servico)
 
 set -euo pipefail
@@ -38,25 +41,47 @@ chama() {
 	curl -s -X "$1" "$SERVICO$2" -H 'Content-Type: application/json' ${3:+-d "$3"}
 }
 
-# prova da carteira no papel, como vai para o chaincode: {pedido, prova, assinatura}
+# prova da carteira no papel, como vai ao servico: {pedido, prova, assinatura}
+# Uso: prova <carteira> <papel> [placa]
 prova() {
 	local p r
-	p="$(chama POST /pedidos "$(jq -cn --arg p "$2" --arg placa "$PLACA" '{papel: $p, placa: $placa}')")"
+	p="$(chama POST /pedidos "$(jq -cn --arg p "$2" --arg placa "${3:-$PLACA}" '{papel: $p, placa: $placa}')")"
 	r="$(chama POST /provar "$(jq -cn --arg c "$1" --argjson p "$(jq -c .pedido <<<"$p")" '{carteira: $c, pedido: $p}')")"
 	jq -cn --arg id "$(jq -r .id <<<"$p")" --argjson r "$r" '{pedido: $id, prova: $r.prova, assinatura: $r.assinatura}'
+}
+
+# veredito do servico para a prova
+verifica() {
+	chama POST /verificar "$1"
+}
+
+# atestado da prova, como vai para o chaincode (vazio se recusada)
+# Uso: atestado <carteira> <papel> [placa]
+atestado() {
+	verifica "$(prova "$@")" | jq -c '.atestado // empty'
 }
 
 veiculo() {
 	cc_query cc_veiculo "{\"function\":\"GetVeiculo\",\"Args\":[\"$1\"]}" | jq -r .situacao
 }
 
-# Uso: solicitar <placa> <prova do vendedor> <prova do comprador>
+# Uso: solicitar <placa> <atestado do vendedor> <atestado do comprador>
 solicitar() {
 	cc_invoke cc_transferencia "$(jq -cn --arg p "$1" --arg pv "$2" --arg pc "$3" \
 		'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000"]}')"
 }
 
-# Uso: recusado <descricao> <prova do vendedor> <prova do comprador> <motivo esperado>
+# Uso: recusado_no_servico <descricao> <prova> <motivo esperado>: sem atestado,
+# nada vai ao Fabric
+recusado_no_servico() {
+	local v
+	v="$(verifica "$2")"
+	confere "$1: recusa pelo servico" \
+		"$(jq -r 'if .valida == false then (.motivo // "") else "aceita" end' <<<"$v" | grep -o "$3" | head -1)" "$3"
+	confere "$1: sem atestado" "$(jq -r 'has("atestado")' <<<"$v")" "false"
+}
+
+# Uso: recusado <descricao> <atestado do vendedor> <atestado do comprador> <motivo esperado>
 recusado() {
 	if solicitar "$PLACA" "$2" "$3"; then
 		errorln "a SolicitarTransferencia com $1 deveria ser recusada"
@@ -86,7 +111,7 @@ DID_DETRAN="$(chama GET /artefatos | jq -r .did)"
 infoln "Config feita na subida (make configurar-processo)"
 CONFIG="$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}')"
 confere "didDetran" "$(jq -r .didDetran <<<"$CONFIG")" "$DID_DETRAN"
-detail "servico para os chaincodes em $(jq -r .urlServico <<<"$CONFIG")"
+confere "chave dos atestados = chave do servico" "$(jq -r .chaveServico <<<"$CONFIG")" "$(chama GET /chave | jq -r .chave)"
 
 infoln "Carteiras e emissao pelo servico"
 DID_VENDEDOR="$(chama POST /carteiras "{\"nome\":\"$VENDEDOR\"}" | jq -r .did)"
@@ -111,11 +136,7 @@ confere "situacao" "$(veiculo "$PLACA")" "Regular"
 infoln "CNH do comprador revogada depois da prova"
 P_REVOGADO="$(prova "$REVOGADO" comprador)"
 chama POST /revogar "$(jq -cn --argjson i "$(jq .indice <<<"$CNH_REVOGADA")" '{tipo: "CNH", indice: $i}')" >/dev/null
-# as CNHs dividem o registro de revogacao: a prova do vendedor sai depois da
-# revogacao, senao ela tambem fica desatualizada
-P_VENDEDOR="$(prova "$VENDEDOR" vendedor)"
-recusado "a CNH revogada" "$P_VENDEDOR" "$P_REVOGADO" \
-	"PROVA_RECUSADA: comprador: estado de revogacao desatualizado"
+recusado_no_servico "a CNH revogada" "$P_REVOGADO" "estado de revogacao desatualizado"
 
 infoln "DID do comprador desativado na indy_besu depois da prova"
 P_DESATIVADO="$(prova "$DESATIVADO" comprador)"
@@ -126,19 +147,25 @@ cast send --rpc-url "$INDY_RPC" --legacy --gas-price 0 \
 	"$DID_REGISTRY" "changeOwner(address,address)" "${DID_DESATIVADO##*:}" \
 	0x0000000000000000000000000000000000000000 >>"$LOG" 2>&1
 confere "DID desativado no servico" "$(chama GET "/dids/$DID_DESATIVADO" | jq -r .metadados.deactivated)" "true"
-recusado "o DID do comprador desativado" "$(prova "$VENDEDOR" vendedor)" "$P_DESATIVADO" \
-	"PROVA_RECUSADA: comprador: DID desativado"
+recusado_no_servico "o DID do comprador desativado" "$P_DESATIVADO" "DID desativado"
 
 infoln "Comprador sem carteira no servico (so na poc: a nova CRLV nao teria destino)"
 P_SEM_CARTEIRA="$(prova "$SEM_CARTEIRA" comprador)"
 rm -f "$CARTEIRAS_DIR/$SEM_CARTEIRA.json"
-recusado "o comprador sem carteira" "$(prova "$VENDEDOR" vendedor)" "$P_SEM_CARTEIRA" \
-	"PROVA_RECUSADA: comprador: nenhuma carteira com o DID"
+recusado_no_servico "o comprador sem carteira" "$P_SEM_CARTEIRA" "nenhuma carteira com o DID"
 
-infoln "SolicitarTransferencia (provas verificadas pelo cc_transferencia, reserva no cc_veiculo por C2C)"
-P_VENDEDOR="$(prova "$VENDEDOR" vendedor)"
-P_COMPRADOR="$(prova "$COMPRADOR" comprador)"
-solicitar "$PLACA" "$P_VENDEDOR" "$P_COMPRADOR"
+infoln "Atestados recusados pelo chaincode"
+A_VENDEDOR="$(atestado "$VENDEDOR" vendedor)"
+A_COMPRADOR="$(atestado "$COMPRADOR" comprador)"
+confere "atestados emitidos pelo servico" "$([[ -n "$A_VENDEDOR" && -n "$A_COMPRADOR" ]] && echo sim)" "sim"
+ADULTERADO="$(jq -c --arg d "$DID_COMPRADOR" '.dados |= (fromjson | .titular = $d | tojson)' <<<"$A_VENDEDOR")"
+recusado "o atestado adulterado" "$ADULTERADO" "$A_COMPRADOR" "ATESTADO_INVALIDO: assinatura"
+recusado "o atestado do comprador como vendedor" "$A_COMPRADOR" "$A_COMPRADOR" "ATESTADO_INVALIDO: atestado de"
+recusado "o comprador atestado para outra placa" "$A_VENDEDOR" "$(atestado "$COMPRADOR" comprador OUT0R00)" \
+	"PLACA_DIVERGENTE: o atestado do comprador"
+
+infoln "SolicitarTransferencia (atestados do servico conferidos pelo cc_transferencia, reserva no cc_veiculo por C2C)"
+solicitar "$PLACA" "$A_VENDEDOR" "$A_COMPRADOR"
 PEDIDO="$(pedido_da_placa "$PLACA")"
 detail "pedido $PEDIDO"
 PEDIDO_JSON="$(pedido "$PEDIDO")"
@@ -151,8 +178,16 @@ detail "CredDefs: $(jq -c '[.credDefs[].id]' <<<"$PEDIDO_JSON")"
 detail "prazo de pagamento: $(jq -r .prazoPagamento <<<"$PEDIDO_JSON")"
 confere "situacao" "$(veiculo "$PLACA")" "Em Transferência"
 
+infoln "Mesmos atestados de novo"
+if solicitar "$PLACA" "$A_VENDEDOR" "$A_COMPRADOR"; then
+	errorln "os atestados ja usados deveriam ser recusados"
+	FALHAS=$((FALHAS + 1))
+else
+	confere "recusa" "$(grep -o 'PROVA_REUTILIZADA' "$LOG" | tail -1)" "PROVA_REUTILIZADA"
+fi
+
 infoln "Segunda reserva da mesma placa (provas novas)"
-if solicitar "$PLACA" "$(prova "$VENDEDOR" vendedor)" "$(prova "$COMPRADOR" comprador)"; then
+if solicitar "$PLACA" "$(atestado "$VENDEDOR" vendedor)" "$(atestado "$COMPRADOR" comprador)"; then
 	errorln "a segunda SolicitarTransferencia deveria ser recusada"
 	FALHAS=$((FALHAS + 1))
 else

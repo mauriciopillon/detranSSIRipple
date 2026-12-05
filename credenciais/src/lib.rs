@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub mod assinatura;
+pub mod atestado;
 pub mod carteira;
 pub mod detran;
 pub mod holder;

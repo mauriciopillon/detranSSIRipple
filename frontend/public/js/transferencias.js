@@ -75,10 +75,10 @@ const Transferencias = (() => {
         const form = e.target;
         const resp = await comBotao(form, () => apiPost('/api/transferencias/pedidos', lerFormulario(form)));
         if (resp.ok) {
-            resultado(form, true, `Pedido <strong class="mono">${esc(resp.dados.pedidoID)}</strong> criado: provas aceitas pelo cc_transferencia, aguardando o pagamento. Acompanhe em <em>Listar pedidos</em>.`
+            resultado(form, true, `Pedido <strong class="mono">${esc(resp.dados.pedidoID)}</strong> criado: provas verificadas pelo servico e atestados aceitos pelo cc_transferencia, aguardando o pagamento. Acompanhe em <em>Listar pedidos</em>.`
                 + resumoProvas(resp.dados.usadas));
         } else {
-            const origem = resp.dados.etapa ? 'Nada foi enviado ao Fabric: ' : resp.dados.usadas ? 'Recusado pelo cc_transferencia: ' : '';
+            const origem = resp.dados.etapa ? 'Nada foi enviado ao Fabric: ' : resp.dados.usadas ? 'Recusado (servico ou cc_transferencia): ' : '';
             resultado(form, false, `${origem}${esc(resp.dados.erro)}` + resumoProvas(resp.dados.usadas));
         }
         if (resp.ok) {

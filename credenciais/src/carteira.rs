@@ -264,9 +264,10 @@ impl Carteira {
         Ok((prova, usadas))
     }
 
-    // assinatura do nonce com a chave do DID da carteira (prova de controle)
-    pub fn assinar(&self, nonce: &str) -> Result<String, String> {
-        assinatura::assinar(&self.chave, nonce)
+    // assinatura do pedido (Verifier::mensagem_do_titular) com a chave do DID
+    // da carteira: prova de controle do DID e consentimento do titular
+    pub fn assinar(&self, mensagem: &str) -> Result<String, String> {
+        assinatura::assinar(&self.chave, mensagem)
     }
 
     // indice da primeira credencial nao revogada que atende as restricoes do item

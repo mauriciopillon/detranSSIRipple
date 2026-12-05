@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
-	"net/url"
 	"os"
 	"regexp"
 	"strconv"
@@ -32,6 +31,7 @@ import (
 //	CONFIG                -> processo.Config
 //	PEDIDO:<id>           -> PedidoTransferencia
 //	ENVIO:<canal>:<seq>   -> id do pedido que enviou o pacote
+//	NONCE_USADO~<nonce>   -> id do pedido que usou o pedido de prova (chave composta)
 type SmartContract struct {
 	contractapi.Contract
 }
@@ -83,8 +83,8 @@ func (s *SmartContract) Configurar(
 	if cfg.PrazoPagamentoSeg <= 0 {
 		return fmt.Errorf("prazoPagamentoSeg deve ser maior que zero")
 	}
-	if u, err := url.Parse(cfg.URLServico); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("urlServico deve ser uma URL http(s): %q", cfg.URLServico)
+	if _, err := chaveServico(cfg.ChaveServico); err != nil {
+		return err
 	}
 	// o canal da emissao so existe depois do handshake e pode entrar numa nova configuracao
 	if cfg.CredDefCRLV == "" || cfg.PortaEmissao == "" || cfg.TimeoutPacoteSeg == 0 {
@@ -117,8 +117,8 @@ func (s *SmartContract) SolicitarTransferencia(
 	ctx contractapi.TransactionContextInterface,
 	placa string,
 	formato string,
-	provaVendedor string,
-	provaComprador string,
+	atestadoVendedor string,
+	atestadoComprador string,
 	valorVeiculo string,
 ) (string, error) {
 	if err := processo.ExigirDetran(ctx); err != nil {
@@ -143,8 +143,13 @@ func (s *SmartContract) SolicitarTransferencia(
 		return "", err
 	}
 
-	// ============== Provas  ==============
-	vendedor, err := verificarParte(cfg, "vendedor", provaVendedor)
+	agora, err := processo.TempoTransacao(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	// ============== Provas (atestados do servico)  ==============
+	vendedor, err := verificarParte(ctx, cfg, "vendedor", placa, atestadoVendedor, agora)
 	if err != nil {
 		return "", err
 	}
@@ -153,7 +158,7 @@ func (s *SmartContract) SolicitarTransferencia(
 		return "", fmt.Errorf("PLACA_DIVERGENTE: a CRLV provada é da placa %q, não de %s", p, placa)
 	}
 
-	comprador, err := verificarParte(cfg, "comprador", provaComprador)
+	comprador, err := verificarParte(ctx, cfg, "comprador", placa, atestadoComprador, agora)
 	if err != nil {
 		return "", err
 	}
@@ -197,11 +202,14 @@ func (s *SmartContract) SolicitarTransferencia(
 		return "", err
 	}
 
-	// ============== Grava o pedido ==============
-	agora, err := processo.TempoTransacao(ctx)
-	if err != nil {
-		return "", err
+	// ============== Pedidos de prova usados ==============
+	for _, v := range []*Veredito{vendedor, comprador} {
+		if err := marcarNonce(ctx, v, pedidoID); err != nil {
+			return "", err
+		}
 	}
+
+	// ============== Grava o pedido ==============
 	criadoEm := processo.FormatarData(agora)
 	pedido := PedidoTransferencia{
 		PedidoBase: processo.PedidoBase{

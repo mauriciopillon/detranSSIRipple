@@ -1,5 +1,6 @@
-// Uma TxStatus = AuthN/Z de um pedido: SolicitarTransferencia com as provas ja
-// prontas (endosso com a verificacao das provas pelo servico) e commit. As
+// Uma TxStatus = AuthN/Z de um pedido: verificacao das provas ja prontas no
+// servico (atestados, verificar_ms), SolicitarTransferencia com os atestados
+// (o endosso so confere a assinatura do servico) e commit. As
 // provas sao o tempo do cliente na carteira: cada worker gera as da rodada antes
 // dela (getContext, uma vez por rodada), fora da medicao; pedidos_ms e provas_ms ficam no registro so
 // como informacao. Nada revoga durante o authnz, entao as provas seguem atuais;
@@ -12,7 +13,7 @@ const { randomUUID } = require('crypto');
 const { performance } = require('perf_hooks');
 const { ConnectorBase, TxStatus, CaliperUtils } = require('@hyperledger/caliper-core');
 const { conectarFabric, submeter, motivoErro } = require('../../../comum/src/lib/fabric');
-const { servicoCredenciais, provasDoPar, comProvasAtuais } = require('../../../comum/src/lib/credenciais');
+const { servicoCredenciais, provasDoPar, atestadosDoPar, comProvasAtuais } = require('../../../comum/src/lib/credenciais');
 const { paresDoWorker, registrarUso } = require('../../../comum/src/lib/pares');
 const { pastaResultados } = require('../../../comum/src/lib/resultados');
 
@@ -114,11 +115,15 @@ class AuthnzConnector extends ConnectorBase {
         }
         return provasDoPar(this.servico, par, {});
       }, async (provas) => {
+        fase = 'verificacao';
+        const t1 = performance.now();
+        const atestados = await atestadosDoPar(this.servico, provas);
+        registro.verificar_ms = performance.now() - t1;
         fase = 'endosso';
         const marcas = {};
         const t2 = performance.now();
         const r = await submeter(this.contrato, 'SolicitarTransferencia', [
-          par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, this.config.valorVeiculo,
+          par.placa, 'ANONCREDS', atestados.vendedor, atestados.comprador, this.config.valorVeiculo,
         ], (tx) => { registro.fabric_tx = tx; }, marcas);
         registro.endosso_ms = marcas.endossado - t2;
         registro.commit_ms = performance.now() - marcas.endossado;

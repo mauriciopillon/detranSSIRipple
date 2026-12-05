@@ -15,7 +15,7 @@ const { prepararRede } = require('../../comum/scripts/preparar-rede');
 const { lerParametros, totalTransacoes } = require('../../comum/src/lib/parametros');
 const { lerPares, gravarPares, paresNoEstado, consolidar } = require('../../comum/src/lib/pares');
 const { conectarFabric, submeter, avaliar, motivoErro } = require('../../comum/src/lib/fabric');
-const { servicoCredenciais, provasDoPar, comProvasAtuais } = require('../../comum/src/lib/credenciais');
+const { servicoCredenciais, provasDoPar, atestadosDoPar, comProvasAtuais } = require('../../comum/src/lib/credenciais');
 
 const workspace = path.resolve(__dirname, '..');
 const modo = process.argv[2] || '--pagar';
@@ -46,9 +46,12 @@ async function pagar(par, estado, config, servico, transferencia) {
   try {
     const pedidoID = Buffer.from(await comProvasAtuais(
       () => provasDoPar(servico, par),
-      (provas) => submeter(transferencia, 'SolicitarTransferencia', [
-        par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, config.valorVeiculo,
-      ]),
+      async (provas) => {
+        const atestados = await atestadosDoPar(servico, provas);
+        return submeter(transferencia, 'SolicitarTransferencia', [
+          par.placa, 'ANONCREDS', atestados.vendedor, atestados.comprador, config.valorVeiculo,
+        ]);
+      },
     )).toString('utf8');
     par.pedido = pedidoID;
     gravarPares(workspace, estado);

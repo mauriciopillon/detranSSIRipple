@@ -11,7 +11,7 @@ use indy_credx::{
     utils::encode_credential_attribute,
 };
 use serde::Serialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
 pub struct Verifier;
@@ -176,14 +176,26 @@ impl Verifier {
         }
     }
 
-    // verificacao do Detran: a prova AnonCreds, a assinatura do nonce pelo
-    // titular (todo did_titular revelado tem de ser de quem assinou) e as
+    // mensagem que o titular assina (EIP-191): o nome do pedido (papel e placa)
+    // e o nonce. Numa carteira real, e o texto mostrado antes de assinar.
+    pub fn mensagem_do_titular(pedido: &Value) -> Result<String, String> {
+        let campo = |nome: &str| {
+            pedido[nome]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or_else(|| format!("pedido de prova sem {nome}"))
+        };
+        Ok(format!("Detran: {}\nnonce: {}", campo("name")?, campo("nonce")?))
+    }
+
+    // verificacao do Detran: a prova AnonCreds, a assinatura do titular sobre
+    // o pedido (todo did_titular revelado tem de ser de quem assinou) e as
     // CredDefs, que precisam ser do DID do Detran
     pub async fn verificar_detran(
         ledger: &BesuLedger,
         proof_request: &PresentationRequest,
         proof: &Presentation,
-        assinatura_do_nonce: &str,
+        assinatura_do_titular: &str,
         did_detran: &str,
     ) -> Result<Veredito, String> {
         let mut veredito = Self::verificar(ledger, proof_request, proof).await?;
@@ -191,11 +203,8 @@ impl Verifier {
             return Ok(veredito);
         }
 
-        let nonce = json!(proof_request)["nonce"]
-            .as_str()
-            .unwrap_or_default()
-            .to_string();
-        let titular = match assinatura::signatario(&nonce, assinatura_do_nonce) {
+        let mensagem = Self::mensagem_do_titular(&json!(proof_request))?;
+        let titular = match assinatura::signatario(&mensagem, assinatura_do_titular) {
             Ok(did) => did,
             Err(e) => return Ok(Veredito::recusa(e)),
         };
@@ -211,7 +220,7 @@ impl Verifier {
         }
         if let Some(outro) = dids.iter().find(|d| d.to_lowercase() != titular) {
             return Ok(Veredito::recusa(format!(
-                "nonce assinado por {titular}, mas a credencial e de {outro}"
+                "pedido assinado por {titular}, mas a credencial e de {outro}"
             )));
         }
         let resolvido = ledger.resolve_did(&titular).await?;
