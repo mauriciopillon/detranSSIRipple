@@ -65,17 +65,18 @@ sequenceDiagram
         fab->>fab: confere o ack, grava o hash do pagamento <br/> e pedido AGUARDANDO_CRLV (cc_transferencia) <br/> (se rejeitado, continua AGUARDANDO_PAGAMENTO)
         fab->>indy: pacote IBC (cc_ibc → DetranEmissor) <br/> (SolicitaEmissaoCRLV: id_pedido, placa, DIDs)
         indy->>indy: guarda como PENDENTE e adia o ack (DetranEmissor)
-        indy-->>ora: evento EmissaoSolicitada (DetranEmissor)
+        indy-->>ora: evento EmissaoSolicitada (DetranEmissor), lido a cada 250 ms
         ora->>ora: põe o pedido na fila <br/> (cada pedido tem as suas tentativas)
 
-        loop até emitir (idempotente pelo id_pedido, espera 3s, 6s, 12s... até 60s)
+        loop até confirmar (idempotente pelo id_pedido, espera 3s, 6s, 12s... até 60s)
             ora->>indy: situacao(id_pedido) ainda PENDENTE? (DetranEmissor)
-            ora->>indy: revoga a CRLV anterior, se ainda não revogada (Registros)
-            ora->>comp: emite a nova CRLV, se ainda não emitida <br/> (did_titular = comprador)
+            ora->>ora: reserva o índice da nova CRLV ao comprador <br/> e assina com o DID do Detran a entrada que revoga a anterior
+            ora->>indy: confirmarEmissao(id_pedido, id da nova CRLV, revogação assinada) (DetranEmissor)
+            indy->>indy: publica a revogação (o registro confere a assinatura do DID) <br/> e grava o ack na mesma transação
         end
-        Note over indy,ora: falha ou impedimento (ex.: carteira do comprador faltando): <br/> tenta de novo e grava AVISO ao Detran no log, nunca recusa
+        Note over indy,ora: falha ou impedimento (ex.: carteira do comprador faltando): <br/> tenta de novo e grava AVISO ao Detran no log, nunca recusa <br/> revogação recusada desfaz a transação inteira (sem ack)
 
-        ora->>indy: confirmarEmissao(id_pedido, id da nova CRLV) (DetranEmissor)
+        ora->>comp: entrega a nova CRLV, só depois da transação confirmada <br/> (did_titular = comprador)
         indy->>fab: ack IBC (DetranEmissor → cc_ibc) <br/> {ok, id da nova CRLV}
         fab-->>front: evento AckRecebido (cc_ibc)
         front->>fab: ConcluirTransferencia (cc_transferencia) <br/> (id_pedido)

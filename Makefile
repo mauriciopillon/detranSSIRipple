@@ -337,8 +337,8 @@ logs-servico:
 	@$(SERVICO_COMPOSE) logs --follow servico
 
 # oraculo emissor em container (mesma imagem do servico): escuta o
-# EmissaoSolicitada do DetranEmissor, revoga a CRLV anterior, emite a nova e
-# grava o ack (depois do indy-deploy-emissor)
+# EmissaoSolicitada do DetranEmissor, revoga a anterior e grava o ack numa
+# transacao, depois entrega a nova CRLV (depois do indy-deploy-emissor)
 # o endereco do DetranEmissor vem da indy_besu (modulo da porta emissao no IBC
 # handler, endereco fixo do relayer/configs/chains/indy_besu.json): o oraculo nao
 # depende do deployments, que fica na maquina que fez o deploy
