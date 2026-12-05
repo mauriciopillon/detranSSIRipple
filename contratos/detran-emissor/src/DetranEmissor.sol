@@ -25,6 +25,10 @@ este contrato (que precisa do papel ENDORSER para chamar o registro) nao revoga
 nada sem a chave do Detran. A nova CRLV so e entregue ao comprador depois desta
 transacao. Se a CRLV anterior ja estiver revogada por outro caminho, o emissor
 usa confirmarEmissaoSemRevogar.
+
+Com varios pedidos prontos, confirmarEmissoes faz o mesmo em lote: uma entrada
+de revogacao com todas as CRLVs anteriores e um ack por pedido, na mesma
+transacao (tudo ou nada).
 */
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
@@ -50,6 +54,8 @@ interface IRegistroRevogacao {
 
 contract DetranEmissor is IBCAppBase, Ownable {
     string public constant VERSAO = "detran-emissao-1";
+    // pedidos por transacao de confirmacao (~250 mil de gas cada)
+    uint256 public constant MAX_LOTE = 20;
 
     enum Situacao {
         NENHUMA,
@@ -114,6 +120,7 @@ contract DetranEmissor is IBCAppBase, Ownable {
     error EmissaoNaoPendente(string pedidoID, Situacao situacao);
     error TextoInvalido(string texto);
     error RegistroInvalido(address registro);
+    error LoteInvalido(uint256 pedidos, uint256 idsCRLV);
 
     constructor(address ibcHandler_, string memory portaFabric_, address emissor_, address registroRevogacao_)
         Ownable(msg.sender)
@@ -164,6 +171,53 @@ contract DetranEmissor is IBCAppBase, Ownable {
     // so grava o ack: a CRLV anterior ja foi revogada por outro caminho
     function confirmarEmissaoSemRevogar(string calldata pedidoID, string calldata idCRLV) external soEmissor {
         _gravarAck(_confirmar(pedidoID, idCRLV), pedidoID, idCRLV);
+    }
+
+    // lote: os pedidos prontos numa transacao, com uma entrada de revogacao
+    // para todas as CRLVs anteriores (assinada pelo DID do Detran) e um ack por
+    // pedido. Tudo ou nada: um pedido que nao esta pendente reverte o lote.
+    function confirmarEmissoes(string[] calldata pedidoIDs, string[] calldata idsCRLV, Revogacao calldata rev)
+        external
+        soEmissor
+    {
+        Solicitacao[] memory lote = _confirmarLote(pedidoIDs, idsCRLV);
+        IRegistroRevogacao(registroRevogacao)
+            .createRevocationRegistryEntrySigned(
+                rev.identidade, rev.v, rev.r, rev.s, rev.idRegistro, rev.emissorId, rev.entrada
+            );
+        _gravarAcks(lote, pedidoIDs, idsCRLV);
+    }
+
+    // lote em que todas as CRLVs anteriores ja foram revogadas por outro caminho
+    function confirmarEmissoesSemRevogar(string[] calldata pedidoIDs, string[] calldata idsCRLV) external soEmissor {
+        _gravarAcks(_confirmarLote(pedidoIDs, idsCRLV), pedidoIDs, idsCRLV);
+    }
+
+    function _confirmarLote(string[] calldata pedidoIDs, string[] calldata idsCRLV)
+        private
+        returns (Solicitacao[] memory lote)
+    {
+        if (pedidoIDs.length == 0 || pedidoIDs.length > MAX_LOTE || pedidoIDs.length != idsCRLV.length) {
+            revert LoteInvalido(pedidoIDs.length, idsCRLV.length);
+        }
+        lote = new Solicitacao[](pedidoIDs.length);
+        // um pedido repetido no lote ja esta CONFIRMADA na 2a vez e reverte
+        for (uint256 i = 0; i < pedidoIDs.length; i++) {
+            lote[i] = _confirmar(pedidoIDs[i], idsCRLV[i]);
+        }
+    }
+
+    function _gravarAcks(Solicitacao[] memory lote, string[] calldata pedidoIDs, string[] calldata idsCRLV) private {
+        for (uint256 i = 0; i < lote.length; i++) {
+            emit EmissaoConfirmada(keccak256(bytes(pedidoIDs[i])), pedidoIDs[i], idsCRLV[i]);
+            IIBCHandler(ibcHandler)
+                .writeAcknowledgement(
+                    lote[i].porta,
+                    lote[i].canal,
+                    lote[i].sequencia,
+                    _resposta(true, "", pedidoIDs[i], idsCRLV[i], lote[i].hashCredDef)
+                );
+        }
     }
 
     function _confirmar(string calldata pedidoID, string calldata idCRLV) private returns (Solicitacao storage s) {

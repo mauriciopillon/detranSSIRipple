@@ -5,8 +5,8 @@ pragma solidity ^0.8.20;
 DetranEmissor contra os contratos reais da indy_besu, num fork local da rede
 (nada e enviado a rede): RoleControl e RevocationRegistry do genesis, o DID e o
 registro de revogacao da CRLV publicados pelo Detran. Confere o papel ENDORSER
-dado pelo trustee, a assinatura no formato do createRevocationRegistryEntrySigned
-e que revogacao recusada nao grava ack.
+dado pelo trustee, a assinatura no formato do createRevocationRegistryEntrySigned,
+que revogacao recusada nao grava ack e o lote (uma revogacao, varios acks).
 
 So roda com a rede no ar:
   INDY_FORK=http://127.0.0.1:8645 forge test --match-contract DetranEmissorForkTest
@@ -121,6 +121,40 @@ contract DetranEmissorForkTest is Test {
         app.confirmarEmissao(PEDIDO, "CRLV-2", rev);
         assertEq(handler.total(), 1);
         assertEq(uint8(app.situacao(PEDIDO)), uint8(DetranEmissor.Situacao.CONFIRMADA));
+    }
+
+    // lote de 2 pedidos: uma entrada de revogacao publicada pelo registro real e
+    // dois acks na mesma transacao
+    function test_LoteRevogaUmaVezEGravaOsAcks() public {
+        Packet memory p;
+        p.sequence = 2;
+        p.sourcePort = "emissao";
+        p.sourceChannel = "channel-0";
+        p.destinationPort = "emissao";
+        p.destinationChannel = "channel-1";
+        p.data = abi.encodePacked(
+            '{"pedidoID":"TRF-fork000000000002","placa":"XYZ9K87","didVendedor":"did:ethr:0x3",'
+            '"didComprador":"did:ethr:0x4","crlvAnterior":"CRLV-3","credDefCRLV":"cd"}'
+        );
+        p.timeoutHeight = Height.Data(0, 0);
+        p.timeoutTimestamp = 1;
+        vm.prank(address(handler));
+        app.onRecvPacket(p, address(0));
+
+        _darPapel();
+        string[] memory pedidos = new string[](2);
+        pedidos[0] = PEDIDO;
+        pedidos[1] = "TRF-fork000000000002";
+        string[] memory crlvs = new string[](2);
+        crlvs[0] = "CRLV-2";
+        crlvs[1] = "CRLV-4";
+        DetranEmissor.Revogacao memory rev = _revogacao(CHAVE_DETRAN);
+        vm.expectEmit(true, false, false, false, REGISTRO);
+        emit RevocationRegistryEntryCreated(rev.idRegistro, 0, 0, ENTRADA);
+        vm.prank(detran);
+        app.confirmarEmissoes(pedidos, crlvs, rev);
+        assertEq(handler.total(), 2);
+        assertEq(uint8(app.situacao(pedidos[1])), uint8(DetranEmissor.Situacao.CONFIRMADA));
     }
 
     function test_AssinaturaDeOutraChaveNaoGravaAck() public {

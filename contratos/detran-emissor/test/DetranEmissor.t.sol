@@ -4,8 +4,9 @@ pragma solidity ^0.8.20;
 /*
 Testes do DetranEmissor: solicitacao aceita com ack adiado e confirmada pelo
 emissor do Detran, sem recusa por regra de negocio (o pagamento ja foi feito),
-conta errada, revogacao e ack na mesma transacao, pacote com defeito recusado
-na chegada, permissoes e handshake do canal. O IBCHandler e o RevocationRegistry
+conta errada, revogacao e ack na mesma transacao, lote (uma revogacao e um ack
+por pedido, tudo ou nada), pacote com defeito recusado na chegada, permissoes e
+handshake do canal. O IBCHandler e o RevocationRegistry
 sao mocks com a mesma interface (o registro confere a assinatura como o da
 indy_besu); o pacote e o JSON que o json.Marshal do Go gera para o
 SolicitaEmissaoCRLV.
@@ -344,6 +345,149 @@ contract DetranEmissorTest is Test {
         vm.expectRevert(abi.encodeWithSelector(DetranEmissor.SoEmissor.selector, address(this)));
         app.confirmarEmissaoSemRevogar(PEDIDO, CRLV_NOVA);
         assertEq(handler.total(), 0);
+    }
+
+    // ============== Lote ==============
+
+    // n pedidos pendentes, sequencias 10, 11, ...
+    function _lote(uint256 n) internal returns (string[] memory pedidos, string[] memory crlvs) {
+        pedidos = new string[](n);
+        crlvs = new string[](n);
+        for (uint256 i = 0; i < n; i++) {
+            pedidos[i] = string.concat("TRF-lote", vm.toString(i));
+            crlvs[i] = string.concat("CRLV-", vm.toString(100 + i));
+            _receber(_solicitacao(pedidos[i], DID_COMPRADOR, CD_CRLV), uint64(10 + i));
+        }
+    }
+
+    function test_LoteUmaRevogacaoEUmAckPorPedido() public {
+        (string[] memory pedidos, string[] memory crlvs) = _lote(3);
+        DetranEmissor.Revogacao memory rev = _revogacao(CHAVE_DETRAN);
+        vm.expectCall(
+            address(registro),
+            abi.encodeCall(
+                RegistroMock.createRevocationRegistryEntrySigned,
+                (rev.identidade, rev.v, rev.r, rev.s, ID_REGISTRO, rev.emissorId, ENTRADA)
+            ),
+            1
+        );
+        vm.prank(EMISSOR);
+        app.confirmarEmissoes(pedidos, crlvs, rev);
+
+        assertEq(handler.total(), 3);
+        for (uint256 i = 0; i < 3; i++) {
+            (string memory porta, string memory canal, uint64 seq, bytes memory bz) = handler.acks(i);
+            assertEq(porta, PORTA);
+            assertEq(canal, CANAL);
+            assertEq(seq, 10 + i);
+            assertEq(
+                string(bz),
+                string.concat(
+                    '{"ok":true,"motivo":"","pedidoID":"',
+                    pedidos[i],
+                    '","idCRLV":"',
+                    crlvs[i],
+                    '","hashCredDef":"',
+                    vm.toString(keccak256(bytes(CD_CRLV))),
+                    '"}'
+                )
+            );
+            assertEq(uint8(app.situacao(pedidos[i])), uint8(DetranEmissor.Situacao.CONFIRMADA));
+        }
+    }
+
+    // um pedido do lote fora de PENDENTE reverte o lote inteiro
+    function _loteReverte(string[] memory pedidos, string[] memory crlvs, bytes memory erro) internal {
+        vm.prank(EMISSOR);
+        vm.expectRevert(erro);
+        app.confirmarEmissoes(pedidos, crlvs, _revogacao(CHAVE_DETRAN));
+        assertEq(handler.total(), 0);
+        assertEq(uint8(app.situacao(pedidos[0])), uint8(DetranEmissor.Situacao.PENDENTE));
+    }
+
+    function test_LoteComPedidoDesconhecidoNaoGravaNada() public {
+        (string[] memory pedidos, string[] memory crlvs) = _lote(3);
+        pedidos[2] = "TRF-desconhecido";
+        _loteReverte(
+            pedidos,
+            crlvs,
+            abi.encodeWithSelector(
+                DetranEmissor.EmissaoNaoPendente.selector, pedidos[2], DetranEmissor.Situacao.NENHUMA
+            )
+        );
+    }
+
+    function test_LoteComPedidoRepetidoNaoGravaNada() public {
+        (string[] memory pedidos, string[] memory crlvs) = _lote(3);
+        pedidos[2] = pedidos[0];
+        _loteReverte(
+            pedidos,
+            crlvs,
+            abi.encodeWithSelector(
+                DetranEmissor.EmissaoNaoPendente.selector, pedidos[0], DetranEmissor.Situacao.CONFIRMADA
+            )
+        );
+    }
+
+    function test_LoteComPedidoJaConfirmadoNaoGravaNada() public {
+        (string[] memory pedidos, string[] memory crlvs) = _lote(3);
+        vm.prank(EMISSOR);
+        app.confirmarEmissaoSemRevogar(pedidos[1], crlvs[1]);
+        vm.prank(EMISSOR);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DetranEmissor.EmissaoNaoPendente.selector, pedidos[1], DetranEmissor.Situacao.CONFIRMADA
+            )
+        );
+        app.confirmarEmissoes(pedidos, crlvs, _revogacao(CHAVE_DETRAN));
+        assertEq(handler.total(), 1);
+        assertEq(uint8(app.situacao(pedidos[0])), uint8(DetranEmissor.Situacao.PENDENTE));
+    }
+
+    function test_LoteComRevogacaoRecusadaNaoGravaNada() public {
+        (string[] memory pedidos, string[] memory crlvs) = _lote(3);
+        DetranEmissor.Revogacao memory rev = _revogacao(0xBAD);
+        vm.prank(EMISSOR);
+        vm.expectRevert(abi.encodeWithSelector(RegistroMock.NotIdentityOwner.selector, vm.addr(0xBAD), rev.identidade));
+        app.confirmarEmissoes(pedidos, crlvs, rev);
+        assertEq(handler.total(), 0);
+        for (uint256 i = 0; i < 3; i++) {
+            assertEq(uint8(app.situacao(pedidos[i])), uint8(DetranEmissor.Situacao.PENDENTE));
+        }
+    }
+
+    function test_LoteDeTamanhoInvalido() public {
+        (string[] memory pedidos, string[] memory crlvs) = _lote(2);
+        string[] memory um = new string[](1);
+        um[0] = crlvs[0];
+        string[] memory vazio = new string[](0);
+        vm.startPrank(EMISSOR);
+        vm.expectRevert(abi.encodeWithSelector(DetranEmissor.LoteInvalido.selector, 2, 1));
+        app.confirmarEmissoes(pedidos, um, _revogacao(CHAVE_DETRAN));
+        vm.expectRevert(abi.encodeWithSelector(DetranEmissor.LoteInvalido.selector, 0, 0));
+        app.confirmarEmissoesSemRevogar(vazio, vazio);
+        uint256 n = app.MAX_LOTE() + 1;
+        vm.expectRevert(abi.encodeWithSelector(DetranEmissor.LoteInvalido.selector, n, n));
+        app.confirmarEmissoesSemRevogar(new string[](n), new string[](n));
+        vm.stopPrank();
+        assertEq(handler.total(), 0);
+    }
+
+    function test_LoteSemRevogar() public {
+        (string[] memory pedidos, string[] memory crlvs) = _lote(2);
+        vm.expectCall(address(registro), bytes(""), 0);
+        vm.prank(EMISSOR);
+        app.confirmarEmissoesSemRevogar(pedidos, crlvs);
+        assertEq(handler.total(), 2);
+    }
+
+    function test_SoOEmissorConfirmaLote() public {
+        (string[] memory pedidos, string[] memory crlvs) = _lote(2);
+        DetranEmissor.Revogacao memory rev = _revogacao(CHAVE_DETRAN);
+        vm.expectRevert(abi.encodeWithSelector(DetranEmissor.SoEmissor.selector, address(this)));
+        app.confirmarEmissoes(pedidos, crlvs, rev);
+        vm.expectRevert(abi.encodeWithSelector(DetranEmissor.SoEmissor.selector, address(this)));
+        app.confirmarEmissoesSemRevogar(pedidos, crlvs);
     }
 
     function test_RegistroSemCodigo() public {
