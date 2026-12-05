@@ -4,7 +4,7 @@
 
 use crate::{
     assinatura,
-    detran::{dados_dir, id_credencial, tails_dir},
+    detran::{dados_dir, gravar_atomico, id_credencial, tails_dir},
     ledger::BesuLedger,
     revogacao,
     wallet::{BesuWallet, IndyWallet},
@@ -130,7 +130,7 @@ impl Carteira {
         let path = arquivo(&self.nome);
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         let bz = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(&path, bz).map_err(|e| format!("{}: {e}", path.display()))
+        gravar_atomico(&path, &bz)
     }
 
     // credenciais guardadas sem a assinatura: tipo, indice e valores

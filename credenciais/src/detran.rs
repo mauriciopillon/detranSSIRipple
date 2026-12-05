@@ -28,7 +28,8 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     env, fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 // conta e DID legado do Detran (chaves de desenvolvimento)
@@ -125,6 +126,26 @@ pub fn tails_dir() -> PathBuf {
     dados_dir().join("tails")
 }
 
+// grava num temporario da mesma pasta e troca pelo rename: quem le ao mesmo
+// tempo (servico e oraculo) ve o arquivo antigo ou o novo, nunca pela metade
+pub fn gravar_atomico(path: &Path, bz: &[u8]) -> Result<(), String> {
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let nome = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("{}: caminho sem nome", path.display()))?;
+    let tmp = path.with_file_name(format!(
+        "{nome}.{}-{}.tmp",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::write(&tmp, bz).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("{}: {e}", path.display())
+    })
+}
+
 pub fn carregar() -> Result<ArtefatosDetran, String> {
     let path = arquivo_artefatos();
     let bz = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -135,7 +156,7 @@ pub fn salvar(artefatos: &ArtefatosDetran) -> Result<PathBuf, String> {
     let path = arquivo_artefatos();
     fs::create_dir_all(dados_dir()).map_err(|e| e.to_string())?;
     let bz = serde_json::to_vec_pretty(artefatos).map_err(|e| e.to_string())?;
-    fs::write(&path, bz).map_err(|e| format!("{}: {e}", path.display()))?;
+    gravar_atomico(&path, &bz)?;
     Ok(path)
 }
 
