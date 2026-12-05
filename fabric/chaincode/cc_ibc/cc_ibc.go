@@ -35,6 +35,7 @@ import (
 	stdlog "log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"cosmossdk.io/log"
@@ -523,6 +524,19 @@ func (s *SmartContract) QueryPacketCommitment(ctx contractapi.TransactionContext
 		return "", fmt.Errorf("cc_ibc: packet commitment not found for %s/%s/%d", portID, channelID, sequence)
 	}
 	return base64.StdEncoding.EncodeToString(commitment), nil
+}
+
+// QueryPacketCommitmentSequences devolve as sequencias dos pacotes enviados
+// pelo channel que ainda tem commitment (sem ack nem timeout), separadas por
+// virgula; vazio se nao ha nenhum.
+func (s *SmartContract) QueryPacketCommitmentSequences(ctx contractapi.TransactionContextInterface, portID, channelID string) (string, error) {
+	k, sdkCtx := newKeeper(ctx.GetStub())
+	seqs := k.SequenciasEmAberto(sdkCtx, portID, channelID)
+	partes := make([]string, len(seqs))
+	for i, seq := range seqs {
+		partes[i] = strconv.FormatUint(seq, 10)
+	}
+	return strings.Join(partes, ","), nil
 }
 
 // QueryPacketReceipt devolve true se o pacote dessa sequence já foi recebido.
