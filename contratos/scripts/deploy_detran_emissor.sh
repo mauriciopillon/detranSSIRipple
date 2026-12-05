@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Deploy do DetranEmissor na chain ja com o IBCHandler, e bind da porta emissao.
+# Deploy do DetranEmissor na chain ja com o IBCHandler, bind da porta emissao e
+# papel ENDORSER do contrato no RoleControl (dado pelo trustee), para ele
+# publicar no RevocationRegistry a revogacao assinada pelo DID do Detran.
 # Como usar (depois de deploy_ibc.sh):
 #   NETWORK_NAME=indy_besu \
 #   RPC_URL=http://127.0.0.1:8645 \
@@ -22,6 +24,14 @@ PORTA_FABRIC="${PORTA_FABRIC:-emissao}"
 
 # conta do Detran (CHAVE_DETRAN em credenciais/src/detran.rs): o emissor que confirma
 EMISSOR="${EMISSOR:-0xf17f52151ebef6c7334fad080c5704d77216b732}"
+
+# contratos do genesis da indy_besu (credenciais/config/indy_besu.json)
+REGISTRO_REVOGACAO="${REGISTRO_REVOGACAO:-0x0000000000000000000000000000000000002222}"
+ROLE_CONTROL="${ROLE_CONTROL:-0x0000000000000000000000000000000000006666}"
+# trustee de desenvolvimento do genesis (credenciais/src/trustee.rs)
+CHAVE_TRUSTEE="${CHAVE_TRUSTEE:-0x8bbbb1b345af56b560a5b20bd4b0ed1cd8cc9958a16262bc75118453cb546df7}"
+# RoleControl.ROLES.ENDORSER
+ENDORSER=2
 
 # mesma conta dona do IBCHandler (deploy_ibc.sh): bindPort e onlyOwner
 MNEMONIC="${MNEMONIC:-candy maple cake sugar pudding cream honey rich smooth crumble sweet treat}"
@@ -48,8 +58,8 @@ infoln "Deployando DetranEmissor (emissor $EMISSOR, porta do Fabric $PORTA_FABRI
 		--mnemonics "$MNEMONIC" \
 		--mnemonic-indexes "$MNEMONIC_INDEX" \
 		--broadcast \
-		--sig "run(address,string,string,address)" \
-		"$IBC_HANDLER" "$PORTA" "$PORTA_FABRIC" "$EMISSOR"
+		--sig "run(address,string,string,address,address)" \
+		"$IBC_HANDLER" "$PORTA" "$PORTA_FABRIC" "$EMISSOR" "$REGISTRO_REVOGACAO"
 )
 
 successln "DetranEmissor deployado na porta $PORTA."
@@ -82,3 +92,14 @@ print(json.dumps(out, indent=2))
 PYEOF
 
 successln "Endereco salvo em $OUT_FILE"
+
+APP="$(python3 -c "import json; print(json.load(open('$OUT_FILE'))['detran_emissor'])")"
+infoln "Papel ENDORSER do DetranEmissor $APP no RoleControl (trustee)..."
+"$CAST_BIN" send "$ROLE_CONTROL" "assignRole(uint8,address)" "$ENDORSER" "$APP" \
+	--rpc-url "$RPC_URL" --private-key "$CHAVE_TRUSTEE" --legacy --gas-price 0 >/dev/null
+PAPEL="$("$CAST_BIN" call "$ROLE_CONTROL" "getRole(address)(uint8)" "$APP" --rpc-url "$RPC_URL")"
+if [[ "$PAPEL" != "$ENDORSER" ]]; then
+	errorln "DetranEmissor sem o papel ENDORSER (papel $PAPEL): nao publica a revogacao"
+	exit 1
+fi
+successln "DetranEmissor e ENDORSER: publica a revogacao assinada pelo Detran."

@@ -12,12 +12,15 @@ import {DetranEmissor} from "../src/DetranEmissor.sol";
 
 contract DeployDetranEmissor is Script {
     // run faz o deploy e chama bindPort(porta, app). Devolve o endereco do app.
-    function run(address ibcHandlerAddr, string calldata porta, string calldata portaFabric, address emissor)
-        external
-        returns (address app)
-    {
+    function run(
+        address ibcHandlerAddr,
+        string calldata porta,
+        string calldata portaFabric,
+        address emissor,
+        address registroRevogacao
+    ) external returns (address app) {
         vm.startBroadcast();
-        DetranEmissor e = new DetranEmissor(ibcHandlerAddr, portaFabric, emissor);
+        DetranEmissor e = new DetranEmissor(ibcHandlerAddr, portaFabric, emissor, registroRevogacao);
         IIBCHandler(ibcHandlerAddr).bindPort(porta, IIBCModuleInitializer(address(e)));
         vm.stopBroadcast();
         app = address(e);
