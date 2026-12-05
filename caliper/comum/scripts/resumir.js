@@ -1,7 +1,8 @@
 // Resumo por rodada (taxa) do cenario do workspace atual, so com dados
 // sanitizados dos workers: node resumir.js <campo_ms>... (o primeiro e o total).
 // TPS = sucessos / janela (inicio da primeira ate o fim da ultima transacao);
-// razao de vazao = TPS / taxa de envio medida; razao de sucesso = sucessos / finalizadas.
+// razao de vazao = TPS / taxa de envio medida; razao de sucesso = sucessos / finalizadas;
+// repeticoes = envios endossados de novo por MVCC_READ_CONFLICT, por fase.
 const fs = require('fs');
 const path = require('path');
 const { pastaResultados } = require('../src/lib/resultados');
@@ -17,15 +18,20 @@ function resumirRodada(registros, rodada, metricas, campos, cenario) {
   const taxaEnvio = envio ? (inicios.length - 1) / envio : null;
   const contagens = {};
   const motivos = {};
+  const repeticoes = {};
   for (const r of registros) {
     contagens[r.resultado] = (contagens[r.resultado] || 0) + 1;
     if (r.motivo) motivos[r.motivo] = (motivos[r.motivo] || 0) + 1;
+    for (const [campo, n] of Object.entries(r)) {
+      const fase = /^repeticoes_(.+)$/.exec(campo)?.[1];
+      if (fase) repeticoes[fase] = (repeticoes[fase] || 0) + n;
+    }
   }
   const latencias = {};
   for (const campo of campos) latencias[campo] = distribuicao(sucessos.map((r) => r[campo]), metricas);
   return {
     rodada: rodada.indice, label: `${cenario}-${rodada.tps}tps`, tps_configurada: rodada.tps,
-    finalizadas: registros.length, contagens, motivos,
+    finalizadas: registros.length, contagens, motivos, repeticoes,
     janela_s: janela, taxa_envio_medida: taxaEnvio, tps_sucesso: tps,
     razao_vazao: taxaEnvio ? tps / taxaEnvio : null,
     razao_sucesso: registros.length ? sucessos.length / registros.length : null,
@@ -57,7 +63,8 @@ if (require.main === module) {
       r.label.padEnd(16), `${String(r.contagens.success || 0).padStart(2)}/${String(r.finalizadas).padEnd(3)}`,
       r.tps_sucesso.toFixed(2).padEnd(5), (r.razao_vazao ?? 0).toFixed(2).padEnd(5), (r.razao_sucesso ?? 0).toFixed(2).padEnd(7),
       ...campos.map((c, i) => s(l[c]?.p95).padEnd(nomes[i].length)),
-    ].join(' | ') + (Object.keys(r.motivos).length ? `  ${JSON.stringify(r.motivos)}` : ''));
+    ].join(' | ') + (Object.keys(r.motivos).length ? `  ${JSON.stringify(r.motivos)}` : '')
+      + (Object.keys(r.repeticoes).length ? `  repetidos ${JSON.stringify(r.repeticoes)}` : ''));
   }
 }
 

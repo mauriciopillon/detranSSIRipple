@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { performance } = require('perf_hooks');
-const { conectarFabric, submeter, avaliar } = require('./fabric');
+const { conectarFabric, submeter, avaliar, conflitoMvcc } = require('./fabric');
 const { adquirirEnvio } = require('./fila-fabric');
 const { escutaAcks } = require('./acks');
 const { servicoCredenciais, provasDoPar, atestadosDoPar, comProvasAtuais } = require('./credenciais');
@@ -47,11 +47,26 @@ async function abrirContexto(workspace, config) {
 
 // Funcoes que enviam pacote IBC: um envio por canal de cada vez (a sequencia
 // do canal entraria em conflito MVCC), como no cenario pagamento.
+// O SendPacket tambem le o clientState da contraparte, que o UpdateClient do
+// relayer grava; com o relayer no mesmo bloco o commit vem MVCC_READ_CONFLICT.
+// Endossa de novo ate TENTATIVAS_ENVIO vezes; registro.repeticoes_<fase>
+// conta as repeticoes.
+const TENTATIVAS_ENVIO = 3;
+
 async function enviarPeloCanal(ctx, canal, fila, fase, funcao, argumentos, registro) {
   const envio = await medir(registro, `fila_${fila}`, () => adquirirEnvio(ctx.workspace,
     { run: ctx.runId, worker: ctx.worker, canal }, ctx.config.filaTimeoutMs));
   try {
-    return await medir(registro, fase, () => submeter(ctx.contrato, funcao, argumentos));
+    return await medir(registro, fase, async () => {
+      for (let tentativa = 1; ; tentativa += 1) {
+        try {
+          return await submeter(ctx.contrato, funcao, argumentos);
+        } catch (erro) {
+          if (tentativa >= TENTATIVAS_ENVIO || !conflitoMvcc(erro)) throw erro;
+          registro[`repeticoes_${fase}`] = tentativa;
+        }
+      }
+    });
   } finally {
     envio.liberar();
   }

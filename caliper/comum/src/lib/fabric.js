@@ -85,4 +85,8 @@ function motivoErro(erro) {
   return erro.code !== undefined ? `GRPC_${erro.code}` : 'DESCONHECIDO';
 }
 
-module.exports = { conectarFabric, submeter, avaliar, motivoErro };
+// Commit invalido por MVCC_READ_CONFLICT: a tx nao teve efeito e pode ser
+// endossada de novo, ja com o estado que a derrubou.
+const conflitoMvcc = (erro) => erro.codigoValidacao === peer.TxValidationCode.MVCC_READ_CONFLICT;
+
+module.exports = { conectarFabric, submeter, avaliar, motivoErro, conflitoMvcc };
