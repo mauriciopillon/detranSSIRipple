@@ -1,25 +1,26 @@
-// Emissor do Detran como oraculo do DetranEmissor: atende uma solicitacao de
-// emissao da nova CRLV (evento EmissaoSolicitada). preparar reserva o indice da
-// nova CRLV ao comprador e assina a entrada que revoga a anterior; o binario
-// oraculo manda as duas ao contrato numa transacao so (confirmarEmissao, que
-// publica a revogacao e grava o ack) e, confirmada a transacao, concluir grava a
-// revogacao local e entrega a nova CRLV na carteira. Assim nunca ha duas CRLVs
-// validas da placa nem ack sem a anterior revogada.
+// Emissor do Detran como oraculo do DetranEmissor: atende as solicitacoes de
+// emissao da nova CRLV (evento EmissaoSolicitada) em lote. preparar_lote reserva
+// o indice da nova CRLV de cada comprador e assina uma entrada que revoga todas
+// as anteriores; o binario oraculo manda tudo ao contrato numa transacao so
+// (confirmarEmissoes, que publica a revogacao e grava um ack por pedido) e,
+// confirmada a transacao, concluir_lote grava a revogacao local e entrega as
+// novas CRLVs nas carteiras. Assim nunca ha duas CRLVs validas da placa nem ack
+// sem a anterior revogada.
 //
 // O pagamento ja foi feito, entao nada e recusado: toda falha vira nova
 // tentativa daquele pedido (Fila), com espera crescente, e o que depende do
 // Detran (dados inconsistentes, carteira faltando) gera aviso no log.
 //
-// Idempotente por pedido: o acumulador local e acertado com a rede antes de
-// cada pedido, a CRLV anterior ja revogada nao e revogada de novo e a CRLV da
-// placa ja reservada (ou emitida) ao comprador depois da anterior e
-// reaproveitada, entao tentar de novo ou reiniciar o oraculo no meio de um
-// pedido nao revoga nem emite duas vezes. A CRLV reservada de um pedido ja
-// confirmado (queda depois da transacao) e entregue em entregar_reservada.
+// Idempotente por pedido: a CRLV anterior ja revogada nao e revogada de novo e a
+// CRLV da placa ja reservada (ou emitida) ao comprador depois da anterior e
+// reaproveitada, entao tentar de novo (sozinho ou em outro lote) ou reiniciar o
+// oraculo no meio de um pedido nao revoga nem emite duas vezes. A CRLV reservada
+// de um pedido ja confirmado (queda depois da transacao) e entregue em
+// entregar_reservada.
 
 use crate::{
     carteira::Carteira,
-    detran::{self, id_credencial, Emitida, RevogacaoAssinada},
+    detran::{self, id_credencial, ArtefatosDetran, Emitida, RevogacaoAssinada},
     ledger::BesuLedger,
 };
 use std::collections::BTreeMap;
@@ -207,26 +208,38 @@ pub fn carteira_do_did(did: &str) -> Result<Carteira, String> {
         .ok_or_else(|| format!("nenhuma carteira com o DID {did}"))
 }
 
-// pedido pronto para a transacao de confirmacao
-#[derive(Debug)]
-pub struct Preparo {
+// pedido do lote pronto para a transacao de confirmacao
+#[derive(Debug, Clone)]
+pub struct Item {
+    pub solicitacao: Solicitacao,
     // indice reservado ao comprador (id CRLV-<indice> no ack)
     pub indice: u32,
     pub id_crlv: String,
-    // None: a CRLV anterior ja estava revogada (confirmarEmissaoSemRevogar)
+    // a CRLV anterior entra na revogacao do lote (false: ja estava revogada)
+    pub revoga: bool,
+}
+
+// pedidos confirmados numa transacao so
+#[derive(Debug)]
+pub struct Lote {
+    pub itens: Vec<Item>,
+    // uma entrada com todas as anteriores a revogar; None se todas ja estavam
+    // revogadas (confirmarEmissoesSemRevogar)
     pub revogacao: Option<RevogacaoAssinada>,
 }
 
-// confere a solicitacao, reserva a nova CRLV e assina a revogacao da anterior;
-// nada sai da maquina do Detran ate a transacao. `sincronizar` acerta antes o
-// acumulador local com a rede (ao subir e depois de uma falha): a leitura
-// percorre todas as entradas do registro, e no caminho normal o local ja esta
-// certo (o VDR recusa a entrada se o acumulador anterior nao for o da rede)
-pub async fn preparar(
+// confere as solicitacoes, reserva as novas CRLVs e assina uma entrada que
+// revoga todas as anteriores; nada sai da maquina do Detran ate a transacao.
+// A solicitacao que nao pode entrar volta com o erro e tenta de novo sozinha,
+// sem segurar as outras. `sincronizar` acerta antes o acumulador local com a
+// rede (ao subir e depois de uma falha): a leitura percorre todas as entradas do
+// registro, e no caminho normal o local ja esta certo (o VDR recusa a entrada se
+// o acumulador anterior nao for o da rede)
+pub async fn preparar_lote(
     ledger: &BesuLedger,
-    s: &Solicitacao,
+    solicitacoes: &[Solicitacao],
     sincronizar: bool,
-) -> Result<Preparo, Erro> {
+) -> Result<(Lote, Vec<(Solicitacao, Erro)>), Erro> {
     let mut artefatos = detran::carregar().map_err(Erro::Falha)?;
     if sincronizar
         && detran::sincronizar_revogacao(ledger, &mut artefatos, TIPO_CRLV)
@@ -235,14 +248,52 @@ pub async fn preparar(
     {
         eprintln!("[oraculo] acumulador e revogadas da CRLV acertados com a indy_besu");
     }
+    let mut itens = Vec::new();
+    let mut fora = Vec::new();
+    let mut anteriores = Vec::new();
+    for s in solicitacoes {
+        match preparar_item(&mut artefatos, s, &anteriores) {
+            Ok((item, anterior)) => {
+                if item.revoga {
+                    anteriores.push(anterior);
+                }
+                itens.push(item);
+            }
+            Err(e) => fora.push((s.clone(), e)),
+        }
+    }
+    let revogacao = if anteriores.is_empty() {
+        None
+    } else {
+        Some(
+            detran::revogacao_assinada(ledger, &artefatos, TIPO_CRLV, &anteriores)
+                .await
+                .map_err(Erro::Falha)?,
+        )
+    };
+    Ok((Lote { itens, revogacao }, fora))
+}
+
+// um pedido do lote: plano, carteira do comprador e reserva (ou a reserva de
+// uma tentativa anterior); devolve tambem o indice da CRLV anterior
+fn preparar_item(
+    artefatos: &mut ArtefatosDetran,
+    s: &Solicitacao,
+    anteriores: &[u32],
+) -> Result<(Item, u32), Erro> {
     let art = artefatos
         .credencial(TIPO_CRLV)
         .ok_or_else(|| Erro::Falha("artefatos sem a CRLV".to_string()))?;
     let plano = planejar(&art.cred_def_id, &art.emitidas, s).map_err(Erro::Impedimento)?;
-    // a carteira e conferida antes de tudo: sem ela o pedido espera com a CRLV
-    // anterior ainda valida
+    if anteriores.contains(&plano.indice_anterior) {
+        return Err(Erro::Falha(format!(
+            "{} ja esta em outro pedido do lote",
+            s.crlv_anterior
+        )));
+    }
+    // a carteira e conferida antes de reservar: sem ela o pedido espera com a
+    // CRLV anterior ainda valida
     let carteira = carteira_do_did(&s.did_comprador).map_err(Erro::Impedimento)?;
-
     let indice = match plano.nova {
         Some(indice) => indice,
         None => {
@@ -250,34 +301,36 @@ pub async fn preparar(
                 ("placa".to_string(), s.placa.clone()),
                 ("validade".to_string(), plano.validade.clone()),
             ]);
-            detran::reservar(&mut artefatos, TIPO_CRLV, &carteira, &valores).map_err(Erro::Falha)?
+            detran::reservar(artefatos, TIPO_CRLV, &carteira, &valores).map_err(Erro::Falha)?
         }
     };
-    let revogacao = if plano.revogar {
-        Some(
-            detran::revogacao_assinada(ledger, &artefatos, TIPO_CRLV, plano.indice_anterior)
-                .await
-                .map_err(Erro::Falha)?,
-        )
-    } else {
-        None
-    };
-    Ok(Preparo {
-        indice,
-        id_crlv: id_credencial(TIPO_CRLV, indice),
-        revogacao,
-    })
+    Ok((
+        Item {
+            solicitacao: s.clone(),
+            indice,
+            id_crlv: id_credencial(TIPO_CRLV, indice),
+            revoga: plano.revogar,
+        },
+        plano.indice_anterior,
+    ))
 }
 
-// depois da transacao confirmada: grava a revogacao local e entrega a nova CRLV
-pub fn concluir(s: &Solicitacao, p: &Preparo) -> Result<(), Erro> {
+// depois da transacao confirmada: grava a revogacao local e entrega as novas
+// CRLVs. Se cair no meio, os pedidos ja estao CONFIRMADA e entregar_reservada
+// termina a entrega
+pub fn concluir_lote(lote: &Lote) -> Result<(), Erro> {
     let mut artefatos = detran::carregar().map_err(Erro::Falha)?;
-    if let Some(r) = &p.revogacao {
-        detran::concluir_revogacao(&mut artefatos, TIPO_CRLV, r.indice, &r.novo_acumulador)
+    if let Some(r) = &lote.revogacao {
+        detran::concluir_revogacao(&mut artefatos, TIPO_CRLV, &r.indices, &r.novo_acumulador)
             .map_err(Erro::Falha)?;
     }
-    let mut carteira = carteira_do_did(&s.did_comprador).map_err(Erro::Impedimento)?;
-    detran::entregar(&mut artefatos, TIPO_CRLV, p.indice, &mut carteira).map_err(Erro::Falha)
+    for item in &lote.itens {
+        let mut carteira =
+            carteira_do_did(&item.solicitacao.did_comprador).map_err(Erro::Impedimento)?;
+        detran::entregar(&mut artefatos, TIPO_CRLV, item.indice, &mut carteira)
+            .map_err(Erro::Falha)?;
+    }
+    Ok(())
 }
 
 // pedido ja confirmado no contrato com a nova CRLV ainda reservada (o oraculo

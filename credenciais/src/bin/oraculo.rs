@@ -1,9 +1,11 @@
 // Oraculo emissor do Detran: escuta o EmissaoSolicitada do DetranEmissor na
-// indy_besu, reserva a nova CRLV ao comprador e assina a revogacao da anterior
-// (oraculo::preparar), manda as duas numa transacao so (confirmarEmissao: o
-// contrato publica a revogacao e grava o ack, que o relayer leva ao Fabric) e,
-// confirmada a transacao, entrega a nova CRLV na carteira (oraculo::concluir).
-// O pagamento ja foi feito: nenhum pedido e recusado. Cada pedido tenta ate
+// indy_besu e atende os pedidos prontos em lote (oraculo::preparar_lote: reserva
+// a nova CRLV de cada comprador e assina uma entrada que revoga todas as
+// anteriores), manda tudo numa transacao so (confirmarEmissoes: o contrato
+// publica a revogacao e grava um ack por pedido, que o relayer leva ao Fabric)
+// e, confirmada a transacao, entrega as novas CRLVs nas carteiras
+// (oraculo::concluir_lote). O pagamento ja foi feito: nenhum pedido e recusado.
+// Um lote que falha e tentado de novo pedido a pedido; cada pedido tenta ate
 // emitir, com espera crescente, sem segurar os outros; o que depende do Detran
 // e a falha que se repete viram AVISO no log.
 //
@@ -14,6 +16,7 @@
 //                          consultas do recibo (padrao 250; o bloco da indy_besu e de 1 s)
 //   ORACULO_ESPERA_SEG     espera da 1a nova tentativa de um pedido que falhou (padrao 3)
 //   ORACULO_ESPERA_MAX_SEG espera maxima entre tentativas do mesmo pedido (padrao 60)
+//   ORACULO_LOTE           pedidos por transacao de confirmacao (padrao 10, ate 20)
 //
 // So atende pedido PENDENTE no contrato; ao subir, le os eventos desde o bloco 0
 // e, dos ja confirmados, so entrega a CRLV que ficou reservada (queda depois da
@@ -21,9 +24,9 @@
 // um pedido nao revoga nem emite duas vezes.
 
 use detran_credenciais::{
-    detran::{self, RevogacaoAssinada},
+    detran,
     ledger::BesuLedger,
-    oraculo::{self, Erro, Fila, Preparo, Solicitacao, AVISO_TENTATIVAS},
+    oraculo::{self, Erro, Fila, Item, Lote, Solicitacao, AVISO_TENTATIVAS},
 };
 use futures::FutureExt;
 use std::{
@@ -48,7 +51,11 @@ use web3::{
 
 const PENDENTE: u64 = 1;
 const CONFIRMADA: u64 = 2;
-const GAS: u64 = 3_000_000;
+// limite de gas da confirmacao: base + por pedido (~250 mil medidos por pedido)
+const GAS_BASE: u64 = 500_000;
+const GAS_PEDIDO: u64 = 400_000;
+// pedidos por transacao: o DetranEmissor aceita ate MAX_LOTE (20)
+const MAX_LOTE: usize = 20;
 // quanto a transacao espera pelo recibo antes de virar falha (nova tentativa)
 const RECIBO_MAX: Duration = Duration::from_secs(60);
 // o Besu limita o intervalo do eth_getLogs (padrao 5000 blocos): le em janelas
@@ -58,6 +65,8 @@ const EVENTO: &str = "EmissaoSolicitada(bytes32,string,string,string,string,stri
 struct Oraculo {
     // entre as consultas do recibo
     intervalo: Duration,
+    // pedidos por transacao de confirmacao
+    lote: usize,
     // acertar o acumulador local com a rede no proximo preparo (ao subir e
     // depois de uma falha)
     sincronizar: Cell<bool>,
@@ -124,13 +133,23 @@ fn chamada(funcao: &str, tipos: &[ParamType], args: &[Token]) -> Vec<u8> {
     dados
 }
 
-// confirmarEmissao(pedido, idCRLV, Revogacao) do DetranEmissor; a tupla segue o
-// struct Revogacao: (identidade, v, r, s, idRegistro, emissorId, entrada)
-fn confirmar_revogando(
-    pedido: &str,
-    id_crlv: &str,
-    r: &RevogacaoAssinada,
-) -> Result<Vec<u8>, String> {
+// confirmarEmissoes(pedidos, idsCRLV, Revogacao) ou
+// confirmarEmissoesSemRevogar(pedidos, idsCRLV) do DetranEmissor; a tupla segue
+// o struct Revogacao: (identidade, v, r, s, idRegistro, emissorId, entrada)
+fn confirmacao(lote: &Lote) -> Result<(&'static str, Vec<u8>), String> {
+    let lista = |f: fn(&Item) -> String| {
+        Token::Array(lote.itens.iter().map(|i| Token::String(f(i))).collect())
+    };
+    let pedidos = lista(|i| i.solicitacao.pedido_id.clone());
+    let ids = lista(|i| i.id_crlv.clone());
+    let texto = ParamType::Array(Box::new(ParamType::String));
+    let Some(r) = &lote.revogacao else {
+        let funcao = "confirmarEmissoesSemRevogar";
+        return Ok((
+            funcao,
+            chamada(funcao, &[texto.clone(), texto], &[pedidos, ids]),
+        ));
+    };
     let identidade = Address::from_str(r.identidade.trim_start_matches("0x"))
         .map_err(|e| format!("identidade {}: {e}", r.identidade))?;
     let tupla = ParamType::Tuple(vec![
@@ -142,22 +161,26 @@ fn confirmar_revogando(
         ParamType::String,
         ParamType::Bytes,
     ]);
-    Ok(chamada(
-        "confirmarEmissao",
-        &[ParamType::String, ParamType::String, tupla],
-        &[
-            Token::String(pedido.to_string()),
-            Token::String(id_crlv.to_string()),
-            Token::Tuple(vec![
-                Token::Address(identidade),
-                Token::Uint(r.v.into()),
-                Token::FixedBytes(r.r.clone()),
-                Token::FixedBytes(r.s.clone()),
-                Token::FixedBytes(r.id_registro.clone()),
-                Token::String(r.emissor_id.clone()),
-                Token::Bytes(r.entrada.clone()),
-            ]),
-        ],
+    let funcao = "confirmarEmissoes";
+    Ok((
+        funcao,
+        chamada(
+            funcao,
+            &[texto.clone(), texto, tupla],
+            &[
+                pedidos,
+                ids,
+                Token::Tuple(vec![
+                    Token::Address(identidade),
+                    Token::Uint(r.v.into()),
+                    Token::FixedBytes(r.r.clone()),
+                    Token::FixedBytes(r.s.clone()),
+                    Token::FixedBytes(r.id_registro.clone()),
+                    Token::String(r.emissor_id.clone()),
+                    Token::Bytes(r.entrada.clone()),
+                ]),
+            ],
+        ),
     ))
 }
 
@@ -221,15 +244,12 @@ impl Oraculo {
         Ok(tokens[0].clone().into_uint().unwrap_or_default().as_u64())
     }
 
-    // transacao legada com gas 0 (a indy_besu nao cobra e a conta nao tem saldo)
-    async fn enviar(&self, funcao: &str, dados: Vec<u8>) -> Result<H256, Erro> {
-        self.enviar_tx(funcao, dados).await.map_err(Erro::Falha)
-    }
-
-    async fn enviar_tx(&self, funcao: &str, dados: Vec<u8>) -> Result<H256, String> {
+    // transacao legada com gas 0 (a indy_besu nao cobra e a conta nao tem
+    // saldo); limite de gas pelo tamanho do lote
+    async fn enviar(&self, funcao: &str, dados: Vec<u8>, pedidos: usize) -> Result<H256, String> {
         let tx = TransactionParameters {
             to: Some(self.contrato),
-            gas: U256::from(GAS),
+            gas: U256::from(GAS_BASE + GAS_PEDIDO * pedidos as u64),
             gas_price: Some(U256::zero()),
             data: Bytes(dados),
             chain_id: Some(self.chain_id),
@@ -266,81 +286,72 @@ impl Oraculo {
         Err(format!("{funcao} sem recibo (tx {hash:?})"))
     }
 
-    // a transacao do pedido: revogacao e ack juntos, ou so o ack se a anterior
-    // ja estava revogada
-    async fn confirmar(&self, s: &Solicitacao, p: &Preparo) -> Result<H256, Erro> {
-        match &p.revogacao {
-            Some(r) => {
-                let dados =
-                    confirmar_revogando(&s.pedido_id, &p.id_crlv, r).map_err(Erro::Falha)?;
-                self.enviar("confirmarEmissao", dados).await
-            }
-            None => {
-                let dados = chamada(
-                    "confirmarEmissaoSemRevogar",
-                    &[ParamType::String, ParamType::String],
-                    &[
-                        Token::String(s.pedido_id.clone()),
-                        Token::String(p.id_crlv.clone()),
-                    ],
-                );
-                self.enviar("confirmarEmissaoSemRevogar", dados).await
-            }
-        }
-    }
-
-    // preparo, transacao e entrega; devolve tambem o tempo ate o ack gravado.
-    // Com a trava do detran.json do preparo a entrega: o servico nao grava no
-    // meio (nem revoga com o acumulador que a revogacao assinada ja usou)
-    async fn preparar_e_confirmar(&self, s: &Solicitacao) -> Result<(Preparo, H256, u128), Erro> {
+    // preparo, transacao e entrega do lote; devolve tambem o tempo ate os acks
+    // gravados e as solicitacoes que ficaram fora. Com a trava do detran.json do
+    // preparo a entrega: o servico nao grava no meio (nem revoga com o
+    // acumulador que a revogacao assinada ja usou)
+    async fn confirmar_lote(
+        &self,
+        solicitacoes: &[Solicitacao],
+    ) -> Result<(Lote, Option<(H256, u128)>, Vec<(Solicitacao, Erro)>), Erro> {
         let inicio = Instant::now();
         let _trava = detran::travar().map_err(Erro::Falha)?;
         let sincronizar = self.sincronizar.get();
-        let preparo = protegido(oraculo::preparar(&self.ledger, s, sincronizar)).await?;
+        let (lote, fora) = protegido(oraculo::preparar_lote(
+            &self.ledger,
+            solicitacoes,
+            sincronizar,
+        ))
+        .await?;
         self.sincronizar.set(false);
-        let tx = self.confirmar(s, &preparo).await?;
+        if lote.itens.is_empty() {
+            return Ok((lote, None, fora));
+        }
+        let (funcao, dados) = confirmacao(&lote).map_err(Erro::Falha)?;
+        let tx = self
+            .enviar(funcao, dados, lote.itens.len())
+            .await
+            .map_err(Erro::Falha)?;
         let confirmado = inicio.elapsed().as_millis();
-        oraculo::concluir(s, &preparo)?;
-        Ok((preparo, tx, confirmado))
+        oraculo::concluir_lote(&lote)?;
+        Ok((lote, Some((tx, confirmado)), fora))
     }
 
-    // uma tentativa do pedido: Ok(true) atendido agora, Ok(false) ja atendido
-    // no contrato, Err para tentar de novo
-    async fn atender(&self, s: &Solicitacao) -> Result<bool, Erro> {
-        let situacao = self.situacao(&s.pedido_id).await.map_err(Erro::Falha)?;
-        if situacao == CONFIRMADA {
-            let _trava = detran::travar().map_err(Erro::Falha)?;
-            if let Some(id) = oraculo::entregar_reservada(s)? {
-                log(&format!(
-                    "{} (seq {}): {id} reservada entregue (pedido ja confirmado)",
-                    s.pedido_id, s.sequencia
-                ));
-            }
-            return Ok(false);
-        }
-        if situacao != PENDENTE {
-            return Ok(false);
-        }
-        // seq e duracao para separar o tempo do emissor na latencia da emissao
+    // um lote: Ok com os atendidos (e os que ficaram fora, com o erro); Err se o
+    // lote inteiro falhou (preparo, transacao ou entrega)
+    async fn atender_lote(
+        &self,
+        solicitacoes: &[Solicitacao],
+        fila: &mut Fila,
+    ) -> Result<(), Erro> {
         let inicio = Instant::now();
-        let resultado = self.preparar_e_confirmar(s).await;
+        let resultado = self.confirmar_lote(solicitacoes).await;
         if resultado.is_err() {
             self.sincronizar.set(true);
         }
-        let (preparo, tx, confirmado) = resultado?;
-        log(&format!(
-            "{} (seq {}): {} {}, ack gravado em {confirmado} ms, entregue em {} ms (tx {tx:?})",
-            s.pedido_id,
-            s.sequencia,
-            preparo.id_crlv,
-            if preparo.revogacao.is_some() {
-                "com a anterior revogada na mesma tx"
-            } else {
-                "sem revogar (anterior ja revogada)"
-            },
-            inicio.elapsed().as_millis()
-        ));
-        Ok(true)
+        let (lote, tx, fora) = resultado?;
+        if let Some((tx, confirmado)) = tx {
+            let entregue = inicio.elapsed().as_millis();
+            for item in &lote.itens {
+                log(&format!(
+                    "{} (seq {}): {} {} (lote de {}), ack gravado em {confirmado} ms, entregue em {entregue} ms (tx {tx:?})",
+                    item.solicitacao.pedido_id,
+                    item.solicitacao.sequencia,
+                    item.id_crlv,
+                    if item.revoga {
+                        "com a anterior revogada na mesma tx"
+                    } else {
+                        "sem revogar (anterior ja revogada)"
+                    },
+                    lote.itens.len(),
+                ));
+                fila.concluir(&item.solicitacao.pedido_id);
+            }
+        }
+        for (s, erro) in fora {
+            falhou(fila, &s, erro);
+        }
+        Ok(())
     }
 
     // le os eventos de [de, ate] e poe cada solicitacao na fila
@@ -373,32 +384,79 @@ impl Oraculo {
         Ok(())
     }
 
-    // tenta os pedidos cuja vez chegou; cada falha reagenda so aquele pedido
+    // tenta os pedidos cuja vez chegou: os pendentes no contrato vao em lotes de
+    // ate `lote`; um lote que falha inteiro e tentado de novo pedido a pedido, e
+    // cada falha reagenda so aquele pedido
     async fn tentar(&self, fila: &mut Fila) {
+        let mut pendentes = Vec::new();
         for s in fila.prontas(agora()) {
-            match self.atender(&s).await {
-                Ok(atendido) => {
-                    if !atendido {
-                        log(&format!("{} ja atendido", s.pedido_id));
-                    }
+            match self.situacao(&s.pedido_id).await {
+                Ok(PENDENTE) => pendentes.push(s),
+                Ok(CONFIRMADA) => match self.entregar_reservada(&s) {
+                    Ok(()) => fila.concluir(&s.pedido_id),
+                    Err(erro) => falhou(fila, &s, erro),
+                },
+                Ok(_) => {
+                    log(&format!("{} ja atendido", s.pedido_id));
                     fila.concluir(&s.pedido_id);
                 }
-                Err(erro) => {
-                    let Some((tentativas, espera)) = fila.falhou(&s.pedido_id, agora()) else {
-                        continue;
-                    };
-                    let aviso =
-                        matches!(erro, Erro::Impedimento(_)) || tentativas >= AVISO_TENTATIVAS;
-                    log(&format!(
-                        "{}{}: tentativa {tentativas} sem emitir ({}); tenta de novo em {espera}s",
-                        if aviso { "AVISO ao Detran: " } else { "" },
-                        s.pedido_id,
-                        erro.texto()
-                    ));
+                Err(e) => falhou(fila, &s, Erro::Falha(e)),
+            }
+        }
+        for lote in pendentes.chunks(self.lote) {
+            let Err(erro) = self.atender_lote(lote, fila).await else {
+                continue;
+            };
+            if lote.len() == 1 {
+                falhou(fila, &lote[0], erro);
+                continue;
+            }
+            log(&format!(
+                "lote de {} sem emitir ({}); tenta pedido a pedido",
+                lote.len(),
+                erro.texto()
+            ));
+            // o lote pode ter falhado depois da transacao (na entrega): o pedido
+            // ja CONFIRMADA fica na fila e o proximo ciclo so entrega
+            for s in lote {
+                if self.situacao(&s.pedido_id).await != Ok(PENDENTE) {
+                    continue;
+                }
+                if let Err(erro) = self.atender_lote(std::slice::from_ref(s), fila).await {
+                    falhou(fila, s, erro);
                 }
             }
         }
     }
+
+    // pedido ja confirmado no contrato: entrega a CRLV se ficou reservada (o
+    // oraculo caiu depois da transacao)
+    fn entregar_reservada(&self, s: &Solicitacao) -> Result<(), Erro> {
+        let _trava = detran::travar().map_err(Erro::Falha)?;
+        match oraculo::entregar_reservada(s)? {
+            Some(id) => log(&format!(
+                "{} (seq {}): {id} reservada entregue (pedido ja confirmado)",
+                s.pedido_id, s.sequencia
+            )),
+            None => log(&format!("{} ja atendido", s.pedido_id)),
+        }
+        Ok(())
+    }
+}
+
+// reagenda o pedido depois de uma falha; impedimento ou falha que se repete
+// viram aviso ao Detran
+fn falhou(fila: &mut Fila, s: &Solicitacao, erro: Erro) {
+    let Some((tentativas, espera)) = fila.falhou(&s.pedido_id, agora()) else {
+        return;
+    };
+    let aviso = matches!(erro, Erro::Impedimento(_)) || tentativas >= AVISO_TENTATIVAS;
+    log(&format!(
+        "{}{}: tentativa {tentativas} sem emitir ({}); tenta de novo em {espera}s",
+        if aviso { "AVISO ao Detran: " } else { "" },
+        s.pedido_id,
+        erro.texto()
+    ));
 }
 
 #[async_std::main]
@@ -428,6 +486,7 @@ async fn rodar() -> Result<(), String> {
     let oraculo = Oraculo {
         sincronizar: Cell::new(true),
         intervalo,
+        lote: (env_num("ORACULO_LOTE", 10) as usize).clamp(1, MAX_LOTE),
         web3,
         ledger: BesuLedger::new().await?,
         contrato: endereco_emissor()?,
@@ -435,9 +494,10 @@ async fn rodar() -> Result<(), String> {
         chain_id,
     };
     log(&format!(
-        "escutando o DetranEmissor {:?} em {rpc} a cada {} ms",
+        "escutando o DetranEmissor {:?} em {rpc} a cada {} ms, lotes de ate {}",
         oraculo.contrato,
-        intervalo.as_millis()
+        intervalo.as_millis(),
+        oraculo.lote
     ));
 
     // os blocos sempre avancam depois de lidos: a nova tentativa e por pedido

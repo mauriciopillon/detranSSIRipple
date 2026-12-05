@@ -552,63 +552,78 @@ pub async fn revogar(
     tipo: &str,
     indice: u32,
 ) -> Result<(), String> {
-    let (novo, entrada) = entrada_revogacao(artefatos, tipo, indice)?;
+    let (novo, entrada) = entrada_revogacao(artefatos, tipo, &[indice])?;
     emissor()
         .publish_rev_reg_entry_to_besu(ledger, &entrada)
         .await;
-    concluir_revogacao(artefatos, tipo, indice, &novo)
+    concluir_revogacao(artefatos, tipo, &[indice], &novo)
 }
 
-// novo acumulador e entrada da indy_besu que revoga `indice` (o acumulador
-// anterior e o local, que tem de ser o da rede)
+// novo acumulador e entrada da indy_besu que revoga os `indices` de uma vez (o
+// acumulador anterior e o local, que tem de ser o da rede)
 fn entrada_revogacao(
     artefatos: &ArtefatosDetran,
     tipo: &str,
-    indice: u32,
+    indices: &[u32],
 ) -> Result<(String, RevocationRegistryEntry), String> {
     let art = artefatos
         .credencial(tipo)
         .ok_or_else(|| format!("credencial {tipo} desconhecida (CNH ou CRLV)"))?;
-    let emitida = art
-        .emitidas
-        .iter()
-        .find(|e| e.indice == indice)
-        .ok_or_else(|| format!("{tipo} {indice} nao foi emitida"))?;
-    if emitida.revogada {
-        return Err(format!("{tipo} {indice} ja revogada"));
+    if indices.is_empty() {
+        return Err(format!("nenhuma {tipo} a revogar"));
     }
-
-    let (novo, _) = indy_credx::issuer::revoke_credential(
-        &art.cred_def,
-        &art.rev_reg_def,
-        &art.rev_reg_def_priv,
-        &art.rev_reg,
-        indice,
-    )
-    .map_err(|e| e.to_string())?;
-    let novo = acumulador(&novo)?;
+    let mut registro = art.rev_reg.clone();
+    for (n, indice) in indices.iter().enumerate() {
+        if indices[..n].contains(indice) {
+            return Err(format!("{tipo} {indice} repetida na revogacao"));
+        }
+        let emitida = art
+            .emitidas
+            .iter()
+            .find(|e| e.indice == *indice)
+            .ok_or_else(|| format!("{tipo} {indice} nao foi emitida"))?;
+        if emitida.revogada {
+            return Err(format!("{tipo} {indice} ja revogada"));
+        }
+        (registro, _) = indy_credx::issuer::revoke_credential(
+            &art.cred_def,
+            &art.rev_reg_def,
+            &art.rev_reg_def_priv,
+            &registro,
+            *indice,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    let novo = acumulador(&registro)?;
     let entrada = RevocationRegistryEntry::new(
         RevocationRegistryDefinitionId::from(art.rev_reg_id.as_str()),
         DID::from(artefatos.did.as_str()),
         Accumulator::from(novo.as_str()),
         Some(Accumulator::from(acumulador(&art.rev_reg)?.as_str())),
         None,
-        Some(vec![revogacao::indice_na_rede(indice)]),
+        Some(
+            indices
+                .iter()
+                .map(|i| revogacao::indice_na_rede(*i))
+                .collect(),
+        ),
     );
     Ok((novo, entrada))
 }
 
-// grava a revogacao ja publicada: novo acumulador e credencial revogada
+// grava a revogacao ja publicada: novo acumulador e credenciais revogadas
 pub fn concluir_revogacao(
     artefatos: &mut ArtefatosDetran,
     tipo: &str,
-    indice: u32,
+    indices: &[u32],
     novo_acumulador: &str,
 ) -> Result<(), String> {
     let art = artefatos.credencial_mut(tipo)?;
     art.rev_reg = revogacao::registro_credx(novo_acumulador)?;
-    if let Some(e) = art.emitidas.iter_mut().find(|e| e.indice == indice) {
-        e.revogada = true;
+    for e in art.emitidas.iter_mut() {
+        if indices.contains(&e.indice) {
+            e.revogada = true;
+        }
     }
     salvar(artefatos)?;
     Ok(())
@@ -618,7 +633,7 @@ pub fn concluir_revogacao(
 // DetranEmissor) publicar com createRevocationRegistryEntrySigned
 #[derive(Debug, Clone)]
 pub struct RevogacaoAssinada {
-    pub indice: u32,
+    pub indices: Vec<u32>,
     // dono do DID do Detran (0x...)
     pub identidade: String,
     pub v: u8,
@@ -633,22 +648,23 @@ pub struct RevogacaoAssinada {
     pub novo_acumulador: String,
 }
 
-// monta e assina a entrada que revoga `indice`; os dados de endosso do VDR
-// conferem o acumulador anterior contra a rede e dao o hash a assinar
+// monta e assina a entrada que revoga os `indices` (uma entrada para o lote);
+// os dados de endosso do VDR conferem o acumulador anterior contra a rede e dao
+// o hash a assinar
 pub async fn revogacao_assinada(
     ledger: &BesuLedger,
     artefatos: &ArtefatosDetran,
     tipo: &str,
-    indice: u32,
+    indices: &[u32],
 ) -> Result<RevogacaoAssinada, String> {
-    let (novo_acumulador, entrada) = entrada_revogacao(artefatos, tipo, indice)?;
+    let (novo_acumulador, entrada) = entrada_revogacao(artefatos, tipo, indices)?;
     let dados =
         indy_besu_vdr::revocation_registry::build_create_revocation_registry_entry_endorsing_data(
             &ledger.client,
             &entrada,
         )
         .await
-        .map_err(|e| format!("entrada de revogacao de {tipo} {indice}: {e}"))?;
+        .map_err(|e| format!("entrada de revogacao de {tipo} {indices:?}: {e}"))?;
 
     let detran = emissor();
     if !dados
@@ -677,7 +693,7 @@ pub async fn revogacao_assinada(
         outros => return Err(format!("dados de endosso inesperados: {outros:?}")),
     };
     Ok(RevogacaoAssinada {
-        indice,
+        indices: indices.to_vec(),
         identidade: dados.from.as_ref().to_string(),
         v: assinatura.recovery_id as u8 + 27,
         r: assinatura.signature[..32].to_vec(),

@@ -1,7 +1,8 @@
 // Revogacao assinada pelo DID do Detran conferida pelo RevocationRegistry real
 // da indy_besu, so com eth_call (nada e publicado nem gravado no detran.json):
 // a assinatura e os parametros montados para o DetranEmissor tem de passar no
-// createRevocationRegistryEntrySigned, e uma assinatura alterada nao.
+// createRevocationRegistryEntrySigned (uma entrada com varias CRLVs, como no
+// lote do oraculo), e uma assinatura alterada nao.
 //
 // Precisa da rede no ar e dos artefatos do Detran:
 //   cargo test --test revogacao_assinada -- --ignored
@@ -49,19 +50,40 @@ async fn registro_aceita_a_revogacao_assinada() {
     // so leitura: revogacao_assinada nao grava os artefatos
     let artefatos = detran::carregar().unwrap();
     let art = artefatos.credencial("CRLV").unwrap();
-    let indice = art
+    // lote de ate 3 CRLVs ativas numa entrada so
+    let indices: Vec<u32> = art
         .emitidas
         .iter()
-        .find(|e| !e.revogada && !e.reservada)
-        .expect("nenhuma CRLV ativa para simular")
-        .indice;
+        .filter(|e| !e.revogada && !e.reservada)
+        .map(|e| e.indice)
+        .take(3)
+        .collect();
+    assert!(!indices.is_empty(), "nenhuma CRLV ativa para simular");
 
-    let r = detran::revogacao_assinada(&ledger, &artefatos, "CRLV", indice)
+    let r = detran::revogacao_assinada(&ledger, &artefatos, "CRLV", &indices)
         .await
         .unwrap();
     let entrada: serde_json::Value = serde_json::from_slice(&r.entrada).unwrap();
-    println!("CRLV-{indice}: {entrada}");
+    println!("CRLVs {indices:?}: {entrada}");
     assert_eq!(r.emissor_id, artefatos.did);
+    assert_eq!(r.indices, indices);
+    // posicoes na rede (indice - 1) de todas as CRLVs do lote
+    let esperadas: Vec<u64> = indices.iter().map(|i| *i as u64 - 1).collect();
+    let revogadas: Vec<u64> = entrada["revRegEntryData"]["revoked"]
+        .as_array()
+        .expect("entrada sem revoked")
+        .iter()
+        .map(|v| v.as_u64().unwrap())
+        .collect();
+    assert_eq!(revogadas, esperadas);
+
+    // indice repetido no lote e recusado antes de assinar
+    let repetido = [indices[0], indices[0]];
+    assert!(
+        detran::revogacao_assinada(&ledger, &artefatos, "CRLV", &repetido)
+            .await
+            .is_err()
+    );
 
     // o Detran e ENDORSER, entao pode chamar o registro direto no eth_call
     let simular = |dados: Vec<u8>| CallRequest {
