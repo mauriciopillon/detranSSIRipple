@@ -336,6 +336,25 @@ impl BesuLedger {
             .map_err(|e| format!("registro de revogacao {}: {e}", id.as_ref()))
     }
 
+    // lista de revogacao mais recente pelo id da indy_besu; None se o registro
+    // ainda nao tem nenhuma entrada
+    pub async fn status_revogacao(
+        &self,
+        rev_reg_id: &str,
+    ) -> Result<Option<RevocationStatusList>, String> {
+        match resolve_revocation_registry_status_list(
+            &self.client,
+            &RevocationRegistryDefinitionId::from(rev_reg_id),
+            u64::MAX,
+        )
+        .await
+        {
+            Ok(lista) => Ok(Some(lista)),
+            Err(indy_besu_vdr::VdrError::InvalidRevocationRegistryStatusList(_)) => Ok(None),
+            Err(e) => Err(format!("lista de revogacao {rev_reg_id}: {e}")),
+        }
+    }
+
     // lista de revogacao (0 = ativa, 1 = revogada) e acumulador mais recentes
     pub async fn resolve_rev_status_list(
         &self,

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Teste do oraculo emissor com pacotes SolicitaEmissaoCRLV enviados direto pelo
 # cc_ibc (sem o cc_transferencia):
-#   1. CRLV do vendedor -> o oraculo revoga a anterior, emite a nova ao
-#      comprador e grava o ack; prova do vendedor com a CRLV antiga recusada e
-#      prova do comprador com a nova aceita
+#   1. CRLV do vendedor -> o oraculo revoga a anterior e grava o ack na mesma
+#      transacao (evento do RevocationRegistry e do DetranEmissor no mesmo
+#      recibo) e entrega a nova ao comprador; prova do vendedor com a CRLV
+#      antiga recusada e prova do comprador com a nova aceita
 #   2. oraculo fora do ar quando o pedido chega -> ao voltar, le os eventos
 #      desde o bloco 0 e emite
 #   3. comprador sem carteira (impedimento) -> o oraculo nao recusa: tenta de
@@ -25,6 +26,8 @@ MSG_PATH_NAME="${MSG_PATH_NAME:-fabric_detran-indy_besu-emissao}"
 SERVICO="${SERVICO:-http://127.0.0.1:8080}"
 INDY_RPC="${INDY_RPC:-http://127.0.0.1:8645}"
 DEPLOY_FILE="${DEPLOY_FILE:-$PROJETO/indy-besu/deployments/indy_besu.json}"
+# RevocationRegistry do genesis da indy_besu
+REGISTRO_REVOGACAO="0x0000000000000000000000000000000000002222"
 CARTEIRAS_DIR="$PROJETO/credenciais/dados/carteiras"
 LOG="${LOG:-$RLY_HOME/teste_oraculo.log}"
 SUFIXO="$(date +%H%M%S)"
@@ -131,6 +134,18 @@ veredito_vendedor() {
 		--arg a "$(jq -r .assinatura <<<"$r")" '{pedido: $id, prova: $prova, assinatura: $a}')"
 }
 
+# recibo da transacao que confirmou o pedido (tx no log do oraculo)
+recibo_do_pedido() {
+	local tx
+	tx="$(log_oraculo | grep "$1 (seq" | grep -o "tx 0x[0-9a-f]*" | tail -1 | cut -c4-)"
+	cast receipt "$tx" --json --rpc-url "$INDY_RPC"
+}
+
+# contratos que emitiram eventos no recibo, em minusculas
+emissores_de_evento() {
+	jq -c '[.logs[].address | ascii_downcase] | unique'
+}
+
 emitida() {
 	chama GET /emitidas | jq -c --arg id "$1" '.[] | select(.id == $id) | {carteira, placa: .valores.placa, revogada}'
 }
@@ -183,6 +198,11 @@ detail "ack: $ACK"
 CRLV_NOVA="$(jq -r .idCRLV <<<"$ACK")"
 confere "ack ok" "$(jq -r .ok <<<"$ACK")" "true"
 confere "hash da CredDef no ack" "$(jq -r .hashCredDef <<<"$ACK")" "$(cast keccak "$CD_CRLV")"
+RECIBO="$(recibo_do_pedido "$PEDIDO")"
+EVENTOS="$(emissores_de_evento <<<"$RECIBO")"
+detail "contratos com evento na tx do ack: $EVENTOS"
+confere "revogacao na tx do ack (RevocationRegistry)" "$(jq --arg r "$REGISTRO_REVOGACAO" 'index($r) != null' <<<"$EVENTOS")" "true"
+confere "ack na mesma tx (DetranEmissor)" "$(jq --arg e "${EMISSOR,,}" 'index($e) != null' <<<"$EVENTOS")" "true"
 confere "CRLV anterior" "$(emitida "$CRLV_ANTERIOR")" "{\"carteira\":\"$VENDEDOR\",\"placa\":\"$PLACA\",\"revogada\":true}"
 confere "CRLV nova ($CRLV_NOVA)" "$(emitida "$CRLV_NOVA")" "{\"carteira\":\"$COMPRADOR\",\"placa\":\"$PLACA\",\"revogada\":false}"
 confere "prova do vendedor com a CRLV antiga" "$(veredito_vendedor "$VENDEDOR" | jq -r '.valida // false')" "false"

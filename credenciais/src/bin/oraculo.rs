@@ -1,6 +1,8 @@
 // Oraculo emissor do Detran: escuta o EmissaoSolicitada do DetranEmissor na
-// indy_besu, revoga a CRLV anterior, emite a nova na carteira do comprador e
-// grava o ack no contrato (confirmarEmissao), que o relayer leva ao Fabric.
+// indy_besu, reserva a nova CRLV ao comprador e assina a revogacao da anterior
+// (oraculo::preparar), manda as duas numa transacao so (confirmarEmissao: o
+// contrato publica a revogacao e grava o ack, que o relayer leva ao Fabric) e,
+// confirmada a transacao, entrega a nova CRLV na carteira (oraculo::concluir).
 // O pagamento ja foi feito: nenhum pedido e recusado. Cada pedido tenta ate
 // emitir, com espera crescente, sem segurar os outros; o que depende do Detran
 // e a falha que se repete viram AVISO no log.
@@ -12,16 +14,21 @@
 //   ORACULO_ESPERA_MAX_SEG espera maxima entre tentativas do mesmo pedido (padrao 60)
 //
 // So atende pedido PENDENTE no contrato; ao subir, le os eventos desde o bloco 0
-// e pula os ja atendidos. A emissao e idempotente (oraculo::atender), entao
-// tentar de novo ou cair no meio de um pedido nao emite duas vezes.
+// e, dos ja confirmados, so entrega a CRLV que ficou reservada (queda depois da
+// transacao). O preparo e idempotente, entao tentar de novo ou cair no meio de
+// um pedido nao revoga nem emite duas vezes.
 
 use detran_credenciais::{
-    detran,
+    detran::{self, RevogacaoAssinada},
     ledger::BesuLedger,
-    oraculo::{self, Erro, Fila, Solicitacao, AVISO_TENTATIVAS},
+    oraculo::{self, Erro, Fila, Preparo, Solicitacao, AVISO_TENTATIVAS},
 };
+use futures::FutureExt;
 use std::{
+    cell::Cell,
     env, fs,
+    future::Future,
+    panic::AssertUnwindSafe,
     path::PathBuf,
     str::FromStr,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -38,12 +45,16 @@ use web3::{
 };
 
 const PENDENTE: u64 = 1;
+const CONFIRMADA: u64 = 2;
 const GAS: u64 = 3_000_000;
 // o Besu limita o intervalo do eth_getLogs (padrao 5000 blocos): le em janelas
 const JANELA: u64 = 1000;
 const EVENTO: &str = "EmissaoSolicitada(bytes32,string,string,string,string,string,string,uint64)";
 
 struct Oraculo {
+    // acertar o acumulador local com a rede no proximo preparo (ao subir e
+    // depois de uma falha)
+    sincronizar: Cell<bool>,
     web3: Web3<Http>,
     ledger: BesuLedger,
     contrato: Address,
@@ -70,9 +81,12 @@ fn env_seg(nome: &str, padrao: u64) -> u64 {
 }
 
 fn deployments() -> PathBuf {
-    env::var("INDY_DEPLOYMENTS").map(PathBuf::from).unwrap_or_else(|_| {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../indy-besu/deployments/indy_besu.json")
-    })
+    env::var("INDY_DEPLOYMENTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../indy-besu/deployments/indy_besu.json")
+        })
 }
 
 fn endereco_emissor() -> Result<Address, String> {
@@ -102,6 +116,58 @@ fn chamada(funcao: &str, tipos: &[ParamType], args: &[Token]) -> Vec<u8> {
     let mut dados = ethabi::short_signature(funcao, tipos).to_vec();
     dados.extend(ethabi::encode(args));
     dados
+}
+
+// confirmarEmissao(pedido, idCRLV, Revogacao) do DetranEmissor; a tupla segue o
+// struct Revogacao: (identidade, v, r, s, idRegistro, emissorId, entrada)
+fn confirmar_revogando(
+    pedido: &str,
+    id_crlv: &str,
+    r: &RevogacaoAssinada,
+) -> Result<Vec<u8>, String> {
+    let identidade = Address::from_str(r.identidade.trim_start_matches("0x"))
+        .map_err(|e| format!("identidade {}: {e}", r.identidade))?;
+    let tupla = ParamType::Tuple(vec![
+        ParamType::Address,
+        ParamType::Uint(8),
+        ParamType::FixedBytes(32),
+        ParamType::FixedBytes(32),
+        ParamType::FixedBytes(32),
+        ParamType::String,
+        ParamType::Bytes,
+    ]);
+    Ok(chamada(
+        "confirmarEmissao",
+        &[ParamType::String, ParamType::String, tupla],
+        &[
+            Token::String(pedido.to_string()),
+            Token::String(id_crlv.to_string()),
+            Token::Tuple(vec![
+                Token::Address(identidade),
+                Token::Uint(r.v.into()),
+                Token::FixedBytes(r.r.clone()),
+                Token::FixedBytes(r.s.clone()),
+                Token::FixedBytes(r.id_registro.clone()),
+                Token::String(r.emissor_id.clone()),
+                Token::Bytes(r.entrada.clone()),
+            ]),
+        ],
+    ))
+}
+
+// panic do VDR (consulta a indy_besu) vira falha do pedido, nao derruba o oraculo
+async fn protegido<T>(passo: impl Future<Output = Result<T, Erro>>) -> Result<T, Erro> {
+    match AssertUnwindSafe(passo).catch_unwind().await {
+        Ok(resultado) => resultado,
+        Err(panic) => {
+            let motivo = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("panic");
+            Err(Erro::Falha(format!("indy_besu indisponivel: {motivo}")))
+        }
+    }
 }
 
 fn decodificar(dados: &[u8]) -> Result<Solicitacao, String> {
@@ -150,16 +216,11 @@ impl Oraculo {
     }
 
     // transacao legada com gas 0 (a indy_besu nao cobra e a conta nao tem saldo)
-    async fn enviar(&self, funcao: &str, a: &str, b: &str) -> Result<H256, Erro> {
-        self.enviar_tx(funcao, a, b).await.map_err(Erro::Falha)
+    async fn enviar(&self, funcao: &str, dados: Vec<u8>) -> Result<H256, Erro> {
+        self.enviar_tx(funcao, dados).await.map_err(Erro::Falha)
     }
 
-    async fn enviar_tx(&self, funcao: &str, a: &str, b: &str) -> Result<H256, String> {
-        let dados = chamada(
-            funcao,
-            &[ParamType::String, ParamType::String],
-            &[Token::String(a.to_string()), Token::String(b.to_string())],
-        );
+    async fn enviar_tx(&self, funcao: &str, dados: Vec<u8>) -> Result<H256, String> {
         let tx = TransactionParameters {
             to: Some(self.contrato),
             gas: U256::from(GAS),
@@ -198,21 +259,74 @@ impl Oraculo {
         Err(format!("{funcao} sem recibo (tx {hash:?})"))
     }
 
+    // a transacao do pedido: revogacao e ack juntos, ou so o ack se a anterior
+    // ja estava revogada
+    async fn confirmar(&self, s: &Solicitacao, p: &Preparo) -> Result<H256, Erro> {
+        match &p.revogacao {
+            Some(r) => {
+                let dados =
+                    confirmar_revogando(&s.pedido_id, &p.id_crlv, r).map_err(Erro::Falha)?;
+                self.enviar("confirmarEmissao", dados).await
+            }
+            None => {
+                let dados = chamada(
+                    "confirmarEmissaoSemRevogar",
+                    &[ParamType::String, ParamType::String],
+                    &[
+                        Token::String(s.pedido_id.clone()),
+                        Token::String(p.id_crlv.clone()),
+                    ],
+                );
+                self.enviar("confirmarEmissaoSemRevogar", dados).await
+            }
+        }
+    }
+
+    // preparo, transacao e entrega; devolve tambem o tempo ate o ack gravado
+    async fn preparar_e_confirmar(&self, s: &Solicitacao) -> Result<(Preparo, H256, u128), Erro> {
+        let inicio = Instant::now();
+        let sincronizar = self.sincronizar.get();
+        let preparo = protegido(oraculo::preparar(&self.ledger, s, sincronizar)).await?;
+        self.sincronizar.set(false);
+        let tx = self.confirmar(s, &preparo).await?;
+        let confirmado = inicio.elapsed().as_millis();
+        oraculo::concluir(s, &preparo)?;
+        Ok((preparo, tx, confirmado))
+    }
+
     // uma tentativa do pedido: Ok(true) atendido agora, Ok(false) ja atendido
     // no contrato, Err para tentar de novo
     async fn atender(&self, s: &Solicitacao) -> Result<bool, Erro> {
         let situacao = self.situacao(&s.pedido_id).await.map_err(Erro::Falha)?;
+        if situacao == CONFIRMADA {
+            if let Some(id) = oraculo::entregar_reservada(s)? {
+                log(&format!(
+                    "{} (seq {}): {id} reservada entregue (pedido ja confirmado)",
+                    s.pedido_id, s.sequencia
+                ));
+            }
+            return Ok(false);
+        }
         if situacao != PENDENTE {
             return Ok(false);
         }
         // seq e duracao para separar o tempo do emissor na latencia da emissao
         let inicio = Instant::now();
-        let id = oraculo::atender(&self.ledger, s).await?;
-        let tx = self.enviar("confirmarEmissao", &s.pedido_id, &id).await?;
+        let resultado = self.preparar_e_confirmar(s).await;
+        if resultado.is_err() {
+            self.sincronizar.set(true);
+        }
+        let (preparo, tx, confirmado) = resultado?;
         log(&format!(
-            "{} (seq {}): {id} emitida, ack gravado em {} ms (tx {tx:?})",
+            "{} (seq {}): {} {}, ack gravado em {confirmado} ms, entregue em {} ms (tx {tx:?})",
             s.pedido_id,
             s.sequencia,
+            preparo.id_crlv,
+            if preparo.revogacao.is_some() {
+                "com a anterior revogada na mesma tx"
+            } else {
+                "sem revogar (anterior ja revogada)"
+            },
             inicio.elapsed().as_millis()
         ));
         Ok(true)
@@ -262,8 +376,8 @@ impl Oraculo {
                     let Some((tentativas, espera)) = fila.falhou(&s.pedido_id, agora()) else {
                         continue;
                     };
-                    let aviso = matches!(erro, Erro::Impedimento(_))
-                        || tentativas >= AVISO_TENTATIVAS;
+                    let aviso =
+                        matches!(erro, Erro::Impedimento(_)) || tentativas >= AVISO_TENTATIVAS;
                     log(&format!(
                         "{}{}: tentativa {tentativas} sem emitir ({}); tenta de novo em {espera}s",
                         if aviso { "AVISO ao Detran: " } else { "" },
@@ -298,6 +412,7 @@ async fn rodar() -> Result<(), String> {
     let chave = SecretKey::from_str(detran::chave_detran().trim_start_matches("0x"))
         .map_err(|e| e.to_string())?;
     let oraculo = Oraculo {
+        sincronizar: Cell::new(true),
         web3,
         ledger: BesuLedger::new().await?,
         contrato: endereco_emissor()?,

@@ -1,20 +1,25 @@
 // Emissor do Detran como oraculo do DetranEmissor: atende uma solicitacao de
-// emissao da nova CRLV (evento EmissaoSolicitada) revogando a CRLV anterior e
-// emitindo a nova na carteira do comprador. O binario oraculo escuta o evento e
-// grava o ack no contrato (confirmarEmissao).
+// emissao da nova CRLV (evento EmissaoSolicitada). preparar reserva o indice da
+// nova CRLV ao comprador e assina a entrada que revoga a anterior; o binario
+// oraculo manda as duas ao contrato numa transacao so (confirmarEmissao, que
+// publica a revogacao e grava o ack) e, confirmada a transacao, concluir grava a
+// revogacao local e entrega a nova CRLV na carteira. Assim nunca ha duas CRLVs
+// validas da placa nem ack sem a anterior revogada.
 //
 // O pagamento ja foi feito, entao nada e recusado: toda falha vira nova
 // tentativa daquele pedido (Fila), com espera crescente, e o que depende do
 // Detran (dados inconsistentes, carteira faltando) gera aviso no log.
 //
-// Idempotente por pedido: a CRLV anterior ja revogada nao e revogada de novo e
-// uma CRLV da placa ja emitida ao comprador depois da anterior e reaproveitada,
-// entao tentar de novo ou reiniciar o oraculo no meio de um pedido nao emite
-// duas vezes.
+// Idempotente por pedido: o acumulador local e acertado com a rede antes de
+// cada pedido, a CRLV anterior ja revogada nao e revogada de novo e a CRLV da
+// placa ja reservada (ou emitida) ao comprador depois da anterior e
+// reaproveitada, entao tentar de novo ou reiniciar o oraculo no meio de um
+// pedido nao revoga nem emite duas vezes. A CRLV reservada de um pedido ja
+// confirmado (queda depois da transacao) e entregue em entregar_reservada.
 
 use crate::{
     carteira::Carteira,
-    detran::{self, id_credencial, Emitida},
+    detran::{self, id_credencial, Emitida, RevogacaoAssinada},
     ledger::BesuLedger,
 };
 use std::collections::BTreeMap;
@@ -38,7 +43,7 @@ pub struct Solicitacao {
 pub struct Plano {
     pub indice_anterior: u32,
     pub revogar: bool,
-    // CRLV ja emitida ao comprador numa tentativa anterior
+    // CRLV ja reservada (ou emitida) ao comprador numa tentativa anterior
     pub nova: Option<u32>,
     // a nova CRLV mantem a validade do licenciamento da anterior
     pub validade: String,
@@ -98,13 +103,11 @@ impl Fila {
 
     // inclui para tentar ja; um pedido que ja esta na fila fica como esta
     pub fn incluir(&mut self, s: Solicitacao, agora: u64) {
-        self.itens
-            .entry(s.pedido_id.clone())
-            .or_insert(Pendente {
-                solicitacao: s,
-                tentativas: 0,
-                proxima: agora,
-            });
+        self.itens.entry(s.pedido_id.clone()).or_insert(Pendente {
+            solicitacao: s,
+            tentativas: 0,
+            proxima: agora,
+        });
     }
 
     // solicitacoes cuja vez chegou
@@ -204,22 +207,42 @@ pub fn carteira_do_did(did: &str) -> Result<Carteira, String> {
         .ok_or_else(|| format!("nenhuma carteira com o DID {did}"))
 }
 
-// revoga a CRLV anterior e emite a nova ao comprador; devolve o id da nova
-pub async fn atender(ledger: &BesuLedger, s: &Solicitacao) -> Result<String, Erro> {
+// pedido pronto para a transacao de confirmacao
+#[derive(Debug)]
+pub struct Preparo {
+    // indice reservado ao comprador (id CRLV-<indice> no ack)
+    pub indice: u32,
+    pub id_crlv: String,
+    // None: a CRLV anterior ja estava revogada (confirmarEmissaoSemRevogar)
+    pub revogacao: Option<RevogacaoAssinada>,
+}
+
+// confere a solicitacao, reserva a nova CRLV e assina a revogacao da anterior;
+// nada sai da maquina do Detran ate a transacao. `sincronizar` acerta antes o
+// acumulador local com a rede (ao subir e depois de uma falha): a leitura
+// percorre todas as entradas do registro, e no caminho normal o local ja esta
+// certo (o VDR recusa a entrada se o acumulador anterior nao for o da rede)
+pub async fn preparar(
+    ledger: &BesuLedger,
+    s: &Solicitacao,
+    sincronizar: bool,
+) -> Result<Preparo, Erro> {
     let mut artefatos = detran::carregar().map_err(Erro::Falha)?;
+    if sincronizar
+        && detran::sincronizar_revogacao(ledger, &mut artefatos, TIPO_CRLV)
+            .await
+            .map_err(Erro::Falha)?
+    {
+        eprintln!("[oraculo] acumulador e revogadas da CRLV acertados com a indy_besu");
+    }
     let art = artefatos
         .credencial(TIPO_CRLV)
         .ok_or_else(|| Erro::Falha("artefatos sem a CRLV".to_string()))?;
     let plano = planejar(&art.cred_def_id, &art.emitidas, s).map_err(Erro::Impedimento)?;
-    // a carteira e conferida antes de revogar: sem ela o pedido espera com a
-    // CRLV anterior ainda valida
-    let mut carteira = carteira_do_did(&s.did_comprador).map_err(Erro::Impedimento)?;
+    // a carteira e conferida antes de tudo: sem ela o pedido espera com a CRLV
+    // anterior ainda valida
+    let carteira = carteira_do_did(&s.did_comprador).map_err(Erro::Impedimento)?;
 
-    if plano.revogar {
-        detran::revogar(ledger, &mut artefatos, TIPO_CRLV, plano.indice_anterior)
-            .await
-            .map_err(Erro::Falha)?;
-    }
     let indice = match plano.nova {
         Some(indice) => indice,
         None => {
@@ -227,11 +250,62 @@ pub async fn atender(ledger: &BesuLedger, s: &Solicitacao) -> Result<String, Err
                 ("placa".to_string(), s.placa.clone()),
                 ("validade".to_string(), plano.validade.clone()),
             ]);
-            detran::emitir(&mut artefatos, TIPO_CRLV, &mut carteira, &valores)
-                .map_err(Erro::Falha)?
+            detran::reservar(&mut artefatos, TIPO_CRLV, &carteira, &valores).map_err(Erro::Falha)?
         }
     };
-    Ok(id_credencial(TIPO_CRLV, indice))
+    let revogacao = if plano.revogar {
+        Some(
+            detran::revogacao_assinada(ledger, &artefatos, TIPO_CRLV, plano.indice_anterior)
+                .await
+                .map_err(Erro::Falha)?,
+        )
+    } else {
+        None
+    };
+    Ok(Preparo {
+        indice,
+        id_crlv: id_credencial(TIPO_CRLV, indice),
+        revogacao,
+    })
+}
+
+// depois da transacao confirmada: grava a revogacao local e entrega a nova CRLV
+pub fn concluir(s: &Solicitacao, p: &Preparo) -> Result<(), Erro> {
+    let mut artefatos = detran::carregar().map_err(Erro::Falha)?;
+    if let Some(r) = &p.revogacao {
+        detran::concluir_revogacao(&mut artefatos, TIPO_CRLV, r.indice, &r.novo_acumulador)
+            .map_err(Erro::Falha)?;
+    }
+    let mut carteira = carteira_do_did(&s.did_comprador).map_err(Erro::Impedimento)?;
+    detran::entregar(&mut artefatos, TIPO_CRLV, p.indice, &mut carteira).map_err(Erro::Falha)
+}
+
+// pedido ja confirmado no contrato com a nova CRLV ainda reservada (o oraculo
+// caiu depois da transacao): entrega e devolve o id; None se nao ha o que entregar
+pub fn entregar_reservada(s: &Solicitacao) -> Result<Option<String>, Erro> {
+    let mut artefatos = detran::carregar().map_err(Erro::Falha)?;
+    let art = artefatos
+        .credencial(TIPO_CRLV)
+        .ok_or_else(|| Erro::Falha("artefatos sem a CRLV".to_string()))?;
+    if !art.emitidas.iter().any(|e| e.reservada) {
+        return Ok(None);
+    }
+    let Ok(Plano {
+        nova: Some(indice), ..
+    }) = planejar(&art.cred_def_id, &art.emitidas, s)
+    else {
+        return Ok(None);
+    };
+    if !art
+        .emitidas
+        .iter()
+        .any(|e| e.indice == indice && e.reservada)
+    {
+        return Ok(None);
+    }
+    let mut carteira = carteira_do_did(&s.did_comprador).map_err(Erro::Impedimento)?;
+    detran::entregar(&mut artefatos, TIPO_CRLV, indice, &mut carteira).map_err(Erro::Falha)?;
+    Ok(Some(id_credencial(TIPO_CRLV, indice)))
 }
 
 #[cfg(test)]
@@ -252,6 +326,7 @@ mod testes {
                 ("validade".to_string(), "20271231".to_string()),
             ]),
             revogada,
+            reservada: false,
         }
     }
 
@@ -300,6 +375,18 @@ mod testes {
         let plano = planejar(CD, &emitidas[..1], &solicitacao("CRLV-1")).unwrap();
         assert!(!plano.revogar);
         assert_eq!(plano.nova, None);
+    }
+
+    // reservada ao comprador numa tentativa anterior (ainda sem entrega): e
+    // reaproveitada, nao reserva outra
+    #[test]
+    fn reserva_anterior_e_reaproveitada() {
+        let mut reservada = emitida(2, COMP, "ABC1D23", false);
+        reservada.reservada = true;
+        let emitidas = [emitida(1, VEND, "ABC1D23", false), reservada];
+        let plano = planejar(CD, &emitidas, &solicitacao("CRLV-1")).unwrap();
+        assert!(plano.revogar);
+        assert_eq!(plano.nova, Some(2));
     }
 
     #[test]

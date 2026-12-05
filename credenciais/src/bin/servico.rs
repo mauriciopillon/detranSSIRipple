@@ -238,6 +238,7 @@ impl Servico {
                                 "carteira": e.carteira,
                                 "valores": e.valores,
                                 "revogada": e.revogada,
+                                "reservada": e.reservada,
                             })
                         })
                     })
