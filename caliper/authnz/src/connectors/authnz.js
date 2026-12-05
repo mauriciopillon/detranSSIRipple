@@ -1,7 +1,7 @@
 // Uma TxStatus = AuthN/Z de um pedido: SolicitarTransferencia com as provas ja
 // prontas (endosso com a verificacao das provas pelo servico) e commit. As
 // provas sao o tempo do cliente na carteira: cada worker gera as da rodada antes
-// dela (getContext), fora da medicao; pedidos_ms e provas_ms ficam no registro so
+// dela (getContext, uma vez por rodada), fora da medicao; pedidos_ms e provas_ms ficam no registro so
 // como informacao. Nada revoga durante o authnz, entao as provas seguem atuais;
 // se uma ficar desatualizada, e refeita dentro da medicao (registro.reprovas).
 // Cada transacao usa um par vendedor/comprador e um veiculo so seus
@@ -43,6 +43,12 @@ class AuthnzConnector extends ConnectorBase {
     if (!this.pares) {
       this.pares = paresDoWorker(this.workspace, this.workerIndex, this.config.workers);
     }
+    // O Caliper chama getContext duas vezes por rodada (prepareTest e
+    // executeRound): a primeira gera as provas e a segunda so refaz as que faltaram.
+    if (this.rodadaProvas !== roundIndex) {
+      this.rodadaProvas = roundIndex;
+      this.prontas = new Map();
+    }
     await this.gerarProvas(this.config.rodadas[roundIndex].tx / this.config.workers);
     if (!this.fabric) {
       const rede = JSON.parse(fs.readFileSync(path.join(this.workspace, '.runtime', 'fabric.json'), 'utf8'));
@@ -53,16 +59,24 @@ class AuthnzConnector extends ConnectorBase {
   }
 
   // Provas dos proximos n pares (os desta rodada), antes da medicao. O pedido de
-  // prova vale 600 s no servico: por rodada, nao na preparacao.
+  // prova vale 600 s no servico: por rodada, nao na preparacao. Pula os pares que
+  // ja tem provas; as falhas vao para o log so com a causa (sem dados das provas).
   async gerarProvas(n) {
-    this.prontas = new Map();
+    let falhas = 0;
+    let causa;
     for (const par of this.pares.slice(0, n)) {
+      if (this.prontas.get(par.indice)?.provas) continue;
       const tempos = {};
       try {
         this.prontas.set(par.indice, { provas: await provasDoPar(this.servico, par, tempos), tempos });
-      } catch {
+      } catch (erro) {
         this.prontas.set(par.indice, { tempos });
+        falhas += 1;
+        causa = erro.cause?.code ?? erro.message;
       }
+    }
+    if (falhas) {
+      console.error(`[authnz] worker ${this.workerIndex}, rodada ${this.rodada}: ${falhas} de ${n} pares sem provas (${causa})`);
     }
   }
 
