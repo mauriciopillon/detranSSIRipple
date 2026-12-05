@@ -465,3 +465,14 @@ fn did_inativo() {
     let sem_documento = resolvido(json!({"didDocumentMetadata": {}, "didResolutionMetadata": {}}));
     assert!(motivo_did_inativo(did, &sem_documento).unwrap().contains("sem documento"));
 }
+
+#[test]
+fn falha_de_rpc_da_indy_besu_e_transitoria() {
+    use crate::ledger::transitorio;
+    assert!(transitorio(
+        "DID did:ethr:0x1: Ledger Client: Unexpected error occurred: {\"code\":-32603,\"message\":\"Internal error\"}"
+    ));
+    assert!(transitorio("CredDef x: Ledger Client: Node is unreachable"));
+    assert!(!transitorio("CredDef x: Contract: Invalid response data: not found"));
+    assert!(!transitorio("pedido x desconhecido ou expirado"));
+}

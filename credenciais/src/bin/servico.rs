@@ -25,14 +25,63 @@
 use detran_credenciais::{
     carteira::{agora, Carteira},
     detran::{self, id_credencial, ArtefatosDetran},
-    ledger::BesuLedger,
+    ledger::{self, BesuLedger},
     oraculo, pagamento,
     pedidos::{self, Pedidos, Verificacao},
     verifier::{Veredito, Verifier},
 };
+use futures::FutureExt;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::time::Duration;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+// Falha da indy_besu que passa sozinha (ledger::transitorio) ou panic do VDR: o
+// indy-besu-vdr (submodulo oficial) faz unwrap em erros de RPC, e o panic
+// derrubaria o servico junto com os pedidos em memoria. Os dois viram erro; a
+// rota tenta de novo e, se as tentativas acabarem, responde 503.
+const INDISPONIVEL: &str = "indy_besu indisponivel";
+const TENTATIVAS: u32 = 3;
+const ESPERA_MS: u64 = 300;
+
+async fn protegido<T>(consulta: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    match AssertUnwindSafe(consulta).catch_unwind().await {
+        Ok(resultado) => resultado,
+        Err(panic) => {
+            let motivo = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("panic");
+            Err(format!("{INDISPONIVEL}: {motivo}"))
+        }
+    }
+}
+
+fn indisponivel(erro: &str) -> bool {
+    erro.starts_with(INDISPONIVEL) || ledger::transitorio(erro)
+}
+
+// Avalia a consulta de novo enquanto a falha for da indy_besu, com espera
+// crescente (300 ms, 600 ms)
+macro_rules! com_retentativa {
+    ($consulta:expr) => {{
+        let mut tentativa: u32 = 1;
+        loop {
+            match protegido($consulta).await {
+                Err(erro) if tentativa < TENTATIVAS && indisponivel(&erro) => {
+                    eprintln!("indy_besu: tentativa {tentativa} falhou, de novo ({erro})");
+                    async_std::task::sleep(Duration::from_millis(ESPERA_MS * tentativa as u64))
+                        .await;
+                    tentativa += 1;
+                }
+                resultado => break resultado,
+            }
+        }
+    }};
+}
 
 struct Servico {
     ledger: BesuLedger,
@@ -53,14 +102,19 @@ impl Servico {
     async fn artefatos(&self) -> Result<ArtefatosDetran, String> {
         let artefatos = detran::carregar()
             .map_err(|_| "artefatos do Detran ainda nao publicados".to_string())?;
-        if !detran::publicados(&self.ledger, &artefatos).await {
+        if !detran::publicados(&self.ledger, &artefatos).await? {
             return Err("artefatos salvos nao estao nesta rede (POST /artefatos)".to_string());
         }
         Ok(artefatos)
     }
 
     // verificacao do Detran: veredito, mais o hash do documento do titular
-    async fn veredito(&self, pedido: &Value, prova: Value, assinatura: &str) -> Result<Value, String> {
+    async fn veredito(
+        &self,
+        pedido: &Value,
+        prova: Value,
+        assinatura: &str,
+    ) -> Result<Value, String> {
         let artefatos = self.artefatos().await?;
         let request = serde_json::from_value(pedido.clone()).map_err(|e| e.to_string())?;
         let prova = serde_json::from_value(prova).map_err(|e| format!("prova: {e}"))?;
@@ -199,9 +253,12 @@ impl Servico {
                     Verificacao::Repetida(resposta) => return Ok((200, resposta)),
                     Verificacao::Nova { pedido, criado } => (pedido, criado),
                 };
-                match self.veredito(&pedido, prova_json, assinatura).await {
+                // o pedido ja saiu dos emitidos: as novas tentativas ficam aqui
+                // dentro, e sem veredito ele volta (devolver)
+                match com_retentativa!(self.veredito(&pedido, prova_json.clone(), assinatura)) {
                     Ok(resposta) => {
-                        self.pedidos.registrar(id, &resumo, resposta.clone(), agora());
+                        self.pedidos
+                            .registrar(id, &resumo, resposta.clone(), agora());
                         Ok((200, resposta))
                     }
                     Err(e) => {
@@ -302,12 +359,84 @@ fn main() {
                     }
                 }
             };
-            let (status, resposta) = match servico.tratar(&metodo, &caminho, &corpo).await {
+            // so as rotas que podem ser repetidas sem efeito novo tentam de novo
+            // inteiras; o /verificar tenta de novo so o veredito
+            let repetivel =
+                metodo == Method::Get || matches!(caminho.as_str(), "/pedidos" | "/provar");
+            let resultado = if repetivel {
+                com_retentativa!(servico.tratar(&metodo, &caminho, &corpo))
+            } else {
+                protegido(servico.tratar(&metodo, &caminho, &corpo)).await
+            };
+            let (status, resposta) = match resultado {
                 Ok(r) => r,
+                Err(erro) if indisponivel(&erro) => (503, json!({"erro": erro})),
                 Err(erro) => (400, json!({"erro": erro})),
             };
             println!("{metodo} {caminho} -> {status}");
             responder(request, status, &resposta);
         }
     });
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::cell::Cell;
+
+    // consulta que falha (panic ou erro) nas primeiras `falhas` chamadas
+    fn consulta(
+        chamadas: &Cell<u32>,
+        falhas: u32,
+        com_panic: bool,
+    ) -> impl Future<Output = Result<u32, String>> {
+        chamadas.set(chamadas.get() + 1);
+        let n = chamadas.get();
+        async move {
+            if n > falhas {
+                return Ok(n);
+            }
+            if com_panic {
+                panic!("called `Result::unwrap()` on an `Err` value: ClientUnexpectedError");
+            }
+            Err("CredDef x: Ledger Client: Unexpected error occurred: -32603".to_string())
+        }
+    }
+
+    #[test]
+    fn panic_do_vdr_vira_erro_e_tenta_de_novo() {
+        let chamadas = Cell::new(0);
+        let r = async_std::task::block_on(async { com_retentativa!(consulta(&chamadas, 2, true)) });
+        assert_eq!(r, Ok(3));
+        assert_eq!(chamadas.get(), 3);
+    }
+
+    #[test]
+    fn falha_transitoria_esgota_as_tentativas() {
+        let chamadas = Cell::new(0);
+        let r =
+            async_std::task::block_on(async { com_retentativa!(consulta(&chamadas, 9, false)) });
+        assert!(indisponivel(&r.unwrap_err()));
+        assert_eq!(chamadas.get(), TENTATIVAS);
+    }
+
+    #[test]
+    fn erro_da_rede_nao_repete() {
+        let chamadas = Cell::new(0);
+        let r: Result<u32, String> = async_std::task::block_on(async {
+            com_retentativa!({
+                chamadas.set(chamadas.get() + 1);
+                async { Err("pedido x desconhecido ou expirado".to_string()) }
+            })
+        });
+        assert!(!indisponivel(&r.unwrap_err()));
+        assert_eq!(chamadas.get(), 1);
+    }
+
+    #[test]
+    fn panic_sem_repeticao_vira_503() {
+        let chamadas = Cell::new(0);
+        let r = async_std::task::block_on(protegido(consulta(&chamadas, 1, true)));
+        assert!(r.unwrap_err().starts_with(INDISPONIVEL));
+    }
 }

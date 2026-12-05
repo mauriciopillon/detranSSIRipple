@@ -84,6 +84,10 @@ func verificarParte(
 			Erro string `json:"erro"`
 		}
 		_ = json.Unmarshal(dados, &falha)
+		// 503: a indy_besu falhou nas tentativas do servico; a prova nao foi julgada
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			return nil, fmt.Errorf("SERVICO_INDISPONIVEL: %s: %s", papel, falha.Erro)
+		}
 		return nil, fmt.Errorf("VERIFICACAO_FALHOU: %s (%d): %s", papel, resp.StatusCode, falha.Erro)
 	}
 

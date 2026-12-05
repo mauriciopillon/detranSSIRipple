@@ -39,7 +39,10 @@ fn imprimir(valor: &Value) {
 async fn artefatos_da_rede(ledger: &BesuLedger) -> detran::ArtefatosDetran {
     let artefatos =
         detran::carregar().unwrap_or_else(|e| falha(format!("{e} (rode detran artefatos)")));
-    if !detran::publicados(ledger, &artefatos).await {
+    if !detran::publicados(ledger, &artefatos)
+        .await
+        .unwrap_or_else(|e| falha(e))
+    {
         falha("artefatos salvos nao estao nesta rede (rode detran artefatos)");
     }
     artefatos
@@ -57,7 +60,11 @@ async fn main() {
     match args.as_slice() {
         ["artefatos"] => {
             let artefatos = match detran::carregar() {
-                Ok(salvos) if detran::publicados(&ledger, &salvos).await => {
+                Ok(salvos)
+                    if detran::publicados(&ledger, &salvos)
+                        .await
+                        .unwrap_or_else(|e| falha(e)) =>
+                {
                     println!(
                         "Artefatos do Detran ja publicados nesta rede ({})",
                         salvos.did

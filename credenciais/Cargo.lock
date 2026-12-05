@@ -623,6 +623,7 @@ dependencies = [
  "async-std",
  "bs58",
  "ed25519-dalek",
+ "futures",
  "indy-besu-vdr",
  "indy-credx",
  "indy-data-types",

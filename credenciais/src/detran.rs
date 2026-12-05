@@ -149,15 +149,18 @@ pub fn emissor() -> Issuer {
     Issuer::setup_with_keys(Some(&chave), Some(&seed))
 }
 
-// true se os artefatos salvos estao publicados nesta rede
-pub async fn publicados(ledger: &BesuLedger, artefatos: &ArtefatosDetran) -> bool {
+// true se os artefatos salvos estao publicados nesta rede; Err se a indy_besu
+// falhou na consulta (erro transitorio), para nao confundir com "nao publicados"
+pub async fn publicados(ledger: &BesuLedger, artefatos: &ArtefatosDetran) -> Result<bool, String> {
     for c in &artefatos.credenciais {
         let id = indy_besu_vdr::CredentialDefinitionId::from(c.cred_def_id.as_str());
-        if ledger.resolve_cred_def(&id).await.is_err() {
-            return false;
+        match ledger.resolve_cred_def(&id).await {
+            Ok(_) => {}
+            Err(e) if crate::ledger::transitorio(&e) => return Err(e),
+            Err(_) => return Ok(false),
         }
     }
-    !artefatos.credenciais.is_empty()
+    Ok(!artefatos.credenciais.is_empty())
 }
 
 // cria os artefatos, publica na indy_besu e salva em DETRAN_DADOS

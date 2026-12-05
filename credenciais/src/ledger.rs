@@ -73,6 +73,14 @@ fn indy_besu_dir() -> PathBuf {
         })
 }
 
+// Erro do cliente RPC que costuma passar sozinho: no fora do ar ou eth_call em
+// corrida com a importacao de bloco na Besu (Bonsai, -32603 "Internal error").
+// Os demais erros sao resposta da rede (nao publicado, revertido, dado invalido).
+pub fn transitorio(erro: &str) -> bool {
+    erro.contains("Ledger Client: Unexpected error occurred")
+        || erro.contains("Ledger Client: Node is unreachable")
+}
+
 pub struct BesuLedger {
     pub client: LedgerClient,
 }
@@ -338,10 +346,18 @@ impl BesuLedger {
             .map_err(|e| format!("lista de revogacao {}: {e}", id.as_ref()))
     }
 
+    // o VDR devolve falha de RPC como "notFound" com o erro na mensagem: essa
+    // vira Err, para nao ser lida como DID sem documento
     pub async fn resolve_did(&self, did: &str) -> Result<DidDocumentWithMeta, String> {
-        resolve_did(&self.client, &DID::from(did), None)
+        let resolvido = resolve_did(&self.client, &DID::from(did), None)
             .await
-            .map_err(|e| format!("DID {did}: {e}"))
+            .map_err(|e| format!("DID {did}: {e}"))?;
+        match &resolvido.did_resolution_metadata.message {
+            Some(msg) if resolvido.did_document.is_none() && transitorio(msg) => {
+                Err(format!("DID {did}: {msg}"))
+            }
+            _ => Ok(resolvido),
+        }
     }
 
     pub async fn get_role(&self, account: &Address) -> Result<Role, String> {
