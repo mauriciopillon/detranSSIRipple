@@ -455,7 +455,11 @@ impl Servico {
                 .escrita
                 .write()
                 .unwrap_or_else(|e| e.into_inner());
-            protegido(self.tratar(&metodo, &caminho, &corpo)).await
+            // e entre processos: o oraculo tambem grava o detran.json e as carteiras
+            match detran::travar() {
+                Ok(_trava) => protegido(self.tratar(&metodo, &caminho, &corpo)).await,
+                Err(e) => Ok((500, json!({"erro": format!("trava do detran.json: {e}")}))),
+            }
         } else {
             let _junto = self.comum.escrita.read().unwrap_or_else(|e| e.into_inner());
             // so as rotas que podem ser repetidas sem efeito novo tentam de

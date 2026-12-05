@@ -289,9 +289,12 @@ impl Oraculo {
         }
     }
 
-    // preparo, transacao e entrega; devolve tambem o tempo ate o ack gravado
+    // preparo, transacao e entrega; devolve tambem o tempo ate o ack gravado.
+    // Com a trava do detran.json do preparo a entrega: o servico nao grava no
+    // meio (nem revoga com o acumulador que a revogacao assinada ja usou)
     async fn preparar_e_confirmar(&self, s: &Solicitacao) -> Result<(Preparo, H256, u128), Erro> {
         let inicio = Instant::now();
+        let _trava = detran::travar().map_err(Erro::Falha)?;
         let sincronizar = self.sincronizar.get();
         let preparo = protegido(oraculo::preparar(&self.ledger, s, sincronizar)).await?;
         self.sincronizar.set(false);
@@ -306,6 +309,7 @@ impl Oraculo {
     async fn atender(&self, s: &Solicitacao) -> Result<bool, Erro> {
         let situacao = self.situacao(&s.pedido_id).await.map_err(Erro::Falha)?;
         if situacao == CONFIRMADA {
+            let _trava = detran::travar().map_err(Erro::Falha)?;
             if let Some(id) = oraculo::entregar_reservada(s)? {
                 log(&format!(
                     "{} (seq {}): {id} reservada entregue (pedido ja confirmado)",

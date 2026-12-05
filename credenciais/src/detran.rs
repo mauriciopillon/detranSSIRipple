@@ -146,6 +146,31 @@ pub fn gravar_atomico(path: &Path, bz: &[u8]) -> Result<(), String> {
     })
 }
 
+// Trava entre processos (servico, oraculo e a CLI) para ler, alterar e gravar
+// o detran.json e as carteiras: sem ela, uma gravacao apaga a do outro (ex.:
+// uma CRLV emitida pelo servico durante a entrega do oraculo). Quem altera le o
+// estado depois de travar; a trava solta ao sair do escopo ou se o processo cair.
+pub struct Trava(#[allow(dead_code)] fs::File);
+
+pub fn travar() -> Result<Trava, String> {
+    travar_em(&dados_dir())
+}
+
+fn travar_em(dir: &Path) -> Result<Trava, String> {
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join("detran.lock");
+    let arquivo = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    arquivo
+        .lock()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(Trava(arquivo))
+}
+
 pub fn carregar() -> Result<ArtefatosDetran, String> {
     let path = arquivo_artefatos();
     let bz = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -893,4 +918,41 @@ fn credx_valor(cred_def: &CredentialDefinition) -> Value {
 
 async fn mapeia(ledger: &BesuLedger, legado: &str, novo: &str) -> bool {
     matches!(ledger.get_resource_mapping(legado).await, Ok(id) if id.as_ref() == novo)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::{thread, time::Duration};
+
+    // varias threads (cada uma com o seu arquivo aberto, como processos
+    // diferentes) fazem ler-alterar-gravar num contador: com a trava nenhuma
+    // gravacao se perde
+    #[test]
+    fn trava_serializa_ler_alterar_gravar() {
+        let dir = env::temp_dir().join(format!("detran-trava-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let contador = dir.join("contador.json");
+        gravar_atomico(&contador, b"0").unwrap();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (dir, contador) = (dir.clone(), contador.clone());
+                thread::spawn(move || {
+                    for _ in 0..5 {
+                        let _trava = travar_em(&dir).unwrap();
+                        let n: u32 = serde_json::from_slice(&fs::read(&contador).unwrap()).unwrap();
+                        thread::sleep(Duration::from_millis(2));
+                        gravar_atomico(&contador, (n + 1).to_string().as_bytes()).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let n: u32 = serde_json::from_slice(&fs::read(&contador).unwrap()).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(n, 40);
+    }
 }

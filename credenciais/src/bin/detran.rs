@@ -56,6 +56,9 @@ async fn main() {
         falha(USO);
     }
     let ledger = BesuLedger::new().await.unwrap_or_else(|e| falha(e));
+    // comandos que gravam o detran.json ou carteiras: com a trava do servico e do oraculo
+    let _trava = matches!(args[0], "artefatos" | "emitir" | "revogar")
+        .then(|| detran::travar().unwrap_or_else(|e| falha(e)));
 
     match args.as_slice() {
         ["artefatos"] => {
