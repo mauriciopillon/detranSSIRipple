@@ -126,15 +126,7 @@ func enviarEmissao(
 	if cfg.CanalEmissao == "" {
 		return fmt.Errorf("SEM_CANAL_EMISSAO: configure o canalEmissao depois do handshake com a indy_besu")
 	}
-
-	dados, err := processo.Codificar(processo.SolicitaEmissaoCRLV{
-		PedidoID:     pedido.ID,
-		Placa:        pedido.Placa,
-		DIDVendedor:  pedido.DIDOrigem,
-		DIDComprador: pedido.DIDComprador,
-		CRLVAnterior: pedido.CRLVAnterior,
-		CredDefCRLV:  pedido.CredDefCRLV.ID,
-	})
+	dados, err := dadosEmissao(pedido)
 	if err != nil {
 		return err
 	}
@@ -142,10 +134,31 @@ func enviarEmissao(
 	if err != nil {
 		return err
 	}
+	return gravarEmissao(ctx, cfg, pedido, seq)
+}
+
+// Pacote SolicitaEmissaoCRLV do pedido.
+func dadosEmissao(pedido *PedidoTransferencia) ([]byte, error) {
+	return processo.Codificar(processo.SolicitaEmissaoCRLV{
+		PedidoID:     pedido.ID,
+		Placa:        pedido.Placa,
+		DIDVendedor:  pedido.DIDOrigem,
+		DIDComprador: pedido.DIDComprador,
+		CRLVAnterior: pedido.CRLVAnterior,
+		CredDefCRLV:  pedido.CredDefCRLV.ID,
+	})
+}
+
+// Depois do envio: liga a sequencia ao pedido e grava AGUARDANDO_CRLV.
+func gravarEmissao(
+	ctx contractapi.TransactionContextInterface,
+	cfg *processo.Config,
+	pedido *PedidoTransferencia,
+	seq uint64,
+) error {
 	if err := registrarEnvio(ctx, cfg.CanalEmissao, seq, pedido.ID); err != nil {
 		return err
 	}
-
 	pedido.SeqEmissao = seq
 	pedido.Estado = processo.AGUARDANDO_CRLV
 	return salvarPedido(ctx, pedido)

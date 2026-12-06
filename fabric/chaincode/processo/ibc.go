@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/hyperledger/fabric-contract-api-go/v2/contractapi"
 )
@@ -13,6 +14,7 @@ import (
 //
 // Interface do cc_ibc, app de mensagens, cc_ibc/mensagens.go:
 //   SendPacket(porta, canal, dadosBase64, timeoutTimestampNs) -> sequencia
+//   SendPackets(porta, canal, dadosJSON, timeoutTimestampNs) -> sequencias (csv)
 //   QueryAck(porta, canal, sequencia) -> {"estado": PENDENTE|ACK|TIMEOUT, "ack": base64}
 
 const CC_IBC = "cc_ibc"
@@ -53,6 +55,49 @@ func EnviarPacote(
 		return 0, fmt.Errorf("sequencia invalida devolvida pelo cc_ibc: %q", resp)
 	}
 	return seq, nil
+}
+
+// EnviarPacotes envia varios pacotes pelo mesmo canal numa chamada so ao
+// cc_ibc e devolve as sequencias na ordem de dados. Dois EnviarPacote na mesma
+// transacao sairiam com a mesma sequencia (o GetState nao ve as escritas da
+// propria tx entre chamadas C2C).
+func EnviarPacotes(
+	ctx contractapi.TransactionContextInterface,
+	porta,
+	canal string,
+	dados [][]byte,
+	timeoutSeg uint64,
+) ([]uint64, error) {
+	agora, err := TempoTransacao(ctx)
+	if err != nil {
+		return nil, err
+	}
+	timeoutNs := uint64(agora.Unix()+int64(timeoutSeg)) * 1_000_000_000
+
+	lista := make([]string, len(dados))
+	for i, d := range dados {
+		lista[i] = base64.StdEncoding.EncodeToString(d)
+	}
+	listaJSON, err := json.Marshal(lista)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := Invocar(ctx, CC_IBC, "SendPackets", porta, canal, string(listaJSON), strconv.FormatUint(timeoutNs, 10))
+	if err != nil {
+		return nil, err
+	}
+	partes := strings.Split(string(resp), ",")
+	if len(partes) != len(dados) {
+		return nil, fmt.Errorf("o cc_ibc devolveu %d sequencias para %d pacotes", len(partes), len(dados))
+	}
+	seqs := make([]uint64, len(partes))
+	for i, parte := range partes {
+		seqs[i], err = strconv.ParseUint(parte, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("sequencia invalida devolvida pelo cc_ibc: %q", resp)
+		}
+	}
+	return seqs, nil
 }
 
 // ConsultarAck le o resultado de um pacote enviado: PENDENTE, ACK (com os bytes) ou TIMEOUT
