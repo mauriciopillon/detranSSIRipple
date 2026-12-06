@@ -17,7 +17,7 @@
       "numerator": 3,
       "denominator": 2
     },
-    "max_gas_limit": 60000000,
+    "max_gas_limit": 200000000,
     "tx_type": "legacy",
     "abi_paths": []
   },
