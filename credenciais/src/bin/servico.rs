@@ -8,6 +8,7 @@
 //   GET  /artefatos                   artefatos do Detran lidos da indy_besu
 //   POST /artefatos                   publica (se a rede ainda nao tiver)
 //   GET  /carteiras                   carteiras de teste e suas credenciais
+//   GET  /carteiras/<nome ou did>     uma carteira (404 se nao existe)
 //   POST /carteiras  {nome, recriar?}  recriar: troca uma carteira que sobrou de outra rede
 //   GET  /emitidas
 //   POST /emitir     {tipo, carteira, valores}
@@ -214,6 +215,41 @@ impl Servico {
             (Method::Get, "/carteiras") => {
                 let lista: Vec<Value> = Carteira::listar()?.iter().map(Carteira::resumo).collect();
                 Ok((200, json!(lista)))
+            }
+            // uma carteira pelo nome ou pelo DID (indice DID -> carteira), sem ler
+            // todas: o cadastro em lote e o pagamento pelo front liam a lista inteira
+            (Method::Get, caminho) if caminho.starts_with("/carteiras/did:") => {
+                let did = &caminho["/carteiras/".len()..];
+                if !did
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+                {
+                    return Ok((400, json!({"erro": format!("DID invalido: {did}")})));
+                }
+                match Carteira::do_did(did)? {
+                    Some(carteira) => Ok((200, carteira.resumo())),
+                    None => Ok((
+                        404,
+                        json!({"erro": format!("nenhuma carteira com o DID {did}")}),
+                    )),
+                }
+            }
+            (Method::Get, caminho) if caminho.starts_with("/carteiras/") => {
+                let nome = &caminho["/carteiras/".len()..];
+                if nome.is_empty()
+                    || !nome
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return Ok((
+                        400,
+                        json!({"erro": format!("nome de carteira invalido: {nome}")}),
+                    ));
+                }
+                if !Carteira::existe(nome) {
+                    return Ok((404, json!({"erro": format!("carteira {nome} nao existe")})));
+                }
+                Ok((200, Carteira::carregar(nome)?.resumo()))
             }
             (Method::Post, "/carteiras") => {
                 let nome = campo(corpo, "nome")?;

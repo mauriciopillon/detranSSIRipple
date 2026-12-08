@@ -223,6 +223,10 @@ impl Carteira {
         buscar_em(&INDICE, &pasta(), did)
     }
 
+    pub fn existe(nome: &str) -> bool {
+        arquivo(nome).exists()
+    }
+
     pub fn carregar(nome: &str) -> Result<Carteira, String> {
         let path = arquivo(nome);
         let bz = fs::read(&path)

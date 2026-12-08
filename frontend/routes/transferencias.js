@@ -90,9 +90,12 @@ router.post('/pedidos', async (req, res) => {
 router.post('/pedidos/:id/pagar', async (req, res) => {
   try {
     const pedido = await consulta('cc_transferencia', 'ConsultarPedido', req.params.id);
-    const carteiras = await credenciais.get('/carteiras');
-    const carteira = carteiras.find((c) => c.did.toLowerCase() === pedido.didComprador.toLowerCase());
-    if (!carteira) return res.status(400).json({ erro: `nenhuma carteira com o DID do comprador ${pedido.didComprador}` });
+    // so a carteira do DID (indice do servico), sem baixar todas
+    if (!/^did:[A-Za-z0-9:._-]+$/.test(pedido.didComprador || '')) {
+      return res.status(400).json({ erro: `DID do comprador invalido: ${pedido.didComprador}` });
+    }
+    // 404 do servico: "nenhuma carteira com o DID ..."
+    const carteira = await credenciais.get(`/carteiras/${pedido.didComprador}`);
     const pago = await credenciais.post('/pagar', {
       carteira: carteira.nome,
       idPagamento: pedido.idPagamento,
