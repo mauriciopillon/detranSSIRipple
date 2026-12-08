@@ -411,8 +411,8 @@ export BAIA_PAPEL
 REDE_FABRIC = DetranNetwork_net
 
 baia-configurar:
-	@printf 'BAIA_PAPEL ?= %s\nHOST_INDY ?= %s\nHOST_XRPLEVM ?= %s\nEXPOR_BIND ?= %s\n' \
-		"$(BAIA_PAPEL)" "$(HOST_INDY)" "$(HOST_XRPLEVM)" "$(EXPOR_BIND)" >$(BAIA_ENV)
+	@printf 'BAIA_PAPEL ?= %s\nHOST_INDY ?= %s\nHOST_XRPLEVM ?= %s\nEXPOR_BIND ?= %s\nSERVICO_THREADS ?= %s\n' \
+		"$(BAIA_PAPEL)" "$(HOST_INDY)" "$(HOST_XRPLEVM)" "$(EXPOR_BIND)" "$(SERVICO_THREADS)" >$(BAIA_ENV)
 	@echo "Gravado em $(BAIA_ENV):"; cat $(BAIA_ENV)
 
 baia-limpar:
@@ -420,7 +420,7 @@ baia-limpar:
 	@echo "Sem $(BAIA_ENV): enderecos locais (127.0.0.1)."
 
 baia-mostrar:
-	@echo "BAIA_PAPEL=$(BAIA_PAPEL) HOST_INDY=$(HOST_INDY) HOST_XRPLEVM=$(HOST_XRPLEVM) EXPOR_BIND=$(EXPOR_BIND)"
+	@echo "BAIA_PAPEL=$(BAIA_PAPEL) HOST_INDY=$(HOST_INDY) HOST_XRPLEVM=$(HOST_XRPLEVM) EXPOR_BIND=$(EXPOR_BIND) SERVICO_THREADS=$(SERVICO_THREADS)"
 	@echo "INDY_RPC=$(INDY_RPC) SERVICO=$(SERVICO) XRPLEVM_RPC=$(XRPLEVM_RPC) XRPLEVM_COMET=$(XRPLEVM_COMET)"
 
 # antes de subir: docker, relogio e as portas desta maquina livres

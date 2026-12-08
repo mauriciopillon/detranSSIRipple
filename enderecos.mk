@@ -21,6 +21,9 @@ HOST_XRPLEVM ?= 127.0.0.1
 EXPOR_BIND ?= 127.0.0.1
 
 SERVICO_PORTA ?= 8080
+# threads de atendimento do servico de credenciais (cada uma espera a RPC da
+# indy_besu na verificacao)
+SERVICO_THREADS ?= 8
 INDY_RPC_PORT ?= 8645
 XRPLEVM_EVM_PORT ?= 8545
 XRPLEVM_RPC_PORT ?= 26657
@@ -36,4 +39,4 @@ local_para_container = $(if $(filter 127.0.0.1 localhost,$(1)),host.docker.inter
 INDY_RPC_CONTAINER := http://$(call local_para_container,$(HOST_INDY)):$(INDY_RPC_PORT)
 XRPLEVM_RPC_CONTAINER := http://$(call local_para_container,$(HOST_XRPLEVM)):$(XRPLEVM_EVM_PORT)
 
-export HOST_INDY HOST_XRPLEVM EXPOR_BIND SERVICO_PORTA INDY_RPC XRPLEVM_RPC XRPLEVM_COMET SERVICO
+export HOST_INDY HOST_XRPLEVM EXPOR_BIND SERVICO_PORTA SERVICO_THREADS INDY_RPC XRPLEVM_RPC XRPLEVM_COMET SERVICO
