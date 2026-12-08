@@ -126,6 +126,13 @@ As contas ficam em `pagamento/.runtime/payment-accounts.json`.
 TPS = transações com sucesso ÷ janela (do início da primeira ao fim da última transação);
 razão de vazão = TPS ÷ taxa de envio medida; razão de sucesso = sucessos ÷ finalizadas.
 
+Vazão em regime = sucessos concluídos entre 10% e 90% da rodada (ordenados pelo fim) ÷
+duração desse trecho, sem a rampa do início nem a drenagem do fim (precisa de 10 sucessos);
+a razão em regime divide pela taxa de envio medida. Com latência de ~20 s, rodadas curtas
+são quase só rampa: use pelo menos 60 tx. O mesmo cálculo sai por etapa, em
+`regime_etapas`, para cada horário `<etapa>_em` gravado (no `fluxo`:
+`ack_pagamento_commit_em`, `ack_pagamento_ack_em`, `emissao_commit_em`, `emissao_ack_em`).
+
 ### Etapas dos cenários de pedido
 
 Cada transação grava o tempo de cada etapa em `<etapa>_ms`; o resumo dá média, mediana,
@@ -240,7 +247,7 @@ resultados da execução.
 | `test-params.json` | Cópia dos parâmetros usados na execução. |
 | `<bench>-<run>.html` | Relatório padrão do Caliper: sucessos, falhas, taxa de envio, vazão e latências mínima/máxima/média. Pode ser aberto no navegador. |
 | `<cenario>-<run>-worker-<n>.jsonl` | Uma linha por operação de cada worker, com tempos por etapa, resultado e motivo. |
-| `<cenario>-<run>-summary.json` | Resumo por rodada: contagens, motivos, TPS, razões de vazão e de sucesso e latências por etapa (no `pagamento`, as métricas habilitadas). |
+| `<cenario>-<run>-summary.json` | Resumo por rodada: contagens, motivos, TPS, vazão em regime (total e por etapa), razões de vazão e de sucesso e latências por etapa (no `pagamento`, as métricas habilitadas). |
 | `<bench>-<run>-recursos.jsonl` | Amostras de CPU/memória por container. |
 | `<bench>-<run>-recursos-summary.json` | Médias, máximos e erros de coleta de recursos. |
 
