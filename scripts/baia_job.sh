@@ -22,7 +22,7 @@
 #   MANTER_REDE  1: nao derruba ao terminar; segura ate 15 min antes do fim da alocacao
 #   DIR_NO       clone em cada no (padrao ~/detran-baia; reaproveitado entre execucoes)
 #   SAIDA_BASE   onde guardar (padrao /mnt/prj/$USER/detran-runs); cada execucao em <job>/
-#   SERVICO_THREADS  threads do servico de credenciais na maquina da indy (padrao 8)
+#   SERVICO_THREADS  threads do servico de credenciais na maquina da indy (padrao 16)
 #
 # Ctrl-C, kill -USR1 <pid> ou 15 min antes do fim da alocacao: coleta e derruba.
 set -uo pipefail
@@ -40,7 +40,7 @@ PARAMS="${PARAMS:-}"
 MANTER_REDE="${MANTER_REDE:-0}"
 DIR_NO="${DIR_NO:-$HOME/detran-baia}"
 SAIDA_BASE="${SAIDA_BASE:-/mnt/prj/$USER/detran-runs}"
-SERVICO_THREADS="${SERVICO_THREADS:-8}"
+SERVICO_THREADS="${SERVICO_THREADS:-16}"
 
 [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || falhar "informe REF (branch, tag ou commit)"
 [[ -z "$JOB" || "$JOB" =~ ^[0-9]+$ ]] || falhar "JOB invalido: $JOB"

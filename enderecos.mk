@@ -23,7 +23,7 @@ EXPOR_BIND ?= 127.0.0.1
 SERVICO_PORTA ?= 8080
 # threads de atendimento do servico de credenciais (cada uma espera a RPC da
 # indy_besu na verificacao)
-SERVICO_THREADS ?= 8
+SERVICO_THREADS ?= 16
 INDY_RPC_PORT ?= 8645
 XRPLEVM_EVM_PORT ?= 8545
 XRPLEVM_RPC_PORT ?= 26657

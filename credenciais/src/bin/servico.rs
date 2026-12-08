@@ -1,7 +1,7 @@
 // Servico AnonCreds do Detran em HTTP (JSON)
 // Endereco em SERVICO_ADDR (padrao 127.0.0.1:8080; make up-servico usa
 // 0.0.0.0:8080 para os containers dos chaincodes alcancarem o servico)
-// Atende em SERVICO_THREADS threads (padrao 8), cada uma com a sua conexao com
+// Atende em SERVICO_THREADS threads (padrao 16), cada uma com a sua conexao com
 // a indy_besu; pedidos em memoria sao comuns as threads.
 //
 //   GET  /saude
@@ -482,14 +482,14 @@ impl Servico {
     }
 }
 
-// threads de atendimento (SERVICO_THREADS, padrao 8): a verificacao das provas
+// threads de atendimento (SERVICO_THREADS, padrao 16): a verificacao das provas
 // e CPU, e uma thread so limitava o servico a um nucleo
 fn threads() -> usize {
     std::env::var("SERVICO_THREADS")
         .ok()
         .and_then(|v| v.parse().ok())
         .filter(|&n| n > 0)
-        .unwrap_or(8)
+        .unwrap_or(16)
 }
 
 fn main() {

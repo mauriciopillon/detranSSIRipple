@@ -3,7 +3,7 @@
 # Roda na raiz do clone do no:
 #   baia_no.sh preparar <papel> <host_indy> <host_xrplevm> <expor_bind>
 #       ferramentas (cache em ~/.cache/detran-tools), .baia.env e portas livres;
-#       SERVICO_THREADS no ambiente vai para o .baia.env (padrao 8)
+#       SERVICO_THREADS no ambiente vai para o .baia.env (padrao 16)
 #   baia_no.sh checar
 #       servicos das outras maquinas, com novas tentativas
 #   baia_no.sh cenario <cenario> [pasta]
@@ -25,7 +25,7 @@ preparar() {
 	[[ -e .tools ]] || ln -s "$cache" .tools
 	"${MAKE[@]}" env
 	"${MAKE[@]}" baia-configurar BAIA_PAPEL="$papel" HOST_INDY="$2" HOST_XRPLEVM="$3" EXPOR_BIND="$4" \
-		SERVICO_THREADS="${SERVICO_THREADS:-8}"
+		SERVICO_THREADS="${SERVICO_THREADS:-16}"
 	"${MAKE[@]}" baia-checar-portas
 }
 
