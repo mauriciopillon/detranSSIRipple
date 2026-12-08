@@ -39,6 +39,22 @@ fi
 infoln "Financiando $# carteira(s) na XRPLEVM ate $SALDO_XRP XRP"
 # Envia tudo sem esperar bloco (nonces seguidos da alice) e confere os recibos no
 # fim: uma espera de bloco no total, em vez de uma por carteira.
+# Gas price, gas limit e chain fixos: sem eles o cast send chama eth_gasPrice a
+# cada envio, e na XRPLEVM o eth_gasPrice monta o ultimo bloco com os recibos e
+# falha ("tx not found") quando o bloco tem uma tx que o indexador ainda nao viu,
+# o que acontece com as txs anteriores da rajada.
+gas_price=""
+for _ in 1 2 3 4 5; do
+	gas_price="$(cast gas-price --rpc-url "$XRPLEVM_RPC" 2>/dev/null)" && break
+	sleep 1
+done
+if [[ -z "$gas_price" ]]; then
+	errorln "Nao consegui o gas price da XRPLEVM em $XRPLEVM_RPC"
+	exit 1
+fi
+# folga para a taxa base subir durante a rajada
+gas_price=$((gas_price * 2))
+chain_id="$(cast chain-id --rpc-url "$XRPLEVM_RPC")"
 nonce="$(cast nonce "$ORIGEM" --block pending --rpc-url "$XRPLEVM_RPC")"
 enviadas=()
 for nome in "$@"; do
@@ -54,14 +70,15 @@ for nome in "$@"; do
 		continue
 	fi
 	hash="$(cast send "$conta" --value "$falta" --private-key "$CHAVE_ALICE" --rpc-url "$XRPLEVM_RPC" \
-		--legacy --async --nonce "$nonce")"
+		--legacy --async --nonce "$nonce" --gas-price "$gas_price" --gas-limit 21000 --chain "$chain_id")"
 	nonce=$((nonce + 1))
 	enviadas+=("$nome:$hash")
 	detail "$nome ($conta): +$(cast from-wei "$falta") XRP"
 done
 for item in "${enviadas[@]}"; do
-	status="$(cast receipt "${item#*:}" status --rpc-url "$XRPLEVM_RPC")"
-	if [[ "$status" != 1* ]]; then
+	# pelo JSON: o campo status em texto muda entre versoes do cast (1 ou true)
+	status="$(cast receipt "${item#*:}" --json --rpc-url "$XRPLEVM_RPC" | jq -r '.status')"
+	if [[ "$status" != "0x1" ]]; then
 		errorln "Financiamento de ${item%%:*} falhou (tx ${item#*:}, status $status)"
 		exit 1
 	fi
