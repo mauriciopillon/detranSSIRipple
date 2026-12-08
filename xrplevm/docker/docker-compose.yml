@@ -22,6 +22,7 @@ x-no: &no
 
 services:
   xrplevm-init:
+    container_name: detran_xrplevm_init
     image: ${XRPLEVM_IMAGE:-xrplevm-local:dev}
     pull_policy: never
     build:
@@ -40,8 +41,10 @@ services:
       - validador-2:/rede/validador-2
       - validador-3:/rede/validador-3
 
+  # no RPC (observador, sem voto)
   xrplevm-a:
     <<: *no
+    container_name: detran_xrplevm_rpc
     environment:
       <<: *ambiente
       PAPEL: observador
@@ -58,6 +61,7 @@ services:
 
   xrplevm-a-validador-0:
     <<: *no
+    container_name: detran_xrplevm_validador_1
     environment:
       <<: *ambiente
       PAPEL: validador-0
@@ -69,6 +73,7 @@ services:
 
   xrplevm-a-validador-1:
     <<: *no
+    container_name: detran_xrplevm_validador_2
     environment:
       <<: *ambiente
       PAPEL: validador-1
@@ -80,6 +85,7 @@ services:
 
   xrplevm-a-validador-2:
     <<: *no
+    container_name: detran_xrplevm_validador_3
     environment:
       <<: *ambiente
       PAPEL: validador-2
@@ -91,6 +97,7 @@ services:
 
   xrplevm-a-validador-3:
     <<: *no
+    container_name: detran_xrplevm_validador_4
     environment:
       <<: *ambiente
       PAPEL: validador-3
