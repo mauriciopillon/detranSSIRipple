@@ -40,41 +40,157 @@ func (s *SmartContract) EnviarPagamento(
 		return err
 	}
 
-	pedido, err := lerPedido(ctx, pedidoID)
+	cfg, err := lerConfigPagamento(ctx)
 	if err != nil {
 		return err
 	}
 
-	cfg, err := lerConfig(ctx)
+	pedido, err := conferirEnvio(ctx, cfg, pedidoID, vp)
 	if err != nil {
 		return err
-	}
-
-	if pedido.Estado != processo.AGUARDANDO_PAGAMENTO {
-		return fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, não aguarda pagamento", pedidoID, pedido.Estado)
-	}
-
-	if err := exigirPrazo(ctx, pedido); err != nil {
-		return err
-	}
-
-	if cfg.CanalPagamento == "" {
-		return fmt.Errorf("SEM_CANAL_PAGAMENTO: configure o canalPagamento depois do handshake com a XRPLEVM")
-	}
-
-	if err := exigirSemPagamentoEmAndamento(ctx, pedido); err != nil {
-		return err
-	}
-
-	if motivo := validarVPPagamento(cfg, pedido, vp); motivo != "" {
-		return fmt.Errorf("VP_PAGAMENTO_INVALIDA: %s", motivo)
 	}
 
 	res, err := processo.EnviarPagamento(ctx, cfg.CanalPagamento, vp, cfg.TimeoutPagamentoSeg)
 	if err != nil {
 		return err
 	}
+	return gravarEnvio(ctx, cfg, pedido, vp, res)
+}
 
+// Pagamento de um pedido no EnviarPagamentos
+type EnvioPagamento struct {
+	PedidoID string `json:"pedidoID"`
+	VP       string `json:"vp"`
+}
+
+// Resultado de um pedido no EnviarPagamentos: a sequencia do pacote ou o erro
+// (o pedido fica como estava).
+type EnvioLote struct {
+	PedidoID  string `json:"pedidoID"`
+	Sequencia uint64 `json:"sequencia,omitempty" metadata:",optional"`
+	Erro      string `json:"erro,omitempty" metadata:",optional"`
+}
+
+// EnviarPagamentos e o EnviarPagamento de varios pedidos numa transacao
+// (envios: lista JSON de {pedidoID, vp}). As VPs conferidas saem numa chamada
+// so ao cc_ibc: no Fabric os envios pelo mesmo canal sao um por bloco (todos
+// leem e gravam a sequencia do canal), e o lote junta os pagamentos que chegam
+// juntos. Um pedido com erro na conferencia fica de fora sem derrubar os
+// outros; um erro no envio ao cc_ibc derruba o lote inteiro.
+func (s *SmartContract) EnviarPagamentos(
+	ctx contractapi.TransactionContextInterface,
+	envios string,
+) ([]*EnvioLote, error) {
+	if err := processo.ExigirDetran(ctx); err != nil {
+		return nil, err
+	}
+	var lista []EnvioPagamento
+	if err := json.Unmarshal([]byte(envios), &lista); err != nil {
+		return nil, fmt.Errorf("LOTE_INVALIDO: lista de pagamentos invalida: %v", err)
+	}
+	if len(lista) == 0 || len(lista) > maxLotePagamentos {
+		return nil, fmt.Errorf("LOTE_INVALIDO: o lote deve ter de 1 a %d pagamentos, veio com %d", maxLotePagamentos, len(lista))
+	}
+
+	cfg, err := lerConfigPagamento(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	resultados := make([]*EnvioLote, len(lista))
+	vistos := make(map[string]bool, len(lista))
+	var pedidos []*PedidoTransferencia
+	var enviados []*EnvioLote
+	var vps []string
+	for i, e := range lista {
+		r := &EnvioLote{PedidoID: e.PedidoID}
+		resultados[i] = r
+		// o mesmo pedido duas vezes leria o estado antigo na segunda (o
+		// GetState nao ve as escritas da propria tx) e enviaria de novo
+		if vistos[e.PedidoID] {
+			r.Erro = fmt.Sprintf("PEDIDO_REPETIDO: pedido %s repetido no lote", e.PedidoID)
+			continue
+		}
+		vistos[e.PedidoID] = true
+		pedido, err := conferirEnvio(ctx, cfg, e.PedidoID, e.VP)
+		if err != nil {
+			r.Erro = err.Error()
+			continue
+		}
+		pedidos = append(pedidos, pedido)
+		enviados = append(enviados, r)
+		vps = append(vps, e.VP)
+	}
+	if len(pedidos) == 0 {
+		return resultados, nil
+	}
+
+	regs, err := processo.EnviarPagamentos(ctx, cfg.CanalPagamento, vps, cfg.TimeoutPagamentoSeg)
+	if err != nil {
+		return nil, err
+	}
+	for i, pedido := range pedidos {
+		if err := gravarEnvio(ctx, cfg, pedido, vps[i], regs[i]); err != nil {
+			return nil, err
+		}
+		enviados[i].Sequencia = regs[i].Sequencia
+	}
+	return resultados, nil
+}
+
+// config com o canal do pagamento ja configurado
+func lerConfigPagamento(ctx contractapi.TransactionContextInterface) (*processo.Config, error) {
+	cfg, err := lerConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.CanalPagamento == "" {
+		return nil, fmt.Errorf("SEM_CANAL_PAGAMENTO: configure o canalPagamento depois do handshake com a XRPLEVM")
+	}
+	return cfg, nil
+}
+
+// Confere, sem gravar nada, que o pedido pode enviar esta VP: aguarda
+// pagamento, esta no prazo, nao tem pagamento em andamento e a VP paga este
+// pedido.
+func conferirEnvio(
+	ctx contractapi.TransactionContextInterface,
+	cfg *processo.Config,
+	pedidoID string,
+	vp string,
+) (*PedidoTransferencia, error) {
+	pedido, err := lerPedido(ctx, pedidoID)
+	if err != nil {
+		return nil, err
+	}
+
+	if pedido.Estado != processo.AGUARDANDO_PAGAMENTO {
+		return nil, fmt.Errorf("ESTADO_INVALIDO: pedido %s está %s, não aguarda pagamento", pedidoID, pedido.Estado)
+	}
+
+	if err := exigirPrazo(ctx, pedido); err != nil {
+		return nil, err
+	}
+
+	if err := exigirSemPagamentoEmAndamento(ctx, pedido); err != nil {
+		return nil, err
+	}
+
+	if motivo := validarVPPagamento(cfg, pedido, vp); motivo != "" {
+		return nil, fmt.Errorf("VP_PAGAMENTO_INVALIDA: %s", motivo)
+	}
+	return pedido, nil
+}
+
+// Grava o envio feito pelo cc_ibc: a sequencia no pedido, a ligacao
+// sequencia -> pedido e a VP para o reenvio.
+func gravarEnvio(
+	ctx contractapi.TransactionContextInterface,
+	cfg *processo.Config,
+	pedido *PedidoTransferencia,
+	vp string,
+	res processo.PagamentoIBC,
+) error {
 	if res.IDPedido != pedido.IDPagamento {
 		return fmt.Errorf("cc_ibc registrou o pagamento %s, esperado %s", res.IDPedido, pedido.IDPagamento)
 	}

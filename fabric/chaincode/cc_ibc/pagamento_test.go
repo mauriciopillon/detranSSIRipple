@@ -102,3 +102,38 @@ func TestPagamentoConsulta(t *testing.T) {
 		t.Fatal("ID invalido aceito")
 	}
 }
+
+func vpComID(b string) string {
+	return `{"@context":["https://www.w3.org/ns/credentials/v2"],"type":["VerifiablePresentation"],"payment":{"id_pedido":"0x` + strings.Repeat(b, 32) + `","raw_transaction":"0xff"}}`
+}
+
+// TestPagamentosIDsUnicos: o lote nao leva o mesmo id_pedido duas vezes (a
+// segunda VP nao veria o registro gravado pela primeira) nem VP invalida.
+func TestPagamentosIDsUnicos(t *testing.T) {
+	if err := exigirIDsUnicos([]string{vpComID("11"), vpComID("22"), vpComID("33")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := exigirIDsUnicos([]string{vpComID("11"), vpComID("22"), vpComID("11")}); err == nil || !strings.Contains(err.Error(), "repetido") {
+		t.Fatalf("id repetido aceito: %v", err)
+	}
+	if err := exigirIDsUnicos([]string{vpComID("11"), "{}"}); err == nil || !strings.Contains(err.Error(), "VP 1") {
+		t.Fatalf("VP invalida aceita: %v", err)
+	}
+}
+
+// TestPagamentosListaInvalida: lista que nao e JSON, vazia ou maior que o
+// limite e recusada antes de qualquer leitura ou escrita.
+func TestPagamentosListaInvalida(t *testing.T) {
+	stub := &stubPagamento{estado: map[string][]byte{}}
+	ctx := &contractapi.TransactionContext{}
+	ctx.SetStub(stub)
+	grande, _ := json.Marshal(make([]string, maxPagamentosLote+1))
+	for _, lista := range []string{"", "nao e json", "[]", string(grande)} {
+		if _, err := (&SmartContract{}).EnviarPagamentos(ctx, "channel-0", lista, 1); err == nil {
+			t.Fatalf("lista %.20q aceita", lista)
+		}
+	}
+	if stub.escritas != 0 {
+		t.Fatal("lista invalida escreveu no ledger")
+	}
+}

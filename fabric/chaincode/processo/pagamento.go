@@ -40,21 +40,65 @@ func EnviarPagamento(
 	timeoutSeg uint64,
 ) (PagamentoIBC, error) {
 	var res PagamentoIBC
-	agora, err := TempoTransacao(ctx)
+	timeoutNs, err := prazoPagamento(ctx, timeoutSeg)
 	if err != nil {
 		return res, err
 	}
-	segundos := agora.Unix()
-	// Cabe em int64 para manter o mesmo limite de UnixNano usado no cc_ibc.
-	if segundos < 0 || segundos >= 9223372036 || timeoutSeg == 0 || timeoutSeg > uint64(9223372036-segundos) {
-		return res, fmt.Errorf("pagamento: prazo de transporte invalido")
-	}
-	timeoutNs := (uint64(segundos) + timeoutSeg) * 1_000_000_000
-	bz, err := Invocar(ctx, CC_IBC, "EnviarPagamento", canal, vp, strconv.FormatUint(timeoutNs, 10))
+	bz, err := Invocar(ctx, CC_IBC, "EnviarPagamento", canal, vp, timeoutNs)
 	if err != nil {
 		return res, err
 	}
 	return decodificarPagamento(bz)
+}
+
+// EnviarPagamentos e o EnviarPagamento de varias VPs numa chamada so ao cc_ibc
+// (sequencias seguidas no mesmo canal). Devolve os registros na ordem das VPs.
+func EnviarPagamentos(
+	ctx contractapi.TransactionContextInterface,
+	canal string,
+	vps []string,
+	timeoutSeg uint64,
+) ([]PagamentoIBC, error) {
+	timeoutNs, err := prazoPagamento(ctx, timeoutSeg)
+	if err != nil {
+		return nil, err
+	}
+	lista, err := json.Marshal(vps)
+	if err != nil {
+		return nil, err
+	}
+	bz, err := Invocar(ctx, CC_IBC, "EnviarPagamentos", canal, string(lista), timeoutNs)
+	if err != nil {
+		return nil, err
+	}
+	var brutos []json.RawMessage
+	if err := json.Unmarshal(bz, &brutos); err != nil {
+		return nil, fmt.Errorf("pagamento: resposta invalida do cc_ibc: %w", err)
+	}
+	if len(brutos) != len(vps) {
+		return nil, fmt.Errorf("pagamento: o cc_ibc devolveu %d registros para %d VPs", len(brutos), len(vps))
+	}
+	res := make([]PagamentoIBC, len(brutos))
+	for i, b := range brutos {
+		if res[i], err = decodificarPagamento(b); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+// prazoPagamento devolve o timeout do transporte em nanossegundos Unix (texto).
+func prazoPagamento(ctx contractapi.TransactionContextInterface, timeoutSeg uint64) (string, error) {
+	agora, err := TempoTransacao(ctx)
+	if err != nil {
+		return "", err
+	}
+	segundos := agora.Unix()
+	// Cabe em int64 para manter o mesmo limite de UnixNano usado no cc_ibc.
+	if segundos < 0 || segundos >= 9223372036 || timeoutSeg == 0 || timeoutSeg > uint64(9223372036-segundos) {
+		return "", fmt.Errorf("pagamento: prazo de transporte invalido")
+	}
+	return strconv.FormatUint((uint64(segundos)+timeoutSeg)*1_000_000_000, 10), nil
 }
 
 // ConsultarPagamento consulta por C2C sem mudar o pedido ou reenviar a VP.
