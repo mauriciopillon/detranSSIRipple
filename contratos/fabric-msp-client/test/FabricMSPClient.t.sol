@@ -247,4 +247,104 @@ contract FabricMSPClientTest is Test {
         vm.expectRevert(FabricEndorsementVerifier.FabricEndorsementUnexpectedKey.selector);
         client.verifyMembership(CLIENT_ID, h, 0, 0, proof, "ibc", "clients/x", "v");
     }
+
+    // ------------------------------------------------------------------
+    // Cache de identidades
+    // ------------------------------------------------------------------
+
+    // _createAs cria outro client com o ClientState pedido.
+    function _createAs(string memory id, ClientState.Data memory cs) internal {
+        bytes memory anyCons = _any(
+            FabricMSPTypeURLs.CONSENSUS_STATE,
+            ConsensusState.encode(ConsensusState.Data({timestamp: realSeq.timestamp - 10}))
+        );
+        client.initializeClient(id, _any(FabricMSPTypeURLs.CLIENT_STATE, ClientState.encode(cs)), anyCons);
+    }
+
+    // _updateGas aplica o header real no client e devolve o gas gasto.
+    function _updateGas(string memory id) internal returns (uint256 g) {
+        bytes memory h = Any.decode(_seqHeader()).value;
+        g = gasleft();
+        client.updateClient(id, h);
+        g -= gasleft();
+    }
+
+    // _populated cria o client padrao, aplica o header real (que guarda a
+    // identidade do peer) e cria um segundo client com os mesmos MSPConfigs.
+    function _populated() internal returns (uint256 missGas) {
+        _create(realSeq.value - 1);
+        missGas = _updateGas(CLIENT_ID);
+        _createAs("fabric-msp-1", _clientState(realSeq.value - 1));
+    }
+
+    // test_Cache_SameConfigsHit: o cache vale para qualquer client com os
+    // mesmos MSPConfigs, e o update fica bem mais barato.
+    function test_Cache_SameConfigsHit() public {
+        uint256 miss = _populated();
+        uint256 hit = _updateGas("fabric-msp-1");
+        emit log_named_uint("gas updateClient validando e guardando a identidade", miss);
+        emit log_named_uint("gas updateClient com a identidade no cache", hit);
+        assertLt(hit * 2, miss);
+        assertEq(client.getLatestHeight("fabric-msp-1").revision_height, realSeq.value);
+    }
+
+    // test_Cache_OtherConfigsMiss: MSPConfigs diferentes nao acham a entrada
+    // guardada (o hash dos configs faz parte da chave).
+    function test_Cache_OtherConfigsMiss() public {
+        uint256 miss = _populated();
+        ClientState.Data memory cs = _clientState(realSeq.value - 1);
+        MSPInfo.Data[] memory infos = new MSPInfo.Data[](2);
+        infos[0] = cs.last_msp_infos.infos[0];
+        infos[1] = MSPInfo.Data({msp_id: "Org2MSP", config: infos[0].config, policy: "", freezed: false});
+        cs.last_msp_infos.infos = infos;
+        _createAs("fabric-msp-2", cs);
+        assertGt(_updateGas("fabric-msp-2"), miss * 3 / 4);
+    }
+
+    // test_Cache_ForgedSequenceRejected: com a identidade no cache, sequencia
+    // trocada continua recusada.
+    function test_Cache_ForgedSequenceRejected() public {
+        _populated();
+        Header.Data memory h = Header.decode(Any.decode(_seqHeader()).value);
+        h.chaincode_header.sequence.value = realSeq.value + 100;
+        vm.expectRevert(FabricMSPClient.FabricMSPClientSequenceCommitmentMismatch.selector);
+        client.updateClient("fabric-msp-1", Header.encode(h));
+    }
+
+    // test_Cache_TamperedSignatureRejected: com a identidade no cache, a
+    // assinatura continua conferida.
+    function test_Cache_TamperedSignatureRejected() public {
+        _populated();
+        Header.Data memory h = Header.decode(Any.decode(_seqHeader()).value);
+        h.chaincode_header.proof.signatures[0][10] ^= 0x01;
+        vm.expectRevert(FabricEndorsementVerifier.FabricEndorsementPolicyNotSatisfied.selector);
+        client.updateClient("fabric-msp-1", Header.encode(h));
+    }
+
+    // _membershipGas chama verifyMembership com a prova real num caminho de
+    // outra chave: passa por assinatura e politica e reverte na chave.
+    function _membershipGas(string memory id) internal returns (uint256 g) {
+        Height.Data memory h = client.getLatestHeight(id);
+        bytes memory call = abi.encodeCall(
+            client.verifyMembership, (id, h, 0, 0, vm.parseJsonBytes(json, ".commitProof"), "ibc", "clients/x", "v")
+        );
+        g = gasleft();
+        (bool ok, bytes memory ret) = address(client).call(call);
+        g -= gasleft();
+        assertFalse(ok);
+        assertEq(bytes4(ret), FabricEndorsementVerifier.FabricEndorsementUnexpectedKey.selector);
+    }
+
+    // test_Cache_MembershipUsesCache: depois do update que guarda a
+    // identidade, verifyMembership do mesmo client usa o cache.
+    function test_Cache_MembershipUsesCache() public {
+        _createAs("fabric-msp-1", _clientState(realSeq.value - 1));
+        uint256 miss = _membershipGas("fabric-msp-1");
+        _create(realSeq.value - 1);
+        _updateGas(CLIENT_ID);
+        uint256 hit = _membershipGas(CLIENT_ID);
+        emit log_named_uint("gas verifyMembership sem cache", miss);
+        emit log_named_uint("gas verifyMembership com cache", hit);
+        assertLt(hit * 2, miss);
+    }
 }

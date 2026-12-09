@@ -12,7 +12,11 @@ O que guarda por clientId:
     MSPInfos), cada uma já em protobuf. Assim um update só reescreve a parte
     que mudou, e o getClientState só concatena as partes;
   - a última sequência (a "altura") e, por altura, o timestamp e quando ela
-    foi aceita (para o delay period).
+    foi aceita (para o delay period);
+  - o hash dos MSPConfigs em uso, que indexa um cache de identidades de
+    peers ja validadas (cadeia ate a CA e OUs). O cache e preenchido no
+    updateClient e deixa cada pacote conferir so assinaturas, politica e
+    escrita, sem reler o MSPConfig nem o certificado.
 A verificação criptográfica fica no FabricEndorsementVerifier, chamado por
 CALL.
 
@@ -91,6 +95,10 @@ contract FabricMSPClient is ILightClient, ILightClientErrors {
     mapping(string => StoredClientState) internal clientStates;
     mapping(string => uint64) internal latestSequences; // last_chaincode_header.sequence.value (0 = client não existe)
     mapping(string => mapping(uint128 => ConsensusMeta)) internal consensusStates;
+    // hash dos MSPConfigs em uso (_configsHash), 0 = sem cache
+    mapping(string => bytes32) internal mspConfigsHashes;
+    // identidades ja validadas, por keccak(hash dos MSPConfigs, keccak(identidade))
+    mapping(bytes32 => FabricEndorsementVerifier.CachedIdentity) internal identityCache;
 
     // onlyIBC: só o IBCHandler pode chamar as funções que criam o client.
     modifier onlyIBC() {
@@ -135,6 +143,7 @@ contract FabricMSPClient is ILightClient, ILightClientErrors {
         st.chaincodeHeader = ChaincodeHeader.encode(cs.last_chaincode_header);
         st.chaincodeInfo = ChaincodeInfo.encode(cs.last_chaincode_info);
         st.mspInfos = MSPInfos.encode(cs.last_msp_infos);
+        mspConfigsHashes[clientId] = _configsHash(cs.last_msp_infos);
         // o IBCHandler grava keccak(protoClientState) na criação e
         // keccak(getClientState) nas atualizações: os dois só coincidem se
         // a entrada já estiver na forma canônica do gogoproto
@@ -171,7 +180,6 @@ contract FabricMSPClient is ILightClient, ILightClientErrors {
         if (current == 0) revert LightClientClientStateNotFound(clientId);
         StoredClientState storage st = clientStates[clientId];
         ChaincodeInfo.Data memory ccInfo = _chaincodeInfo(st);
-        MSPInfos.Data memory mspInfos = _mspInfos(st);
 
         Header.Data memory header = Header.decode(protoHeader);
         if (!header.has_chaincode_header && !header.has_chaincode_info && !header.has_msp_headers) {
@@ -180,30 +188,35 @@ contract FabricMSPClient is ILightClient, ILightClientErrors {
 
         // VerifyClientMessage: tudo contra o estado ATUAL, antes de aplicar
         // qualquer parte do header - igual ao Go.
-        bytes[] memory configs = _mspConfigs(mspInfos);
         if (header.has_chaincode_header) {
             uint64 next = header.chaincode_header.sequence.value;
             if (current >= next) revert FabricMSPClientSequenceNotIncreasing(current, next);
-            bool ok = verifier.verifyEndorsedCommitment(
-                configs,
-                ccInfo.endorsement_policy,
-                _ccID(ccInfo),
+            bool ok = _verifyCommitment(
+                clientId,
+                st,
+                ccInfo,
                 header.chaincode_header.proof,
                 SEQUENCE_COMMITMENT_KEY,
                 Sequence.encode(header.chaincode_header.sequence)
             );
             if (!ok) revert FabricMSPClientSequenceCommitmentMismatch();
         }
-        if (header.has_chaincode_info) {
-            ChaincodeInfo.Data memory info = header.chaincode_info;
-            if (!info.has_proof) revert FabricMSPClientMissingProof();
-            verifier.verifyEndorsedMessage(
-                configs, ccInfo.ibc_policy, info.proof.identities, info.proof.signatures, _signBytes(info)
-            );
-        }
-        if (header.has_msp_headers) {
-            for (uint256 i = 0; i < header.msp_headers.headers.length; i++) {
-                _verifyMSPHeader(ccInfo, mspInfos, configs, header.msp_headers.headers[i]);
+        // so ChaincodeInfo e MSPHeaders precisam ler as MSPInfos aqui
+        MSPInfos.Data memory mspInfos;
+        if (header.has_chaincode_info || header.has_msp_headers) {
+            mspInfos = _mspInfos(st);
+            bytes[] memory configs = _mspConfigs(mspInfos);
+            if (header.has_chaincode_info) {
+                ChaincodeInfo.Data memory info = header.chaincode_info;
+                if (!info.has_proof) revert FabricMSPClientMissingProof();
+                verifier.verifyEndorsedMessage(
+                    configs, ccInfo.ibc_policy, info.proof.identities, info.proof.signatures, _signBytes(info)
+                );
+            }
+            if (header.has_msp_headers) {
+                for (uint256 i = 0; i < header.msp_headers.headers.length; i++) {
+                    _verifyMSPHeader(ccInfo, mspInfos, configs, header.msp_headers.headers[i]);
+                }
             }
         }
 
@@ -212,7 +225,10 @@ contract FabricMSPClient is ILightClient, ILightClientErrors {
             st.chaincodeInfo = ChaincodeInfo.encode(header.chaincode_info);
         }
         if (header.has_msp_headers) {
-            st.mspInfos = MSPInfos.encode(_applyMSPHeaders(mspInfos, header.msp_headers.headers));
+            MSPInfos.Data memory updated = _applyMSPHeaders(mspInfos, header.msp_headers.headers);
+            st.mspInfos = MSPInfos.encode(updated);
+            // MSPConfig novo, org nova ou congelada: o cache antigo deixa de valer
+            mspConfigsHashes[clientId] = _configsHash(updated);
         }
         heights = new Height.Data[](1);
         if (!header.has_chaincode_header) {
@@ -224,6 +240,36 @@ contract FabricMSPClient is ILightClient, ILightClientErrors {
         latestSequences[clientId] = newHeight.revision_height;
         _setConsensusState(clientId, newHeight, header.chaincode_header.sequence.timestamp);
         heights[0] = newHeight;
+        _cacheIdentities(clientId, st, header.chaincode_header.proof);
+    }
+
+    // _cacheIdentities guarda no cache as identidades que assinaram a prova
+    // do header e ainda nao estao nele, validadas contra os MSPConfigs ja
+    // atualizados. O verifier valida cada uma por completo e as invalidas nao
+    // entram. Se a validacao reverter (ex.: MSPConfig fora do recorte), o
+    // update segue sem cache e as verificacoes usam o caminho completo.
+    function _cacheIdentities(string calldata clientId, StoredClientState storage st, CommitmentProof.Data memory proof)
+        internal
+    {
+        bytes32 h = mspConfigsHashes[clientId];
+        uint256 n = proof.signatures.length;
+        if (h == 0 || proof.identities.length < n) return;
+        bytes[] memory identities = new bytes[](n);
+        bytes32[] memory keys = new bytes32[](n);
+        bool missing;
+        for (uint256 i = 0; i < n; i++) {
+            identities[i] = proof.identities[i];
+            keys[i] = _cacheKey(h, identities[i]);
+            if (identityCache[keys[i]].flags == 0) missing = true;
+        }
+        if (!missing) return;
+        try verifier.resolveIdentities(_mspConfigs(_mspInfos(st)), identities) returns (
+            FabricEndorsementVerifier.CachedIdentity[] memory res
+        ) {
+            for (uint256 i = 0; i < n; i++) {
+                if (res[i].flags != 0) identityCache[keys[i]] = res[i];
+            }
+        } catch {}
     }
 
     // _verifyMSPHeader confere um MSPHeader: a org não pode existir (CREATE) ou
@@ -337,15 +383,66 @@ contract FabricMSPClient is ILightClient, ILightClientErrors {
         if (Height.Data({revision_number: 0, revision_height: latest}).lt(height)) return false;
         if (!_delayPeriodPassed(clientId, height, delayTimePeriod, delayBlockPeriod)) return false;
         StoredClientState storage st = clientStates[clientId];
-        ChaincodeInfo.Data memory ccInfo = _chaincodeInfo(st);
-        return verifier.verifyEndorsedCommitment(
-            _mspConfigs(_mspInfos(st)),
-            ccInfo.endorsement_policy,
-            _ccID(ccInfo),
-            CommitmentProof.decode(proofBz),
-            fabricLedgerKey(path),
-            expectedValue
+        return _verifyCommitment(
+            clientId, st, _chaincodeInfo(st), CommitmentProof.decode(proofBz), fabricLedgerKey(path), expectedValue
         );
+    }
+
+    // _verifyCommitment e o verifyEndorsedCommitment contra o estado atual.
+    // Se todas as identidades que assinaram estao no cache dos MSPConfigs em
+    // uso, o verifier so confere deduplicacao, assinaturas, politica e
+    // escrita; senao valida tudo a partir dos MSPConfigs.
+    function _verifyCommitment(
+        string calldata clientId,
+        StoredClientState storage st,
+        ChaincodeInfo.Data memory ccInfo,
+        CommitmentProof.Data memory proof,
+        bytes memory key,
+        bytes memory value
+    ) internal view returns (bool) {
+        (bool hit, FabricEndorsementVerifier.CachedIdentity[] memory ids) =
+            _cachedIdentities(mspConfigsHashes[clientId], proof);
+        if (hit) {
+            return verifier.verifyEndorsedCommitmentCached(
+                ccInfo.endorsement_policy, _ccID(ccInfo), proof, ids, key, value
+            );
+        }
+        return verifier.verifyEndorsedCommitment(
+            _mspConfigs(_mspInfos(st)), ccInfo.endorsement_policy, _ccID(ccInfo), proof, key, value
+        );
+    }
+
+    // _cachedIdentities devolve do cache as identidades das assinaturas da
+    // prova; hit so se houver assinatura e todas estiverem no cache.
+    function _cachedIdentities(bytes32 configsHash, CommitmentProof.Data memory proof)
+        internal
+        view
+        returns (bool, FabricEndorsementVerifier.CachedIdentity[] memory out)
+    {
+        uint256 n = proof.signatures.length;
+        if (configsHash == 0 || n == 0 || proof.identities.length < n) return (false, out);
+        out = new FabricEndorsementVerifier.CachedIdentity[](n);
+        for (uint256 i = 0; i < n; i++) {
+            out[i] = identityCache[_cacheKey(configsHash, proof.identities[i])];
+            if (out[i].flags == 0) return (false, out);
+        }
+        return (true, out);
+    }
+
+    // _cacheKey e a chave do cache: hash dos MSPConfigs e hash da identidade.
+    function _cacheKey(bytes32 configsHash, bytes memory identity) internal pure returns (bytes32) {
+        return keccak256(abi.encode(configsHash, keccak256(identity)));
+    }
+
+    // _configsHash e o hash dos MSPConfigs em uso (os de _mspConfigs). Da 0
+    // (sem cache) se alguma org nao congelada estiver sem config: ai
+    // _mspConfigs reverte e toda verificacao tem que passar por ele.
+    function _configsHash(MSPInfos.Data memory mspInfos) internal pure returns (bytes32) {
+        MSPInfo.Data[] memory infos = mspInfos.infos;
+        for (uint256 i = 0; i < infos.length; i++) {
+            if (!infos[i].freezed && infos[i].config.length == 0) return 0;
+        }
+        return keccak256(abi.encode(_mspConfigs(mspInfos)));
     }
 
     // fabricLedgerKey é o fabricLedgerKey do Go: hex minúsculo de "s/k:ibc/" +

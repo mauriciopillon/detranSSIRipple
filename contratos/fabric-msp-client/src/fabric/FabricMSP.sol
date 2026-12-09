@@ -297,10 +297,54 @@ library FabricMSP {
         }
     }
 
-    // _toIdentity valida uma assinatura: org conhecida, chave P-256, cadeia até
-    // exatamente uma CA raiz, identidade ainda não vista e assinatura correta.
-    // A identidade é o hash do TBS, que não muda se a assinatura da CA for
+    // Resolved e uma identidade validada sem olhar assinatura: a org, a chave
+    // de deduplicacao, a chave publica e o indice do MSP da org. So depende
+    // dos MSPConfigs e dos bytes da identidade (a cadeia e conferida em
+    // NotBefore + 1, nao no relogio), entao pode ser guardada.
+    struct Resolved {
+        Identity id;
+        bytes32 key;
+        uint256 pubX;
+        uint256 pubY;
+        uint256 mspIndex;
+    }
+
+    // resolveIdentity valida uma identidade: org conhecida, chave P-256 e
+    // cadeia ate exatamente uma CA raiz; e classifica pelos OUs. A chave de
+    // deduplicacao e o hash do TBS, que nao muda se a assinatura da CA for
     // "maleada" (S alto ou baixo).
+    function resolveIdentity(MSP[] memory msps, bytes memory serialized)
+        internal
+        view
+        returns (bool ok, Resolved memory r)
+    {
+        (bytes memory mspid, bytes memory idBytes) = _decodeSerializedIdentity(serialized);
+        r.id.mspHash = keccak256(mspid);
+        bool found;
+        (found, r.mspIndex) = _findMSP(msps, r.id.mspHash);
+        if (!found) return (false, r); // MSPManager: "MSP x is unknown"
+        MSP memory m = msps[r.mspIndex];
+
+        FabricX509.Cert memory cert = FabricX509.parse(FabricX509.pemToDer(idBytes));
+        if (!cert.keyIsP256) return (false, r); // KeyImport: só P-256 neste recorte
+
+        // newIdentity → sanitizeCert → getUniqueValidationChain
+        (bool chainOk, uint256 ri) = _uniqueRoot(m, cert);
+        if (!chainOk) return (false, r);
+
+        // Id do Fabric = hash do cert; aqui o hash do TBS, que não muda
+        // com a normalização low-S da assinatura da CA (sanitizeCert) -
+        // senão o mesmo peer com a assinatura da CA "maleada" contaria
+        // como duas identidades.
+        r.key = keccak256(abi.encodePacked(r.id.mspHash, cert.tbsHash));
+        r.pubX = cert.pubX;
+        r.pubY = cert.pubY;
+        _classify(m, cert, m.roots[ri], r.id);
+        return (true, r);
+    }
+
+    // _toIdentity valida uma assinatura: identidade valida (resolveIdentity),
+    // ainda nao vista e assinatura correta.
     function _toIdentity(
         MSP[] memory msps,
         bytes memory serialized,
@@ -309,32 +353,14 @@ library FabricMSP {
         bytes32[] memory seen,
         uint256 nSeen
     ) private view returns (bool ok, Identity memory id, bytes32 key) {
-        (bytes memory mspid, bytes memory idBytes) = _decodeSerializedIdentity(serialized);
-        id.mspHash = keccak256(mspid);
-        (bool found, uint256 mi) = _findMSP(msps, id.mspHash);
-        if (!found) return (false, id, 0); // MSPManager: "MSP x is unknown"
-        MSP memory m = msps[mi];
-
-        FabricX509.Cert memory cert = FabricX509.parse(FabricX509.pemToDer(idBytes));
-        if (!cert.keyIsP256) return (false, id, 0); // KeyImport: só P-256 neste recorte
-
-        // newIdentity → sanitizeCert → getUniqueValidationChain
-        (bool chainOk, uint256 ri) = _uniqueRoot(m, cert);
-        if (!chainOk) return (false, id, 0);
-
-        // Id do Fabric = hash do cert; aqui o hash do TBS, que não muda
-        // com a normalização low-S da assinatura da CA (sanitizeCert) -
-        // senão o mesmo peer com a assinatura da CA "maleada" contaria
-        // como duas identidades.
-        key = keccak256(abi.encodePacked(id.mspHash, cert.tbsHash));
+        Resolved memory r;
+        (ok, r) = resolveIdentity(msps, serialized);
+        if (!ok) return (false, r.id, 0);
         for (uint256 j = 0; j < nSeen; j++) {
-            if (seen[j] == key) return (false, id, 0);
+            if (seen[j] == r.key) return (false, r.id, 0);
         }
-
-        if (!verifySignature(cert, data, signature)) return (false, id, 0);
-
-        _classify(m, cert, m.roots[ri], id);
-        return (true, id, key);
+        if (!verifySignature(r.pubX, r.pubY, data, signature)) return (false, r.id, 0);
+        return (true, r.id, r.key);
     }
 
     // _decodeSerializedIdentity lê a SerializedIdentity: o MSP ID e o
@@ -400,14 +426,14 @@ library FabricMSP {
 
     // verifySignature confere uma assinatura ECDSA P-256 sobre SHA-256(data),
     // em DER; S alto é recusado, como no bccsp.
-    function verifySignature(FabricX509.Cert memory cert, bytes memory data, bytes memory signature)
+    function verifySignature(uint256 pubX, uint256 pubY, bytes memory data, bytes memory signature)
         internal
         view
         returns (bool)
     {
         (bool ok, uint256 r, uint256 s) = FabricX509.parseEcdsaSig(signature, 0, signature.length);
         if (!ok) return false;
-        return P256.verify(sha256(data), bytes32(r), bytes32(s), bytes32(cert.pubX), bytes32(cert.pubY));
+        return P256.verify(sha256(data), bytes32(r), bytes32(s), bytes32(pubX), bytes32(pubY));
     }
 
     // _classify marca se a identidade é admin listado, se é válida (não pode
