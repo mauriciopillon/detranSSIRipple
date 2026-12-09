@@ -18,6 +18,8 @@ import (
 	"github.com/hyperledger/fabric-chaincode-go/v2/shim"
 	"github.com/hyperledger/fabric-contract-api-go/v2/contractapi"
 	"github.com/hyperledger/fabric-protos-go-apiv2/peer"
+	"github.com/rianvalcanaia/cc_ibc/internal/fabricstore"
+	"github.com/rianvalcanaia/cc_ibc/internal/ibcadapter"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -112,10 +114,13 @@ func (s *SmartContract) SendPackets(ctx contractapi.TransactionContextInterface,
 }
 
 // QueryAck devolve, em JSON, o estado do pacote (PENDENTE, ACK ou TIMEOUT) e,
-// em ACK, os bytes do ack em base64.
+// em ACK, os bytes do ack em base64. Le so o AckStore, sem montar o keeper: o
+// newKeeper le a sequencia do Fabric, e quem consulta o ack (o
+// ConcluirTransferencia) entraria em conflito MVCC com o AdvanceSequence dos
+// relayers no mesmo bloco.
 func (s *SmartContract) QueryAck(ctx contractapi.TransactionContextInterface, porta, canal string, sequencia uint64) (string, error) {
-	k, _ := newKeeper(ctx.GetStub())
-	reg, found, err := k.Acks.Get(porta, canal, sequencia)
+	acks := ibcadapter.NewAckStore(fabricstore.NewFabricDB(ctx.GetStub()))
+	reg, found, err := acks.Get(porta, canal, sequencia)
 	if err != nil {
 		return "", err
 	}
