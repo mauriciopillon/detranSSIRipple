@@ -146,9 +146,9 @@ p95 e p99 das transações com sucesso.
 | `provas`, `solicitar` | `fluxo` | Provas das duas carteiras; `SolicitarTransferencia` até o commit |
 | `ler_pedido` | `fluxo` | Consulta do pedido antes da VP |
 | `vp` | `fluxo` | VP do pagamento assinada pela carteira do comprador |
-| `fila_pagamento`, `enviar` | `fluxo` | Espera da fila do canal de pagamento; `EnviarPagamento` até o commit |
+| `fila_pagamento`, `enviar` | `fluxo` | Espera da fila do canal de pagamento; `EnviarPagamentos` (VPs que chegam juntas, em lote; tamanho em `lote_enviar`) até o commit |
 | `ack_pagamento` | `fluxo` | Do commit do envio até o ack da XRPLEVM no Fabric |
-| `fila_emissao`, `registrar` | `emissao`, `fluxo` | Espera da fila do canal de emissão; `RegistrarPagamento` (envia o pedido de emissão) |
+| `fila_emissao`, `registrar` | `emissao`, `fluxo` | Espera da fila do canal de emissão; `RegistrarPagamentos` (envia os pedidos de emissão, em lote; tamanho em `lote_registrar`) |
 | `emissao` | `emissao`, `fluxo` | Até o ack do `DetranEmissor` no Fabric: CRLV emitida |
 | `concluir` | `emissao`, `fluxo` | `ConcluirTransferencia` até `CONCLUIDO` |
 | `sistema` | `fluxo` | `total` sem `provas` e `vp` (tempo do cliente na carteira) |
@@ -156,7 +156,7 @@ p95 e p99 das transações com sucesso.
 Provas AnonCreds e assinatura da VP são tempo do cliente na carteira e ficam fora da medida do sistema:
 no `authnz` elas são geradas antes da rodada, e no `fluxo` o `sistema` desconta as duas do `total`.
 
-Os envios de pacote (`EnviarPagamento`, `RegistrarPagamento`) passam um de cada vez por
+Os envios de pacote (`EnviarPagamentos`, `RegistrarPagamentos`) passam um lote de cada vez por
 canal (`.runtime/fabric-send-channel-N.lock/`); a espera fica em `fila_*`. A chegada dos
 acks é observada pelos eventos `AckRecebido`/`PacoteTimeout` do `cc_ibc`.
 
