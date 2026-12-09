@@ -23,6 +23,10 @@ services:
       RELAY_OTIMIZAR_QTD: ${RELAY_OTIMIZAR_QTD:-1}
       RELAY_LOG: ${RELAY_LOG:-summary}
       RELAY_HEARTBEAT: ${RELAY_HEARTBEAT:-12}
+      # lotes do Multicall3 na Besu com gas limit fixo por Msg, sem o
+      # eth_estimateGas (que executa o lote inteiro de novo); um RecvPacket
+      # do Fabric custa ~2,5 M; 0 volta a estimar sempre
+      RELAY_ETH_GAS_POR_MSG: ${RELAY_ETH_GAS_POR_MSG:-3700000}
     volumes:
       - ${PROJETO}/relayer/home:${PROJETO}/relayer/home
       - ${PROJETO}/fabric/artifacts:${PROJETO}/fabric/artifacts:ro
