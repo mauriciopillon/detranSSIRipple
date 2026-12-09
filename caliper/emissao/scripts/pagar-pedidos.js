@@ -36,8 +36,16 @@ function emFila(tarefa) {
 
 // Situacao de um par com pedido: pago (ack success), pagando (ack pendente) ou
 // usado (pedido fora de AGUARDANDO_PAGAMENTO, sem pagamento ou nao pago).
+// Pedido inexistente tambem e usado: o pares.json fica no clone entre redes e
+// pode guardar pedidos de uma rede anterior (preparacao interrompida).
 async function situacao(transferencia, ibc, pedidoID) {
-  const pedido = await avaliar(transferencia, 'ConsultarPedido', [pedidoID]);
+  let pedido;
+  try {
+    pedido = await avaliar(transferencia, 'ConsultarPedido', [pedidoID]);
+  } catch (erro) {
+    if (motivoErro(erro) === 'PEDIDO_NAO_ENCONTRADO') return 'usado';
+    throw erro;
+  }
   if (pedido.estado !== 'AGUARDANDO_PAGAMENTO' || !pedido.seqPagamento) return 'usado';
   const pagamento = await avaliar(ibc, 'ConsultarPagamento', [pedido.idPagamento]);
   if (pagamento.estado === 'PENDENTE') return 'pagando';
