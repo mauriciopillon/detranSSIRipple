@@ -47,93 +47,83 @@ async function abrirContexto(workspace, config) {
 
 // Funcoes que enviam pacote IBC: um envio por canal de cada vez (a sequencia
 // do canal entraria em conflito MVCC), como no cenario pagamento.
-// O SendPacket tambem le o clientState da contraparte, que o UpdateClient do
+// O envio tambem le o clientState da contraparte, que o UpdateClient do
 // relayer grava; com o relayer no mesmo bloco o commit vem MVCC_READ_CONFLICT.
 // Endossa de novo ate TENTATIVAS_ENVIO vezes; registro.repeticoes_<fase>
 // conta as repeticoes.
 const TENTATIVAS_ENVIO = 3;
 
-async function enviarPeloCanal(ctx, canal, fila, fase, funcao, argumentos, registro) {
-  const envio = await medir(registro, `fila_${fila}`, () => adquirirEnvio(ctx.workspace,
-    { run: ctx.runId, worker: ctx.worker, canal }, ctx.config.filaTimeoutMs));
-  try {
-    return await medir(registro, fase, async () => {
-      for (let tentativa = 1; ; tentativa += 1) {
-        try {
-          return await submeter(ctx.contrato, funcao, argumentos);
-        } catch (erro) {
-          if (tentativa >= TENTATIVAS_ENVIO || !conflitoMvcc(erro)) throw erro;
-          registro[`repeticoes_${fase}`] = tentativa;
-        }
-      }
-    });
-  } finally {
-    envio.liberar();
-  }
-}
+// Envios em lote, por worker: o envio pelo canal e um por vez (adquirirEnvio),
+// e os itens que chegam enquanto o worker espera o canal ou envia o lote
+// anterior saem juntos na proxima chamada (os pacotes num envio so ao cc_ibc).
+// registro.fila_<fila>_ms vai da chegada ate o canal livre; <fase>_ms e o envio
+// do lote, e lote_<fase> o tamanho dele. Cada item recebe o seu resultado, na
+// ordem da lista devolvida pelo chaincode.
+const MAX_LOTE = 64;
 
-// Registro do pagamento em lote, por worker: o envio pelo canal da emissao e
-// um por vez (adquirirEnvio), e os pedidos que chegam enquanto o worker espera
-// o canal ou envia o lote anterior saem juntos no proximo RegistrarPagamentos
-// (os pedidos de emissao num envio so ao cc_ibc). registro.fila_emissao_ms vai
-// da chegada ate o canal livre; registrar_ms e o envio do lote, e
-// lote_registrar o tamanho dele.
-const MAX_LOTE_REGISTRO = 64;
+const LOTES = {
+  // RegistrarPagamentos (ids dos pedidos): pedidos de emissao pelo canal da emissao
+  registrar: { fila: 'emissao', canal: 'canalEmissao', funcao: 'RegistrarPagamentos' },
+  // EnviarPagamentos ({pedidoID, vp}): VPs pelo canal do pagamento
+  enviar: { fila: 'pagamento', canal: 'canalPagamento', funcao: 'EnviarPagamentos' },
+};
 
-function registrarEmLote(ctx, pedidoID, registro) {
-  if (!ctx.loteRegistro) ctx.loteRegistro = { pendentes: [], ativo: false };
-  const lote = ctx.loteRegistro;
+function emLote(ctx, fase, valor, registro) {
+  if (!ctx.lotes) ctx.lotes = {};
+  if (!ctx.lotes[fase]) ctx.lotes[fase] = { pendentes: [], ativo: false };
+  const lote = ctx.lotes[fase];
   return new Promise((resolve, reject) => {
-    lote.pendentes.push({ pedidoID, registro, resolve, reject, chegada: performance.now() });
-    if (!lote.ativo) drenarRegistros(ctx, lote);
+    lote.pendentes.push({ valor, registro, resolve, reject, chegada: performance.now() });
+    if (!lote.ativo) drenar(ctx, fase, lote);
   });
 }
 
-async function drenarRegistros(ctx, lote) {
+async function drenar(ctx, fase, lote) {
+  const tipo = LOTES[fase];
+  const canal = ctx.processo[tipo.canal];
   lote.ativo = true;
-  const { canalEmissao } = ctx.processo;
   try {
     while (lote.pendentes.length > 0) {
       let envio;
       try {
-        envio = await adquirirEnvio(ctx.workspace, { run: ctx.runId, worker: ctx.worker, canal: canalEmissao },
+        envio = await adquirirEnvio(ctx.workspace, { run: ctx.runId, worker: ctx.worker, canal },
           ctx.config.filaTimeoutMs);
       } catch (erro) {
-        erro.fase = 'fila_emissao';
+        erro.fase = `fila_${tipo.fila}`;
         for (const item of lote.pendentes.splice(0)) {
-          item.registro.fila_emissao_ms = performance.now() - item.chegada;
+          item.registro[`fila_${tipo.fila}_ms`] = performance.now() - item.chegada;
           item.reject(erro);
         }
         continue;
       }
-      const itens = lote.pendentes.splice(0, MAX_LOTE_REGISTRO);
+      const itens = lote.pendentes.splice(0, MAX_LOTE);
       const inicio = performance.now();
       for (const item of itens) {
-        item.registro.fila_emissao_ms = inicio - item.chegada;
-        item.registro.lote_registrar = itens.length;
+        item.registro[`fila_${tipo.fila}_ms`] = inicio - item.chegada;
+        item.registro[`lote_${fase}`] = itens.length;
       }
       try {
-        const ids = JSON.stringify(itens.map((item) => item.pedidoID));
+        const argumento = JSON.stringify(itens.map((item) => item.valor));
         let resposta;
         for (let tentativa = 1; ; tentativa += 1) {
           try {
-            resposta = await submeter(ctx.contrato, 'RegistrarPagamentos', [ids]);
+            resposta = await submeter(ctx.contrato, tipo.funcao, [argumento]);
             break;
           } catch (erro) {
             if (tentativa >= TENTATIVAS_ENVIO || !conflitoMvcc(erro)) throw erro;
-            for (const item of itens) item.registro.repeticoes_registrar = tentativa;
+            for (const item of itens) item.registro[`repeticoes_${fase}`] = tentativa;
           }
         }
         const resultados = JSON.parse(Buffer.from(resposta).toString('utf8'));
         const fim = performance.now();
         itens.forEach((item, i) => {
-          item.registro.registrar_ms = fim - inicio;
+          item.registro[`${fase}_ms`] = fim - inicio;
           item.resolve(resultados[i]);
         });
       } catch (erro) {
-        erro.fase = 'registrar';
+        erro.fase = fase;
         for (const item of itens) {
-          item.registro.registrar_ms = performance.now() - inicio;
+          item.registro[`${fase}_ms`] = performance.now() - inicio;
           item.reject(erro);
         }
       } finally {
@@ -143,6 +133,13 @@ async function drenarRegistros(ctx, lote) {
   } finally {
     lote.ativo = false;
   }
+}
+
+// so o codigo do erro do chaincode (antes dos dois pontos), nunca a mensagem
+function falhaDoChaincode(mensagem, fase) {
+  const erro = falha(/^([A-Z][A-Z_]+):/.exec(mensagem)?.[1] || 'DESCONHECIDO');
+  erro.fase = fase;
+  return erro;
 }
 
 // Grava tambem a sequencia e os horarios absolutos (ms Unix) do commit do envio
@@ -185,7 +182,8 @@ async function autorizar(ctx, par, registro) {
   return Buffer.from(resposta).toString('utf8');
 }
 
-// Pagamento: VP assinada pela carteira do comprador, EnviarPagamento e ack da XRPLEVM.
+// Pagamento: VP assinada pela carteira do comprador, EnviarPagamentos (em lote) e
+// ack da XRPLEVM.
 // vp_ms e so a assinatura na carteira; a leitura do pedido conta como sistema.
 async function pagar(ctx, par, pedidoID, registro) {
   const pedido = await medir(registro, 'ler_pedido', () => lerPedido(ctx, pedidoID));
@@ -194,10 +192,9 @@ async function pagar(ctx, par, pedidoID, registro) {
     return pago.vp;
   });
   const { portaPagamento, canalPagamento } = ctx.processo;
-  await enviarPeloCanal(ctx, canalPagamento, 'pagamento', 'enviar', 'EnviarPagamento',
-    [pedidoID, JSON.stringify(vp)], registro);
-  const { seqPagamento } = await lerPedido(ctx, pedidoID);
-  await esperarAck(ctx, 'ack_pagamento', portaPagamento, canalPagamento, seqPagamento, registro);
+  const envio = await emLote(ctx, 'enviar', { pedidoID, vp: JSON.stringify(vp) }, registro);
+  if (envio.erro) throw falhaDoChaincode(envio.erro, 'enviar');
+  await esperarAck(ctx, 'ack_pagamento', portaPagamento, canalPagamento, envio.sequencia, registro);
 }
 
 // Execucao, como a escuta do front: RegistrarPagamento (em lote; envia o
@@ -206,12 +203,10 @@ async function pagar(ctx, par, pedidoID, registro) {
 // ReenviarEmissao).
 async function executar(ctx, pedidoID, registro) {
   const { portaEmissao, canalEmissao } = ctx.processo;
-  const resposta = await registrarEmLote(ctx, pedidoID, registro);
-  if (resposta.erro || !resposta.pago) {
-    // so o codigo do erro (antes dos dois pontos), nunca a mensagem
-    const codigo = resposta.erro ? (/^([A-Z][A-Z_]+):/.exec(resposta.erro)?.[1] || 'DESCONHECIDO')
-      : `PAGAMENTO_${resposta.status}`;
-    const erro = falha(codigo);
+  const resposta = await emLote(ctx, 'registrar', pedidoID, registro);
+  if (resposta.erro) throw falhaDoChaincode(resposta.erro, 'registrar');
+  if (!resposta.pago) {
+    const erro = falha(`PAGAMENTO_${resposta.status}`);
     erro.fase = 'registrar';
     throw erro;
   }
