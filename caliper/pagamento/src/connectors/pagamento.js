@@ -117,6 +117,8 @@ class PagamentoConnector extends ConnectorBase {
       envio.liberar();
       envio = null;
       if (this.metrics.fabricCommitLatency) registro.commit_fabric_ms = this.now() - inicioEnvio;
+      // horarios absolutos (ms Unix) para casar com os logs dos relayers
+      registro.commit_em = Date.now();
       fase = 'ack';
       const final = await acompanhar(pagamento, this.config, {
         now: this.now,
@@ -128,10 +130,14 @@ class PagamentoConnector extends ConnectorBase {
       if (this.metrics.ackQueryCount) registro.consultas = final.consultas;
       if (this.metrics.gasUsed) registro.gas_used = final.consulta?.resultado?.gas_used;
       registro.entrega = final.consulta?.estado;
+      registro.sequencia = final.consulta?.sequencia;
       if (final.status !== 'prazo_local') {
         liberar(this.workspace, pagamento.sender);
         reservado = false;
-        if (this.metrics.ackLatency) registro.ate_ack_ms = this.now() - inicioEnvio;
+        if (this.metrics.ackLatency) {
+          registro.ate_ack_ms = this.now() - inicioEnvio;
+          registro.ack_em = Date.now();
+        }
         status.SetVerification(true);
       } else {
         this.bloqueado = true;

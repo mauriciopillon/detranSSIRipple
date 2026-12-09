@@ -2,8 +2,9 @@
 # Teste do channel da emissao com o DetranEmissor, com pacotes SolicitaEmissaoCRLV
 # enviados direto pelo cc_ibc:
 #   1. solicitacao valida -> PENDENTE no contrato e sem ack (ack adiado), mesmo
-#      depois de um relay-acknowledgements; confirmarEmissao feito a mao com a
-#      conta do Detran -> o relayer leva o ack escrito nessa transacao posterior
+#      depois de um relay-acknowledgements; confirmacao feita a mao com a
+#      conta do Detran (confirmarEmissaoSemRevogar: o teste nao revoga CRLV
+#      real) -> o relayer leva o ack escrito nessa transacao posterior
 #      ao cc_ibc (ACK + AckRecebido)
 #   2. CredDef desconhecida -> aceita mesmo assim (pago: sem recusa por regra
 #      de negocio; DIDs e CredDef sao conferidos na AuthN/Z), confirmada a mao
@@ -77,10 +78,10 @@ situacao() {
 	cast call "$EMISSOR" 'situacao(string)(uint8)' "$1" --rpc-url "$INDY_RPC"
 }
 
-# confirmarEmissao com a conta do Detran (a indy_besu cobra gas 0 e a conta nao
-# tem saldo)
+# confirmacao com a conta do Detran (a indy_besu cobra gas 0 e a conta nao tem
+# saldo), sem revogacao: as CRLVs dos pacotes deste teste nao existem
 confirmar() {
-	cast send "$EMISSOR" 'confirmarEmissao(string,string)' "$1" "$2" \
+	cast send "$EMISSOR" 'confirmarEmissaoSemRevogar(string,string)' "$1" "$2" \
 		--private-key "$DETRAN_PRIVATE_KEY" --legacy --gas-price 0 --rpc-url "$INDY_RPC" >>"$LOG" 2>&1
 }
 

@@ -15,6 +15,13 @@ endosso (política, chaincode e escrita K = V), nunca o commit; por isso as
 provas de estado não precisam ir para o ledger. Gravá-las regravava as chaves
 lidas (ex.: o ClientState, lido a cada ciclo do relayer) e derrubava as
 transações dos chaincodes com MVCC_READ_CONFLICT.
+
+O submit refaz o endosso e o envio quando a transacao e invalidada por
+MVCC_READ_CONFLICT: toda transacao do cc_ibc le a sequencia do Fabric
+(fabric-msp/sequence), que o AdvanceSequence de outro relayer pode gravar no
+mesmo bloco. A transacao invalidada nao grava nada, entao refazer e o mesmo
+que enviar pela primeira vez; sem isso o yui-relayer so tenta no ciclo
+seguinte e as Msgs que vinham depois esperam um ciclo inteiro.
 */
 package fabric
 
@@ -24,6 +31,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/hyperledger-labs/yui-relayer/log"
 	"github.com/hyperledger/fabric-gateway/pkg/client"
 	"github.com/hyperledger/fabric-gateway/pkg/identity"
 	"github.com/hyperledger/fabric-protos-go-apiv2/common"
@@ -137,28 +145,46 @@ func (g *gatewayConn) endorse(name string, args ...string) (*endorsedResult, err
 	return result, err
 }
 
-// submit envia uma transação completa e espera o commit. Antes do Submit
-// guarda o endosso (extractCommitmentProof), para montar a prova depois.
-// Devolve o id da transação, o retorno do chaincode e os dados do endosso.
+// tentativas de uma transacao invalidada por MVCC_READ_CONFLICT
+const tentativasMVCC = 3
+
+// submit envia uma transacao completa e espera o commit, com nova tentativa
+// (endosso novo) em MVCC_READ_CONFLICT. Devolve o id da transacao, o retorno
+// do chaincode e os dados do endosso.
 func (g *gatewayConn) submit(name string, args ...string) (*endorsedResult, error) {
+	for tentativa := 1; ; tentativa++ {
+		result, codigo, err := g.submitUmaVez(name, args...)
+		if err == nil || codigo != peer.TxValidationCode_MVCC_READ_CONFLICT || tentativa == tentativasMVCC {
+			return result, err
+		}
+		log.GetLogger().WithModule("fabric.gateway").Warn(fmt.Sprintf(
+			"fabric: %s invalidada por MVCC_READ_CONFLICT, nova tentativa (%d de %d)",
+			name, tentativa+1, tentativasMVCC))
+	}
+}
+
+// submitUmaVez endossa, envia e espera o commit de uma transacao. Antes do
+// Submit guarda o endosso (extractCommitmentProof), para montar a prova
+// depois. Se a transacao foi invalidada, devolve tambem o codigo de validacao.
+func (g *gatewayConn) submitUmaVez(name string, args ...string) (*endorsedResult, peer.TxValidationCode, error) {
 	transaction, result, err := g.endorseTransaction(name, args...)
 	if err != nil {
-		return nil, err
+		return nil, peer.TxValidationCode_VALID, err
 	}
 
 	commit, err := transaction.Submit()
 	if err != nil {
-		return nil, fmt.Errorf("fabric: submit failed: %w", err)
+		return nil, peer.TxValidationCode_VALID, fmt.Errorf("fabric: submit failed: %w", err)
 	}
 
 	status, err := commit.Status()
 	if err != nil {
-		return nil, fmt.Errorf("fabric: commit status failed: %w", err)
+		return nil, peer.TxValidationCode_VALID, fmt.Errorf("fabric: commit status failed: %w", err)
 	}
 	if !status.Successful {
-		return nil, fmt.Errorf("fabric: transaction %s failed to commit, code %v", transaction.TransactionID(), status.Code)
+		return nil, status.Code, fmt.Errorf("fabric: transaction %s failed to commit, code %v", transaction.TransactionID(), status.Code)
 	}
-	return result, nil
+	return result, peer.TxValidationCode_VALID, nil
 }
 
 // endorseTransaction faz Propose -> Endorse e tira o endosso da transação

@@ -24,25 +24,26 @@ sequenceDiagram
     rect rgb(219, 229, 241)
     Note over ven,evm: AuthN/Z <br/> Dados necessários já estão registrados na Indy-Besu
         comp->>front: solicita transferência <br/> (placa, valor, contas XRPL)
-        front->>svc: emite os pedidos de prova (nonce novo)
+        front->>svc: emite os pedidos de prova <br/> (papel, placa, nonce novo)
         front->>ven: pedido de prova <br/> (CNH e CRLV da placa)
-        ven-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
-        front->>comp: pedido de prova (CNH)
-        comp-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
-        front->>fab: SolicitarTransferencia (cc_transferencia) <br/> (placa, ANONCREDS, provas, valor)
+        ven-->>front: prova AnonCreds (a VP) <br/> + pedido (papel, placa, nonce) assinado com a chave do DID
+        front->>comp: pedido de prova <br/> (CNH, para a placa)
+        comp-->>front: prova AnonCreds (a VP) <br/> + pedido (papel, placa, nonce) assinado com a chave do DID
         loop para cada prova
-            fab->>svc: POST /verificar (prova, nonce assinado)
+            front->>svc: POST /verificar (prova, pedido assinado)
             svc->>indy: resolveSchema(schemaId) (Registros)
             indy-->>svc: resultado
             svc->>indy: resolveCredentialDefinition(credDefId) (Registros)
             indy-->>svc: resultado
             svc->>indy: resolveRevocationRegistryDefinition(revRegId) <br/> + resolveRevocationRegistryStatusList(revRegId) (Registros)
             indy-->>svc: resultado
-            svc->>svc: verifica a VP, o nonce (novo e não usado) <br/> e a assinatura do nonce <br/> (endereço recuperado = DID revelado)
-            svc-->>fab: 200, resultado (titular, placa, CredDefs)
+            svc->>svc: verifica a VP, o nonce (novo e não usado) <br/> e a assinatura do pedido <br/> (endereço recuperado = DID revelado)
+            svc-->>front: 200, veredito + atestado assinado (Ed25519) <br/> (papel, placa, nonce, titular, CredDefs, validade de 120 s)
         end
+        front->>fab: SolicitarTransferencia (cc_transferencia) <br/> (placa, ANONCREDS, atestados, valor)
+        fab->>fab: confere a assinatura (chaveServico da Config), <br/> papel, placa, validade e nonce não usado
         fab->>fab: reserva o veículo (cc_veiculo)
-        Note over front,fab: Se o resultado for positivo, a transferência segue. <br/> Senão, retorna um erro de autenticação.
+        Note over front,fab: Prova recusada pelo serviço: sem atestado, nada vai ao Fabric. <br/> Atestado inválido, vencido ou reutilizado: o cc_transferencia recusa.
         fab-->>front: pedido AGUARDANDO_PAGAMENTO
         front-->>comp: pedido criado
     end
@@ -64,17 +65,18 @@ sequenceDiagram
         fab->>fab: confere o ack, grava o hash do pagamento <br/> e pedido AGUARDANDO_CRLV (cc_transferencia) <br/> (se rejeitado, continua AGUARDANDO_PAGAMENTO)
         fab->>indy: pacote IBC (cc_ibc → DetranEmissor) <br/> (SolicitaEmissaoCRLV: id_pedido, placa, DIDs)
         indy->>indy: guarda como PENDENTE e adia o ack (DetranEmissor)
-        indy-->>ora: evento EmissaoSolicitada (DetranEmissor)
+        indy-->>ora: evento EmissaoSolicitada (DetranEmissor), lido a cada 250 ms
         ora->>ora: põe o pedido na fila <br/> (cada pedido tem as suas tentativas)
 
-        loop até emitir (idempotente pelo id_pedido, espera 3s, 6s, 12s... até 60s)
+        loop até confirmar (idempotente pelo id_pedido, espera 3s, 6s, 12s... até 60s)
             ora->>indy: situacao(id_pedido) ainda PENDENTE? (DetranEmissor)
-            ora->>indy: revoga a CRLV anterior, se ainda não revogada (Registros)
-            ora->>comp: emite a nova CRLV, se ainda não emitida <br/> (did_titular = comprador)
+            ora->>ora: reserva o índice da nova CRLV ao comprador <br/> e assina com o DID do Detran a entrada que revoga a anterior
+            ora->>indy: confirmarEmissao(id_pedido, id da nova CRLV, revogação assinada) (DetranEmissor)
+            indy->>indy: publica a revogação (o registro confere a assinatura do DID) <br/> e grava o ack na mesma transação
         end
-        Note over indy,ora: falha ou impedimento (ex.: carteira do comprador faltando): <br/> tenta de novo e grava AVISO ao Detran no log, nunca recusa
+        Note over indy,ora: falha ou impedimento (ex.: carteira do comprador faltando): <br/> tenta de novo e grava AVISO ao Detran no log, nunca recusa <br/> revogação recusada desfaz a transação inteira (sem ack)
 
-        ora->>indy: confirmarEmissao(id_pedido, id da nova CRLV) (DetranEmissor)
+        ora->>comp: entrega a nova CRLV, só depois da transação confirmada <br/> (did_titular = comprador)
         indy->>fab: ack IBC (DetranEmissor → cc_ibc) <br/> {ok, id da nova CRLV}
         fab-->>front: evento AckRecebido (cc_ibc)
         front->>fab: ConcluirTransferencia (cc_transferencia) <br/> (id_pedido)

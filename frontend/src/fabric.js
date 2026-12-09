@@ -7,7 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const grpc = require('@grpc/grpc-js');
-const { connect, signers } = require('@hyperledger/fabric-gateway');
+const { connect, signers, CommitError, StatusCode } = require('@hyperledger/fabric-gateway');
 const { fabric } = require('./config');
 
 let gateway = null;
@@ -55,11 +55,27 @@ function mensagemDoErro(err) {
   return err.message;
 }
 
+// Commit invalido por MVCC_READ_CONFLICT (ex.: o SendPacket le o clientState
+// que o UpdateClient do relayer grava no mesmo bloco): a tx nao teve efeito e
+// e endossada de novo, ate TENTATIVAS_SUBMIT vezes.
+const TENTATIVAS_SUBMIT = 3;
+
+async function submeter(c, funcao, args) {
+  for (let tentativa = 1; ; tentativa += 1) {
+    try {
+      return await c.submitTransaction(funcao, ...args);
+    } catch (err) {
+      const conflito = err instanceof CommitError && err.code === StatusCode.MVCC_READ_CONFLICT;
+      if (!conflito || tentativa >= TENTATIVAS_SUBMIT) throw err;
+    }
+  }
+}
+
 async function chamar(modo, chaincode, funcao, args) {
   try {
     const c = contrato(chaincode);
     const bytes = modo === 'submit'
-      ? await c.submitTransaction(funcao, ...args.map(String))
+      ? await submeter(c, funcao, args.map(String))
       : await c.evaluateTransaction(funcao, ...args.map(String));
     return texto(bytes);
   } catch (err) {

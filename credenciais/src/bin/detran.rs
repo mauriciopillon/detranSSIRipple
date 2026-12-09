@@ -8,7 +8,7 @@
 //                                           CRLV: placa, validade (AAAAMMDD)
 //   detran emitidas                         credenciais emitidas e revogadas
 //   detran revogar <CNH|CRLV> <indice>      revoga e publica o novo acumulador
-//   detran pedido vendedor <placa> | comprador
+//   detran pedido <vendedor|comprador> <placa>
 //                                           pedido de prova do fluxo (JSON)
 //   detran verificar <pedido.json> <prova.json>
 
@@ -18,7 +18,7 @@ use std::{collections::BTreeMap, process::exit};
 
 const USO: &str =
     "uso: detran artefatos | resolver | emitir <CNH|CRLV> <carteira> atributo=valor... \
-| emitidas | revogar <CNH|CRLV> <indice> | pedido vendedor <placa> | pedido comprador \
+| emitidas | revogar <CNH|CRLV> <indice> | pedido <vendedor|comprador> <placa> \
 | verificar <pedido.json> <prova.json>";
 
 fn falha(msg: impl std::fmt::Display) -> ! {
@@ -39,7 +39,10 @@ fn imprimir(valor: &Value) {
 async fn artefatos_da_rede(ledger: &BesuLedger) -> detran::ArtefatosDetran {
     let artefatos =
         detran::carregar().unwrap_or_else(|e| falha(format!("{e} (rode detran artefatos)")));
-    if !detran::publicados(ledger, &artefatos).await {
+    if !detran::publicados(ledger, &artefatos)
+        .await
+        .unwrap_or_else(|e| falha(e))
+    {
         falha("artefatos salvos nao estao nesta rede (rode detran artefatos)");
     }
     artefatos
@@ -53,11 +56,18 @@ async fn main() {
         falha(USO);
     }
     let ledger = BesuLedger::new().await.unwrap_or_else(|e| falha(e));
+    // comandos que gravam o detran.json ou carteiras: com a trava do servico e do oraculo
+    let _trava = matches!(args[0], "artefatos" | "emitir" | "revogar")
+        .then(|| detran::travar().unwrap_or_else(|e| falha(e)));
 
     match args.as_slice() {
         ["artefatos"] => {
             let artefatos = match detran::carregar() {
-                Ok(salvos) if detran::publicados(&ledger, &salvos).await => {
+                Ok(salvos)
+                    if detran::publicados(&ledger, &salvos)
+                        .await
+                        .unwrap_or_else(|e| falha(e)) =>
+                {
                     println!(
                         "Artefatos do Detran ja publicados nesta rede ({})",
                         salvos.did
@@ -129,9 +139,9 @@ async fn main() {
             let artefatos = artefatos_da_rede(&ledger).await;
             imprimir(&detran::pedido_vendedor(&artefatos, placa).unwrap_or_else(|e| falha(e)));
         }
-        ["pedido", "comprador"] => {
+        ["pedido", "comprador", placa] => {
             let artefatos = artefatos_da_rede(&ledger).await;
-            imprimir(&detran::pedido_comprador(&artefatos).unwrap_or_else(|e| falha(e)));
+            imprimir(&detran::pedido_comprador(&artefatos, placa).unwrap_or_else(|e| falha(e)));
         }
         ["verificar", pedido, prova] => {
             let pedido = serde_json::from_value(ler_json(pedido))

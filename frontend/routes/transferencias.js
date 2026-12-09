@@ -2,10 +2,11 @@
 //
 // Transferencias (cc_transferencia): solicitacao e leitura dos pedidos. A
 // configuracao do processo e feita na subida (make configurar-processo).
-// Na solicitacao o front so coleta as provas AnonCreds das carteiras do
-// vendedor e do comprador; o cc_transferencia as verifica pelo servico de
-// credenciais, grava os DIDs e as CredDefs usadas (ids e hashes) e o pedido ja
-// nasce aguardando o pagamento.
+// Na solicitacao o front coleta as provas AnonCreds das carteiras do vendedor e
+// do comprador e as verifica no servico de credenciais, que devolve os
+// atestados (vereditos assinados); o cc_transferencia confere a assinatura,
+// grava os DIDs e as CredDefs usadas (ids e hashes) e o pedido ja nasce
+// aguardando o pagamento.
 //
 // Pagamento: a carteira do comprador assina a transacao na XRPLEVM (servico de
 // credenciais, so na poc) e o Detran envia a VP pelo cc_transferencia; o backend
@@ -42,24 +43,41 @@ router.get('/pedidos/:id', async (req, res) => {
   }
 });
 
+// o registro de revogacao pode ganhar uma entrada entre a prova e a verificacao
+// (PROVA_DESATUALIZADA, nada gravado): refaz as provas com o estado novo e
+// verifica de novo
+const TENTATIVAS_PROVA = 3;
+
 router.post('/pedidos', async (req, res) => {
   const { placa, carteiraVendedor, carteiraComprador, valorVeiculo } = req.body;
   try {
-    const vendedor = await credenciais.provarParte('vendedor', carteiraVendedor, placa);
-    if (vendedor.erro) return res.status(422).json({ erro: vendedor.erro, etapa: 'vendedor' });
-    const comprador = await credenciais.provarParte('comprador', carteiraComprador);
-    if (comprador.erro) return res.status(422).json({ erro: comprador.erro, etapa: 'comprador' });
-    const usadas = { vendedor: vendedor.usadas, comprador: comprador.usadas };
+    for (let tentativa = 1; ; tentativa += 1) {
+      const vendedor = await credenciais.provarParte('vendedor', carteiraVendedor, placa);
+      if (vendedor.erro) return res.status(422).json({ erro: vendedor.erro, etapa: 'vendedor' });
+      const comprador = await credenciais.provarParte('comprador', carteiraComprador, placa);
+      if (comprador.erro) return res.status(422).json({ erro: comprador.erro, etapa: 'comprador' });
+      const usadas = { vendedor: vendedor.usadas, comprador: comprador.usadas };
 
-    try {
-      const id = await submit(
-        'cc_transferencia', 'SolicitarTransferencia',
-        placa, 'ANONCREDS', JSON.stringify(vendedor.prova), JSON.stringify(comprador.prova),
-        String(valorVeiculo),
-      );
-      res.json({ ok: true, pedidoID: id, usadas });
-    } catch (err) {
-      res.status(400).json({ erro: err.message, usadas });
+      const [vVendedor, vComprador] = await Promise.all([
+        credenciais.verificarParte(vendedor.prova), credenciais.verificarParte(comprador.prova),
+      ]);
+      const recusa = [['vendedor', vVendedor], ['comprador', vComprador]].find(([, v]) => !v.atestado);
+      if (recusa) {
+        const [papel, v] = recusa;
+        if (tentativa < TENTATIVAS_PROVA && v.codigo === 'PROVA_DESATUALIZADA') continue;
+        return res.status(400).json({ erro: `${v.codigo}: ${papel}: ${v.motivo}`, usadas });
+      }
+
+      try {
+        const id = await submit(
+          'cc_transferencia', 'SolicitarTransferencia',
+          placa, 'ANONCREDS', JSON.stringify(vVendedor.atestado), JSON.stringify(vComprador.atestado),
+          String(valorVeiculo),
+        );
+        return res.json({ ok: true, pedidoID: id, usadas });
+      } catch (err) {
+        return res.status(400).json({ erro: err.message, usadas });
+      }
     }
   } catch (err) {
     res.status(400).json({ erro: err.message });
@@ -72,9 +90,12 @@ router.post('/pedidos', async (req, res) => {
 router.post('/pedidos/:id/pagar', async (req, res) => {
   try {
     const pedido = await consulta('cc_transferencia', 'ConsultarPedido', req.params.id);
-    const carteiras = await credenciais.get('/carteiras');
-    const carteira = carteiras.find((c) => c.did.toLowerCase() === pedido.didComprador.toLowerCase());
-    if (!carteira) return res.status(400).json({ erro: `nenhuma carteira com o DID do comprador ${pedido.didComprador}` });
+    // so a carteira do DID (indice do servico), sem baixar todas
+    if (!/^did:[A-Za-z0-9:._-]+$/.test(pedido.didComprador || '')) {
+      return res.status(400).json({ erro: `DID do comprador invalido: ${pedido.didComprador}` });
+    }
+    // 404 do servico: "nenhuma carteira com o DID ..."
+    const carteira = await credenciais.get(`/carteiras/${pedido.didComprador}`);
     const pago = await credenciais.post('/pagar', {
       carteira: carteira.nome,
       idPagamento: pedido.idPagamento,

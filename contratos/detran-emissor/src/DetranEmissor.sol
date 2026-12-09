@@ -13,10 +13,22 @@ timeout, que prova que o pacote anterior nao chegou).
 
 Aceito: guarda a solicitacao, emite EmissaoSolicitada e nao devolve ack (ack
 adiado). O emissor do Detran, fora da chain e com as chaves da CredDef, escuta o
-evento, revoga a CRLV anterior, emite a nova na carteira do comprador e chama
-confirmarEmissao, que grava o ack (o unico ack de pedido aceito):
+evento, monta a entrada de revogacao da CRLV anterior assinada pelo DID do
+Detran e chama confirmarEmissao, que na mesma transacao publica a revogacao no
+RevocationRegistry da indy_besu e grava o ack (o unico ack de pedido aceito):
 
 	{"ok":true,"motivo":"","pedidoID":"...","idCRLV":"...","hashCredDef":"0x..."}
+
+Se a revogacao falhar, a transacao inteira reverte: nao ha ack sem a CRLV
+anterior revogada. O registro confere a assinatura contra o dono do DID, entao
+este contrato (que precisa do papel ENDORSER para chamar o registro) nao revoga
+nada sem a chave do Detran. A nova CRLV so e entregue ao comprador depois desta
+transacao. Se a CRLV anterior ja estiver revogada por outro caminho, o emissor
+usa confirmarEmissaoSemRevogar.
+
+Com varios pedidos prontos, confirmarEmissoes faz o mesmo em lote: uma entrada
+de revogacao com todas as CRLVs anteriores e um ack por pedido, na mesma
+transacao (tudo ou nada).
 */
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
@@ -27,8 +39,23 @@ import {IIBCHandler} from "yui-ibc-solidity/core/25-handler/IIBCHandler.sol";
 import {Channel} from "yui-ibc-solidity/proto/Channel.sol";
 import {EmissaoJSON} from "./EmissaoJSON.sol";
 
+// RevocationRegistry da indy_besu (so a escrita assinada pelo emissor do registro)
+interface IRegistroRevogacao {
+    function createRevocationRegistryEntrySigned(
+        address identity,
+        uint8 sigV,
+        bytes32 sigR,
+        bytes32 sigS,
+        bytes32 revRegDefId,
+        string calldata issuerId,
+        bytes calldata revRegEntry
+    ) external;
+}
+
 contract DetranEmissor is IBCAppBase, Ownable {
     string public constant VERSAO = "detran-emissao-1";
+    // pedidos por transacao de confirmacao (~250 mil de gas cada)
+    uint256 public constant MAX_LOTE = 20;
 
     enum Situacao {
         NENHUMA,
@@ -45,7 +72,21 @@ contract DetranEmissor is IBCAppBase, Ownable {
         bytes32 hashCredDef;
     }
 
+    // entrada de revogacao assinada pelo DID do Detran, como o
+    // createRevocationRegistryEntrySigned recebe
+    struct Revogacao {
+        address identidade;
+        uint8 v;
+        bytes32 r;
+        bytes32 s;
+        bytes32 idRegistro;
+        string emissorId;
+        bytes entrada;
+    }
+
     address public immutable ibcHandler;
+    // RevocationRegistry da indy_besu
+    address public immutable registroRevogacao;
 
     // porta do cc_ibc que envia as solicitacoes (contraparte do canal)
     string public portaFabric;
@@ -78,9 +119,15 @@ contract DetranEmissor is IBCAppBase, Ownable {
     error SoEmissor(address conta);
     error EmissaoNaoPendente(string pedidoID, Situacao situacao);
     error TextoInvalido(string texto);
+    error RegistroInvalido(address registro);
+    error LoteInvalido(uint256 pedidos, uint256 idsCRLV);
 
-    constructor(address ibcHandler_, string memory portaFabric_, address emissor_) Ownable(msg.sender) {
+    constructor(address ibcHandler_, string memory portaFabric_, address emissor_, address registroRevogacao_)
+        Ownable(msg.sender)
+    {
+        if (registroRevogacao_.code.length == 0) revert RegistroInvalido(registroRevogacao_);
         ibcHandler = ibcHandler_;
+        registroRevogacao = registroRevogacao_;
         portaFabric = portaFabric_;
         emissor = emissor_;
         emit EmissorDefinido(emissor_);
@@ -107,13 +154,80 @@ contract DetranEmissor is IBCAppBase, Ownable {
 
     // ============== Emissor do Detran ==============
 
-    // grava o ack com a nova CRLV emitida ao comprador
-    function confirmarEmissao(string calldata pedidoID, string calldata idCRLV) external soEmissor {
+    // revoga a CRLV anterior e grava o ack com a nova CRLV do comprador, na
+    // mesma transacao
+    function confirmarEmissao(string calldata pedidoID, string calldata idCRLV, Revogacao calldata rev)
+        external
+        soEmissor
+    {
+        Solicitacao storage s = _confirmar(pedidoID, idCRLV);
+        IRegistroRevogacao(registroRevogacao)
+            .createRevocationRegistryEntrySigned(
+                rev.identidade, rev.v, rev.r, rev.s, rev.idRegistro, rev.emissorId, rev.entrada
+            );
+        _gravarAck(s, pedidoID, idCRLV);
+    }
+
+    // so grava o ack: a CRLV anterior ja foi revogada por outro caminho
+    function confirmarEmissaoSemRevogar(string calldata pedidoID, string calldata idCRLV) external soEmissor {
+        _gravarAck(_confirmar(pedidoID, idCRLV), pedidoID, idCRLV);
+    }
+
+    // lote: os pedidos prontos numa transacao, com uma entrada de revogacao
+    // para todas as CRLVs anteriores (assinada pelo DID do Detran) e um ack por
+    // pedido. Tudo ou nada: um pedido que nao esta pendente reverte o lote.
+    function confirmarEmissoes(string[] calldata pedidoIDs, string[] calldata idsCRLV, Revogacao calldata rev)
+        external
+        soEmissor
+    {
+        Solicitacao[] memory lote = _confirmarLote(pedidoIDs, idsCRLV);
+        IRegistroRevogacao(registroRevogacao)
+            .createRevocationRegistryEntrySigned(
+                rev.identidade, rev.v, rev.r, rev.s, rev.idRegistro, rev.emissorId, rev.entrada
+            );
+        _gravarAcks(lote, pedidoIDs, idsCRLV);
+    }
+
+    // lote em que todas as CRLVs anteriores ja foram revogadas por outro caminho
+    function confirmarEmissoesSemRevogar(string[] calldata pedidoIDs, string[] calldata idsCRLV) external soEmissor {
+        _gravarAcks(_confirmarLote(pedidoIDs, idsCRLV), pedidoIDs, idsCRLV);
+    }
+
+    function _confirmarLote(string[] calldata pedidoIDs, string[] calldata idsCRLV)
+        private
+        returns (Solicitacao[] memory lote)
+    {
+        if (pedidoIDs.length == 0 || pedidoIDs.length > MAX_LOTE || pedidoIDs.length != idsCRLV.length) {
+            revert LoteInvalido(pedidoIDs.length, idsCRLV.length);
+        }
+        lote = new Solicitacao[](pedidoIDs.length);
+        // um pedido repetido no lote ja esta CONFIRMADA na 2a vez e reverte
+        for (uint256 i = 0; i < pedidoIDs.length; i++) {
+            lote[i] = _confirmar(pedidoIDs[i], idsCRLV[i]);
+        }
+    }
+
+    function _gravarAcks(Solicitacao[] memory lote, string[] calldata pedidoIDs, string[] calldata idsCRLV) private {
+        for (uint256 i = 0; i < lote.length; i++) {
+            emit EmissaoConfirmada(keccak256(bytes(pedidoIDs[i])), pedidoIDs[i], idsCRLV[i]);
+            IIBCHandler(ibcHandler)
+                .writeAcknowledgement(
+                    lote[i].porta,
+                    lote[i].canal,
+                    lote[i].sequencia,
+                    _resposta(true, "", pedidoIDs[i], idsCRLV[i], lote[i].hashCredDef)
+                );
+        }
+    }
+
+    function _confirmar(string calldata pedidoID, string calldata idCRLV) private returns (Solicitacao storage s) {
         if (bytes(idCRLV).length == 0 || !EmissaoJSON.semEscape(idCRLV)) revert TextoInvalido(idCRLV);
-        bytes32 id = keccak256(bytes(pedidoID));
-        Solicitacao storage s = _pendente(id, pedidoID);
+        s = _pendente(keccak256(bytes(pedidoID)), pedidoID);
         s.situacao = Situacao.CONFIRMADA;
-        emit EmissaoConfirmada(id, pedidoID, idCRLV);
+    }
+
+    function _gravarAck(Solicitacao storage s, string calldata pedidoID, string calldata idCRLV) private {
+        emit EmissaoConfirmada(keccak256(bytes(pedidoID)), pedidoID, idCRLV);
         IIBCHandler(ibcHandler)
             .writeAcknowledgement(s.porta, s.canal, s.sequencia, _resposta(true, "", pedidoID, idCRLV, s.hashCredDef));
     }

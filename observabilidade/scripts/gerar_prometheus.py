@@ -54,17 +54,16 @@ def alvos_indy():
     base = cfg["portas"].get("metricas")
     if not base:
         return []
-    nome = cfg["rede"]["nome"]
     host = host_env("HOST_INDY")
-    return [alvo(int(base) + i, host, rede="indy_besu", no=nome if i == 0 else f"{nome}_{i}", papel="validador")
+    return [alvo(int(base) + i, host, rede="indy_besu", no=f"detran_indy_besu_validador_{i + 1}", papel="validador")
             for i in range(int(cfg["rede"]["validadores"]))]
 
 
 def alvos_xrplevm():
     host = host_env("HOST_XRPLEVM")
-    alvos = [alvo(porta_env("XRPLEVM_METRICAS_PORT", 26660), host, rede="xrplevm", no="xrplevm-a", papel="observador")]
+    alvos = [alvo(porta_env("XRPLEVM_METRICAS_PORT", 26660), host, rede="xrplevm", no="detran_xrplevm_rpc", papel="observador")]
     alvos += [alvo(porta_env(f"XRPLEVM_V{i}_METRICAS_PORT", 26661 + i), host, rede="xrplevm",
-                   no=f"xrplevm-a-validador-{i}", papel="validador") for i in range(4)]
+                   no=f"detran_xrplevm_validador_{i + 1}", papel="validador") for i in range(4)]
     return alvos
 
 

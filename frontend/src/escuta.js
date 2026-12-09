@@ -3,9 +3,10 @@
 // Escuta dos pacotes do cc_ibc: AckRecebido quando o relayer entrega o ack e
 // PacoteTimeout quando o pacote expira sem chegar. O backend acha o pedido pela
 // sequencia (PedidoPorSequencia) e, conforme a porta:
-//   pagamento (fabric-events): RegistrarPagamento; pago, o cc_transferencia ja
-//     pede a nova CRLV; timeout ou erro IBC reenviam a mesma VP (o comprador ja
-//     autorizou); rejected e reverted ficam para o comprador (front)
+//   pagamento (fabric-events): RegistrarPagamentos (em lote); pago, o
+//     cc_transferencia ja pede a nova CRLV; timeout ou erro IBC reenviam a
+//     mesma VP (o comprador ja autorizou); rejected e reverted ficam para o
+//     comprador (front)
 //   emissao: ConcluirTransferencia ou, no timeout, ReenviarEmissao (o pagamento
 //     ja foi feito: a CRLV tem de sair)
 //
@@ -44,26 +45,63 @@ async function reenviar(pedidoID, origem) {
   }
 }
 
-// PAGAMENTO_PENDENTE: o ack ainda nao chegou; ESTADO_INVALIDO: ja registrado
-async function registrar(pedidoID, origem) {
+// Registro do pagamento em lote: no Fabric os envios pelo canal da emissao
+// saem um por bloco, e os acks do pagamento que chegam enquanto um lote vai ao
+// ledger saem juntos no proximo RegistrarPagamentos (os pedidos de emissao num
+// envio so). registrar nao espera o lote: a escuta segue lendo os eventos.
+const MAX_LOTE = 64;
+const lote = { pendentes: [], ativo: false };
+
+function registrar(pedidoID, origem) {
+  if (lote.pendentes.some((item) => item.pedidoID === pedidoID)) return Promise.resolve();
+  return new Promise((resolve) => {
+    lote.pendentes.push({ pedidoID, origem, resolve });
+    if (!lote.ativo) drenarRegistros();
+  });
+}
+
+async function drenarRegistros() {
+  lote.ativo = true;
   try {
-    const reg = JSON.parse(await submit('cc_transferencia', 'RegistrarPagamento', pedidoID));
-    situacao.pagamento = { pedidoID, origem, ...reg, em: new Date().toISOString() };
-    log(`${pedidoID}: pagamento ${reg.status}${reg.motivo ? ` (${reg.motivo})` : ''} (${origem})`);
-    if (reg.status === 'TIMEOUT' || reg.status === 'ERRO_IBC') {
+    while (lote.pendentes.length > 0) {
+      const itens = lote.pendentes.splice(0, MAX_LOTE);
+      try {
+        const ids = JSON.stringify(itens.map((item) => item.pedidoID));
+        const regs = JSON.parse(await submit('cc_transferencia', 'RegistrarPagamentos', ids));
+        for (const [i, item] of itens.entries()) await registrado(item.pedidoID, item.origem, regs[i]);
+      } catch (err) {
+        log(`lote de ${itens.length} pagamento(s): ${err.message}`);
+      } finally {
+        for (const item of itens) item.resolve();
+      }
+    }
+  } finally {
+    lote.ativo = false;
+  }
+}
+
+// PAGAMENTO_PENDENTE: o ack ainda nao chegou; ESTADO_INVALIDO: ja registrado
+async function registrado(pedidoID, origem, reg) {
+  if (reg.erro) {
+    if (!/PAGAMENTO_PENDENTE|ESTADO_INVALIDO/.test(reg.erro)) log(`${pedidoID}: ${reg.erro}`);
+    return;
+  }
+  situacao.pagamento = { pedidoID, origem, ...reg, em: new Date().toISOString() };
+  log(`${pedidoID}: pagamento ${reg.status}${reg.motivo ? ` (${reg.motivo})` : ''} (${origem})`);
+  if (reg.status === 'TIMEOUT' || reg.status === 'ERRO_IBC') {
+    try {
       await submit('cc_transferencia', 'ReenviarPagamento', pedidoID);
       log(`${pedidoID}: VP do pagamento reenviada`);
+    } catch (err) {
+      log(`${pedidoID}: ${err.message}`);
     }
-  } catch (err) {
-    if (!/PAGAMENTO_PENDENTE|ESTADO_INVALIDO/.test(err.message)) log(`${pedidoID}: ${err.message}`);
   }
 }
 
 async function pendentes() {
   const pedidos = await consulta('cc_transferencia', 'ListarPedidos');
-  for (const p of pedidos.filter((x) => x.estado === 'AGUARDANDO_PAGAMENTO' && x.seqPagamento > 0)) {
-    await registrar(p.id, 'pendente');
-  }
+  await Promise.all(pedidos.filter((x) => x.estado === 'AGUARDANDO_PAGAMENTO' && x.seqPagamento > 0)
+    .map((p) => registrar(p.id, 'pendente')));
   for (const p of pedidos.filter((x) => x.estado === 'AGUARDANDO_CRLV')) {
     await concluir(p.id, 'pendente');
   }
@@ -80,7 +118,9 @@ async function tratar(evento, portas) {
   const acao = tipo && ACOES[tipo][evento.eventName];
   if (!acao) return;
   const pedidoID = await consulta('cc_transferencia', 'PedidoPorSequencia', canal, String(sequencia));
-  await acao(pedidoID, `${evento.eventName} ${canal}/${sequencia}`);
+  const feito = acao(pedidoID, `${evento.eventName} ${canal}/${sequencia}`);
+  // o registro do pagamento vai no lote, sem segurar os proximos eventos
+  if (tipo !== 'pagamento') await feito;
 }
 
 async function escutar() {

@@ -2,7 +2,7 @@
 # Fluxo feliz pelo front (API do servidor do front), da AuthN/Z a execucao, e
 # auditoria de privacidade das tres chains:
 #   config da subida -> carteiras e emissao -> CriarVeiculo -> Solicitar (o
-#   front coleta as provas, o cc_transferencia as verifica pelo servico) ->
+#   front coleta as provas e as verifica no servico, o cc_transferencia confere os atestados) ->
 #   pedido ja em AGUARDANDO_PAGAMENTO; segunda solicitacao da placa recusada ->
 #   Pagar (a carteira do comprador paga o vendedor na XRPLEVM) -> o backend
 #   registra o pagamento (AGUARDANDO_CRLV) -> relayer e oraculo emitem a nova
@@ -64,7 +64,7 @@ inicio_auditoria
 infoln "Config e artefatos feitos na subida (fora do front)"
 CONFIG="$(cc_query cc_transferencia '{"function":"ConsultarConfig","Args":[]}')"
 ARTEFATOS="$(curl -s "$SERVICO/artefatos")"
-confere "processo configurado" "$(jq -r 'has("didDetran") and has("urlServico")' <<<"$CONFIG" 2>/dev/null)" "true"
+confere "processo configurado" "$(jq -r 'has("didDetran") and has("chaveServico")' <<<"$CONFIG" 2>/dev/null)" "true"
 confere "Detran da config = dos artefatos" "$(jq -r .didDetran <<<"$CONFIG")" "$(jq -r .did <<<"$ARTEFATOS")"
 confere "artefatos publicados" "$(jq -r '.credenciais | length' <<<"$ARTEFATOS")" "2"
 for rota in "GET /transferencias/config" "POST /transferencias/config" "POST /identidades/artefatos" "GET /identidades/artefatos"; do
@@ -88,7 +88,7 @@ api POST /veiculos "$(jq -cn --arg p "$PLACA" --arg d "$DID_VENDEDOR" --arg c "$
 	'{placa: $p, modelo: "Gol", anoFabricacao: "2020", cor: "Prata", didProprietario: $d, vcCRLVID: $c}')" >>"$LOG"
 confere "situacao" "$(api GET "/veiculos/$PLACA" | jq -r .situacao)" "Regular"
 
-infoln "Solicitar transferencia (provas verificadas pelo cc_transferencia)"
+infoln "Solicitar transferencia (provas verificadas pelo servico, atestados conferidos pelo cc_transferencia)"
 PEDIDO_REQ="$(jq -cn --arg p "$PLACA" --arg v "$VENDEDOR" --arg c "$COMPRADOR" \
 	'{placa: $p, carteiraVendedor: $v, carteiraComprador: $c, valorVeiculo: "50000000000"}')"
 RESP="$(api POST /transferencias/pedidos "$PEDIDO_REQ")"

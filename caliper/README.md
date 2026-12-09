@@ -8,7 +8,7 @@ Benchmarks do DETRAN com Hyperledger Caliper 0.7.1 em container temporário
 |---|---|
 | `smoke` | Consultas somente leitura no `cc_transferencia` (`smoke`; `consultas` com `BENCH=consultas PEDIDO_ID=TRF-...`) |
 | `pagamento` | Fabric → relayer → XRPLEVM → ACK no Fabric, direto pelo `cc_ibc` |
-| `authnz` | Provas das carteiras do vendedor e do comprador → `SolicitarTransferencia` (verificação das provas no endosso) |
+| `authnz` | Verificação no serviço (atestados) e `SolicitarTransferencia` com as provas das carteiras já prontas (geradas por worker antes de cada rodada, fora da medição); o endosso só confere a assinatura dos atestados |
 | `emissao` | Pedido já pago → `RegistrarPagamento` → CRLV emitida na Indy-Besu (ack) → `ConcluirTransferencia` → `CONCLUIDO` |
 | `fluxo` | AuthN/Z → pagamento pelo `cc_transferencia` → ack da XRPLEVM → emissão → `CONCLUIDO`, com o tempo de cada etapa |
 
@@ -126,6 +126,13 @@ As contas ficam em `pagamento/.runtime/payment-accounts.json`.
 TPS = transações com sucesso ÷ janela (do início da primeira ao fim da última transação);
 razão de vazão = TPS ÷ taxa de envio medida; razão de sucesso = sucessos ÷ finalizadas.
 
+Vazão em regime = sucessos concluídos entre 10% e 90% da rodada (ordenados pelo fim) ÷
+duração desse trecho, sem a rampa do início nem a drenagem do fim (precisa de 10 sucessos);
+a razão em regime divide pela taxa de envio medida. Com latência de ~20 s, rodadas curtas
+são quase só rampa: use pelo menos 60 tx. O mesmo cálculo sai por etapa, em
+`regime_etapas`, para cada horário `<etapa>_em` gravado (no `fluxo`:
+`ack_pagamento_commit_em`, `ack_pagamento_ack_em`, `emissao_commit_em`, `emissao_ack_em`).
+
 ### Etapas dos cenários de pedido
 
 Cada transação grava o tempo de cada etapa em `<etapa>_ms`; o resumo dá média, mediana,
@@ -133,17 +140,23 @@ p95 e p99 das transações com sucesso.
 
 | Etapa | Cenário | O que mede |
 |---|---|---|
-| `pedidos`, `provas` | `authnz` | Pedidos de prova e geração das provas das duas carteiras |
-| `endosso`, `commit` | `authnz` | `SolicitarTransferencia`: endosso (com a verificação das provas) e commit |
+| `pedidos`, `provas` | `authnz` | Pedidos de prova e geração das provas antes da rodada: só informação, fora do `total` |
+| `verificar` | `authnz`, `fluxo` | `POST /verificar` das duas provas no serviço (em paralelo), que devolve os atestados |
+| `endosso`, `commit` | `authnz` | `SolicitarTransferencia`: endosso (confere os atestados, sem chamar o serviço) e commit |
 | `provas`, `solicitar` | `fluxo` | Provas das duas carteiras; `SolicitarTransferencia` até o commit |
-| `vp` | `fluxo` | Consulta do pedido e VP do pagamento assinada pela carteira do comprador |
-| `fila_pagamento`, `enviar` | `fluxo` | Espera da fila do canal de pagamento; `EnviarPagamento` até o commit |
+| `ler_pedido` | `fluxo` | Consulta do pedido antes da VP |
+| `vp` | `fluxo` | VP do pagamento assinada pela carteira do comprador |
+| `fila_pagamento`, `enviar` | `fluxo` | Espera da fila do canal de pagamento; `EnviarPagamentos` (VPs que chegam juntas, em lote; tamanho em `lote_enviar`) até o commit |
 | `ack_pagamento` | `fluxo` | Do commit do envio até o ack da XRPLEVM no Fabric |
-| `fila_emissao`, `registrar` | `emissao`, `fluxo` | Espera da fila do canal de emissão; `RegistrarPagamento` (envia o pedido de emissão) |
+| `fila_emissao`, `registrar` | `emissao`, `fluxo` | Espera da fila do canal de emissão; `RegistrarPagamentos` (envia os pedidos de emissão, em lote; tamanho em `lote_registrar`) |
 | `emissao` | `emissao`, `fluxo` | Até o ack do `DetranEmissor` no Fabric: CRLV emitida |
 | `concluir` | `emissao`, `fluxo` | `ConcluirTransferencia` até `CONCLUIDO` |
+| `sistema` | `fluxo` | `total` sem `provas` e `vp` (tempo do cliente na carteira) |
 
-Os envios de pacote (`EnviarPagamento`, `RegistrarPagamento`) passam um de cada vez por
+Provas AnonCreds e assinatura da VP são tempo do cliente na carteira e ficam fora da medida do sistema:
+no `authnz` elas são geradas antes da rodada, e no `fluxo` o `sistema` desconta as duas do `total`.
+
+Os envios de pacote (`EnviarPagamentos`, `RegistrarPagamentos`) passam um lote de cada vez por
 canal (`.runtime/fabric-send-channel-N.lock/`); a espera fica em `fila_*`. A chegada dos
 acks é observada pelos eventos `AckRecebido`/`PacoteTimeout` do `cc_ibc`.
 
@@ -234,7 +247,7 @@ resultados da execução.
 | `test-params.json` | Cópia dos parâmetros usados na execução. |
 | `<bench>-<run>.html` | Relatório padrão do Caliper: sucessos, falhas, taxa de envio, vazão e latências mínima/máxima/média. Pode ser aberto no navegador. |
 | `<cenario>-<run>-worker-<n>.jsonl` | Uma linha por operação de cada worker, com tempos por etapa, resultado e motivo. |
-| `<cenario>-<run>-summary.json` | Resumo por rodada: contagens, motivos, TPS, razões de vazão e de sucesso e latências por etapa (no `pagamento`, as métricas habilitadas). |
+| `<cenario>-<run>-summary.json` | Resumo por rodada: contagens, motivos, TPS, vazão em regime (total e por etapa), razões de vazão e de sucesso e latências por etapa (no `pagamento`, as métricas habilitadas). |
 | `<bench>-<run>-recursos.jsonl` | Amostras de CPU/memória por container. |
 | `<bench>-<run>-recursos-summary.json` | Médias, máximos e erros de coleta de recursos. |
 

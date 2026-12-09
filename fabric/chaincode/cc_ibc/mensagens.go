@@ -3,6 +3,7 @@ Transacoes do app de mensagens, chamadas pelos chaincodes do processo por C2C.
 
 	BindPortaMensagens(porta, remetentes)            so o Detran
 	SendPacket(porta, canal, dadosBase64, timeoutNs) -> sequencia
+	SendPackets(porta, canal, dadosJSON, timeoutNs)  -> sequencias (csv)
 	QueryAck(porta, canal, sequencia)                -> {"estado", "ack"}
 */
 package main
@@ -17,6 +18,8 @@ import (
 	"github.com/hyperledger/fabric-chaincode-go/v2/shim"
 	"github.com/hyperledger/fabric-contract-api-go/v2/contractapi"
 	"github.com/hyperledger/fabric-protos-go-apiv2/peer"
+	"github.com/rianvalcanaia/cc_ibc/internal/fabricstore"
+	"github.com/rianvalcanaia/cc_ibc/internal/ibcadapter"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -62,7 +65,7 @@ func (s *SmartContract) SendPacket(ctx contractapi.TransactionContextInterface, 
 	if err != nil {
 		return "", fmt.Errorf("cc_ibc: dados em base64 invalidos: %w", err)
 	}
-	k, sdkCtx := newKeeper(ctx.GetStub())
+	k, sdkCtx := newKeeperEnvio(ctx.GetStub())
 	seq, err := k.SendMensagem(sdkCtx, porta, canal, dados, timeoutTimestamp)
 	if err != nil {
 		return "", err
@@ -70,11 +73,54 @@ func (s *SmartContract) SendPacket(ctx contractapi.TransactionContextInterface, 
 	return fmt.Sprint(seq), nil
 }
 
+// maxPacotesLote limita os pacotes de um SendPackets (tamanho da tx e do
+// endosso).
+const maxPacotesLote = 64
+
+// SendPackets envia varios pacotes pelo mesmo canal numa transacao e devolve
+// as sequencias, separadas por virgula, na ordem de dadosJSON (lista JSON de
+// dados em base64). Tem de ser uma chamada so: o GetState do Fabric nao ve as
+// escritas da propria transacao entre chamadas C2C, e dois SendPacket na mesma
+// tx leriam a mesma nextSequenceSend; aqui o keeper e um so e le a sequencia
+// gravada pelo pacote anterior.
+func (s *SmartContract) SendPackets(ctx contractapi.TransactionContextInterface, porta, canal, dadosJSON string, timeoutTimestamp uint64) (string, error) {
+	if err := exigirDetran(ctx); err != nil {
+		return "", err
+	}
+	if err := exigirRemetente(ctx.GetStub(), porta); err != nil {
+		return "", err
+	}
+	var lista []string
+	if err := json.Unmarshal([]byte(dadosJSON), &lista); err != nil {
+		return "", fmt.Errorf("cc_ibc: lista de dados invalida: %w", err)
+	}
+	if len(lista) == 0 || len(lista) > maxPacotesLote {
+		return "", fmt.Errorf("cc_ibc: o lote deve ter de 1 a %d pacotes, veio com %d", maxPacotesLote, len(lista))
+	}
+	k, sdkCtx := newKeeperEnvio(ctx.GetStub())
+	seqs := make([]string, 0, len(lista))
+	for i, item := range lista {
+		dados, err := base64.StdEncoding.DecodeString(item)
+		if err != nil {
+			return "", fmt.Errorf("cc_ibc: dados %d em base64 invalidos: %w", i, err)
+		}
+		seq, err := k.SendMensagem(sdkCtx, porta, canal, dados, timeoutTimestamp)
+		if err != nil {
+			return "", err
+		}
+		seqs = append(seqs, fmt.Sprint(seq))
+	}
+	return strings.Join(seqs, ","), nil
+}
+
 // QueryAck devolve, em JSON, o estado do pacote (PENDENTE, ACK ou TIMEOUT) e,
-// em ACK, os bytes do ack em base64.
+// em ACK, os bytes do ack em base64. Le so o AckStore, sem montar o keeper: o
+// newKeeper le a sequencia do Fabric, e quem consulta o ack (o
+// ConcluirTransferencia) entraria em conflito MVCC com o AdvanceSequence dos
+// relayers no mesmo bloco.
 func (s *SmartContract) QueryAck(ctx contractapi.TransactionContextInterface, porta, canal string, sequencia uint64) (string, error) {
-	k, _ := newKeeper(ctx.GetStub())
-	reg, found, err := k.Acks.Get(porta, canal, sequencia)
+	acks := ibcadapter.NewAckStore(fabricstore.NewFabricDB(ctx.GetStub()))
+	reg, found, err := acks.Get(porta, canal, sequencia)
 	if err != nil {
 		return "", err
 	}

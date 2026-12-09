@@ -48,12 +48,14 @@ chama() {
 	curl -s -X "$1" "$SERVICO$2" -H 'Content-Type: application/json' ${3:+-d "$3"}
 }
 
-# prova da carteira no papel, como vai para o chaincode: {pedido, prova, assinatura}
-prova() {
+# prova da carteira no papel verificada pelo servico: o atestado (veredito
+# assinado) vai para o chaincode
+atestado() {
 	local p r
 	p="$(chama POST /pedidos "$(jq -cn --arg p "$2" --arg placa "$PLACA" '{papel: $p, placa: $placa}')")"
 	r="$(chama POST /provar "$(jq -cn --arg c "$1" --argjson p "$(jq -c .pedido <<<"$p")" '{carteira: $c, pedido: $p}')")"
-	jq -cn --arg id "$(jq -r .id <<<"$p")" --argjson r "$r" '{pedido: $id, prova: $r.prova, assinatura: $r.assinatura}'
+	chama POST /verificar "$(jq -cn --arg id "$(jq -r .id <<<"$p")" --argjson r "$r" '{pedido: $id, prova: $r.prova, assinatura: $r.assinatura}')" |
+		jq -c '.atestado // empty'
 }
 
 pedido() {
@@ -115,7 +117,7 @@ CRLV="$(chama POST /emitir "$(jq -cn --arg c "$VENDEDOR" --arg p "$PLACA" '{tipo
 chama POST /emitir "$(jq -cn --arg c "$COMPRADOR" '{tipo: "CNH", carteira: $c, valores: {categoria: "AB", validade: "20300615"}}')" >/dev/null
 cc_invoke cc_veiculo "$(jq -cn --arg p "$PLACA" --arg d "$DID_VENDEDOR" --arg c "$CRLV" \
 	'{function: "CriarVeiculo", Args: [$p, "Gol", "2020", "Prata", $d, $c]}')"
-cc_invoke cc_transferencia "$(jq -cn --arg p "$PLACA" --arg pv "$(prova "$VENDEDOR" vendedor)" --arg pc "$(prova "$COMPRADOR" comprador)" \
+cc_invoke cc_transferencia "$(jq -cn --arg p "$PLACA" --arg pv "$(atestado "$VENDEDOR" vendedor)" --arg pc "$(atestado "$COMPRADOR" comprador)" \
 	'{function: "SolicitarTransferencia", Args: [$p, "ANONCREDS", $pv, $pc, "50000000000"]}')"
 PEDIDO="$(cc_query cc_transferencia '{"function":"ListarPedidos","Args":[]}' |
 	jq -r --arg p "$PLACA" '[.[] | select(.placa == $p)][0].id // empty')"

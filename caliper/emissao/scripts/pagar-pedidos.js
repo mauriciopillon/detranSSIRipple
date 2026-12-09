@@ -3,6 +3,8 @@
 // pedido (VP da carteira do comprador -> EnviarPagamento); o par vira "pago"
 // quando o ack do pagamento chega com success, e o pedido fica em
 // AGUARDANDO_PAGAMENTO a espera do RegistrarPagamento da rodada.
+// Ate PARALELO pares ao mesmo tempo na AuthN/Z e na VP; o EnviarPagamento fica
+// em fila (o pacote do pagamento usa a sequencia do canal no cc_ibc).
 //
 // Uso (no container, a partir de make/up.sh):
 //   pagar-pedidos.js --faltam    confere pagos e pagando; imprime quantos pares livres faltam
@@ -15,18 +17,35 @@ const { prepararRede } = require('../../comum/scripts/preparar-rede');
 const { lerParametros, totalTransacoes } = require('../../comum/src/lib/parametros');
 const { lerPares, gravarPares, paresNoEstado, consolidar } = require('../../comum/src/lib/pares');
 const { conectarFabric, submeter, avaliar, motivoErro } = require('../../comum/src/lib/fabric');
-const { servicoCredenciais, provasDoPar } = require('../../comum/src/lib/credenciais');
+const { servicoCredenciais, provasDoPar, atestadosDoPar, comProvasAtuais } = require('../../comum/src/lib/credenciais');
 
 const workspace = path.resolve(__dirname, '..');
 const modo = process.argv[2] || '--pagar';
 const PRAZO_ACKS_MS = 10 * 60 * 1000;
 const log = (msg) => console.error(`[pagar-pedidos] ${msg}`);
 const contar = (estado, alvo) => paresNoEstado(estado, alvo).length;
+const PARALELO = Number(process.env.PREPARAR_PARALELO) > 0 ? Number(process.env.PREPARAR_PARALELO) : 8;
+
+// Um envio de pagamento por vez neste processo.
+let filaEnvio = Promise.resolve();
+function emFila(tarefa) {
+  const resultado = filaEnvio.then(tarefa);
+  filaEnvio = resultado.catch(() => {});
+  return resultado;
+}
 
 // Situacao de um par com pedido: pago (ack success), pagando (ack pendente) ou
 // usado (pedido fora de AGUARDANDO_PAGAMENTO, sem pagamento ou nao pago).
+// Pedido inexistente tambem e usado: o pares.json fica no clone entre redes e
+// pode guardar pedidos de uma rede anterior (preparacao interrompida).
 async function situacao(transferencia, ibc, pedidoID) {
-  const pedido = await avaliar(transferencia, 'ConsultarPedido', [pedidoID]);
+  let pedido;
+  try {
+    pedido = await avaliar(transferencia, 'ConsultarPedido', [pedidoID]);
+  } catch (erro) {
+    if (motivoErro(erro) === 'PEDIDO_NAO_ENCONTRADO') return 'usado';
+    throw erro;
+  }
   if (pedido.estado !== 'AGUARDANDO_PAGAMENTO' || !pedido.seqPagamento) return 'usado';
   const pagamento = await avaliar(ibc, 'ConsultarPagamento', [pedido.idPagamento]);
   if (pagamento.estado === 'PENDENTE') return 'pagando';
@@ -44,25 +63,32 @@ async function pagar(par, estado, config, servico, transferencia) {
   par.estado = 'pagando';
   gravarPares(workspace, estado);
   try {
-    const provas = await provasDoPar(servico, par);
-    const pedidoID = Buffer.from(await submeter(transferencia, 'SolicitarTransferencia', [
-      par.placa, 'ANONCREDS', provas.vendedor, provas.comprador, config.valorVeiculo,
-    ])).toString('utf8');
+    const pedidoID = Buffer.from(await comProvasAtuais(
+      () => provasDoPar(servico, par),
+      async (provas) => {
+        const atestados = await atestadosDoPar(servico, provas);
+        return submeter(transferencia, 'SolicitarTransferencia', [
+          par.placa, 'ANONCREDS', atestados.vendedor, atestados.comprador, config.valorVeiculo,
+        ]);
+      },
+    )).toString('utf8');
     par.pedido = pedidoID;
     gravarPares(workspace, estado);
     const pedido = await avaliar(transferencia, 'ConsultarPedido', [pedidoID]);
     const { vp } = await servico.pagar(par.comprador.nome, pedido.idPagamento, pedido.contaXRPLOrigem, pedido.valorVeiculo);
     // A mesma VP de novo se o envio falhar (ex.: MVCC com o relayer); o nonce nao muda.
-    for (let tentativa = 1; ; tentativa += 1) {
-      try {
-        await submeter(transferencia, 'EnviarPagamento', [pedidoID, JSON.stringify(vp)]);
-        break;
-      } catch (erro) {
-        if (tentativa === 3) throw erro;
-        log(`${par.placa}: EnviarPagamento ${motivoErro(erro)}, tentando de novo`);
-        await esperar(1000);
+    await emFila(async () => {
+      for (let tentativa = 1; ; tentativa += 1) {
+        try {
+          await submeter(transferencia, 'EnviarPagamento', [pedidoID, JSON.stringify(vp)]);
+          return;
+        } catch (erro) {
+          if (tentativa === 3) throw erro;
+          log(`${par.placa}: EnviarPagamento ${motivoErro(erro)}, tentando de novo`);
+          await esperar(1000);
+        }
       }
-    }
+    });
   } catch (erro) {
     log(`${par.placa}: ${motivoErro(erro)}`);
     // Sem pedido nada foi aberto; com pedido, a conferencia decide.
@@ -97,10 +123,18 @@ async function principal() {
       if ((await servico.saude()).ok !== true) throw new Error('Servico de credenciais fora do ar.');
       const livres = paresNoEstado(estado, 'livre').slice(0, Math.max(0, total - prontos()));
       log(`pagando ${livres.length} pedidos (${contar(estado, 'pago')} ja pagos)`);
-      for (const [i, par] of livres.entries()) {
-        await pagar(par, estado, config, servico, transferencia);
-        if ((i + 1) % 10 === 0) log(`${i + 1}/${livres.length} enviados`);
-      }
+      let proximo = 0;
+      let enviados = 0;
+      const trabalhador = async () => {
+        while (proximo < livres.length) {
+          const par = livres[proximo];
+          proximo += 1;
+          await pagar(par, estado, config, servico, transferencia);
+          enviados += 1;
+          if (enviados % 10 === 0) log(`${enviados}/${livres.length} enviados`);
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(PARALELO, livres.length) }, trabalhador));
       const limite = Date.now() + PRAZO_ACKS_MS;
       while (contar(estado, 'pagando') && Date.now() < limite) {
         await esperar(2000);

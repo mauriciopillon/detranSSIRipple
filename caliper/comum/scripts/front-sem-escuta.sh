@@ -5,8 +5,8 @@
 # proximo make up-front.
 set -euo pipefail
 PROJETO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-docker ps --format '{{.Names}}' | grep -qx detran_front || exit 0
-if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' detran_front | grep -qx 'FRONT_ESCUTA=desligada'; then
+docker ps --format '{{.Names}}' | grep -qx detran_frontend || exit 0
+if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' detran_frontend | grep -qx 'FRONT_ESCUTA=desligada'; then
   exit 0
 fi
 echo "Recriando o front sem a escuta dos acks durante o cenario; religue com make up-front."

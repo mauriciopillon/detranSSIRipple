@@ -4,7 +4,7 @@
 	up-front down-front up-observabilidade down-observabilidade up-recursos down-recursos \
 	baia-configurar baia-limpar baia-mostrar baia-checar baia-checar-portas baia-client-fabric up-baia-indy up-baia-oraculo down-baia-indy up-baia-xrplevm \
 	baia-autorizar-fabric down-baia-xrplevm up-baia-fabric up-baia-fim down-baia-fabric channel-pagamento-handshake \
-	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-fabric-msp indy-deploy-emissor \
+	up-indy down-indy build-indy-contracts indy-deploy-ibc indy-deploy-multicall3 indy-deploy-fabric-msp indy-deploy-emissor \
 	build-credenciais test-credenciais detran-artefatos detran-resolver did-novo did-resolver \
 	carteira-nova carteira-mostrar detran-emitir detran-emitidas detran-revogar teste-emissao \
 	imagem-servico up-servico down-servico logs-servico teste-servico up-oraculo down-oraculo logs-oraculo teste-oraculo
@@ -77,9 +77,6 @@ SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell
 	docker compose -f $(CREDENCIAIS_DIR)/docker/docker-compose.yml
 # comandos detran, did e carteira dentro da imagem do servico (sem Rust no host)
 CREDENCIAIS_CLI=$(SERVICO_COMPOSE) run --rm --no-deps --entrypoint /usr/local/bin/$(1) servico
-# servico visto pelo chaincode: pela rede Docker do Fabric na mesma maquina,
-# pelo IP da maquina da Indy na baia
-URL_SERVICO_CHAINCODE=$(if $(filter 127.0.0.1 localhost,$(HOST_INDY)),http://detran_servico:$(SERVICO_PORTA),$(SERVICO))
 
 # ----------------------------- Front -----------------------------
 FRONT_PORT=50000
@@ -124,7 +121,7 @@ $(VENV_OK): requirements.txt
 # ========================== Aplicacao inteira =========================
 # sobe tudo, na ordem com cadastro inicial
 up: env
-	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-fabric-msp \
+	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-multicall3 indy-deploy-fabric-msp \
 		handshake-fabric-indy indy-deploy-emissor channel-emissao up-xrplevm channel-pagamento \
 		up-servico configurar-processo cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
 		up-front
@@ -156,10 +153,11 @@ gen-fabric-config:
 		-endorsement-policy "OR('DetranMSP.member')"
 
 # artefatos do Detran na indy_besu e Configurar do cc_transferencia  
-# artefatos do Detran (DID e CredDef da CRLV) pela API do servico, que os publica
-# se a rede ainda nao tiver: o servico deve estar no ar (make up-servico)
+# artefatos do Detran (DID e CredDef da CRLV) e chave dos atestados pela API do
+# servico, que publica os artefatos se a rede ainda nao tiver: o servico deve
+# estar no ar (make up-servico)
 configurar-processo:
-	@URL_SERVICO=$(URL_SERVICO_CHAINCODE) $(FABRIC_DIR)/identidades/configurar_processo.sh
+	@SERVICO=$(SERVICO) $(FABRIC_DIR)/identidades/configurar_processo.sh
 
 # clientes e veiculos ja cadastrados antes da AuthN/Z 
 cadastro-inicial:
@@ -195,14 +193,16 @@ channel-pagamento-handshake: build-relayer gen-fabric-config
 build-relayer-image:
 	@docker build -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) .
 
-# relay continuo da emissao (gera a imagem na primeira vez)
+# relay continuo da emissao; a imagem e refeita sempre (com o cache do Docker
+# so recompila se o codigo mudou), para nao subir um relayer de outro commit
+# que ficou na maquina
 up-relayer:
-	@docker image inspect $(RELAYER_IMAGE) >/dev/null 2>&1 || $(MAKE) --no-print-directory build-relayer-image
+	@docker build --quiet -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) . >/dev/null
 	@$(RELAYER_COMPOSE) up --detach relayer_fabric_indy
 
 # relay continuo do pagamento (depois do channel-pagamento)
 up-relayer-pagamento:
-	@docker image inspect $(RELAYER_IMAGE) >/dev/null 2>&1 || $(MAKE) --no-print-directory build-relayer-image
+	@docker build --quiet -f $(RELAYER_DIR)/docker/Dockerfile -t $(RELAYER_IMAGE) . >/dev/null
 	@$(RELAYER_COMPOSE) up --detach relayer_xrpl_fabric
 
 # derruba os dois relayers
@@ -244,6 +244,10 @@ yui-ibc-deps:
 # deploy dos contratos ibc na indy_besu
 indy-deploy-ibc: yui-ibc-deps
 	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_ibc.sh
+
+# Multicall3 em endereco fixo: o relayer junta o lote numa tx
+indy-deploy-multicall3:
+	@$(INDY_ENV) $(CONTRATOS_DIR)/scripts/deploy_multicall3.sh
 
 # deploy do fabricmspclient na indy_besu e registro do client 
 indy-deploy-fabric-msp:
@@ -335,8 +339,8 @@ logs-servico:
 	@$(SERVICO_COMPOSE) logs --follow servico
 
 # oraculo emissor em container (mesma imagem do servico): escuta o
-# EmissaoSolicitada do DetranEmissor, revoga a CRLV anterior, emite a nova e
-# grava o ack (depois do indy-deploy-emissor)
+# EmissaoSolicitada do DetranEmissor, revoga a anterior e grava o ack numa
+# transacao, depois entrega a nova CRLV (depois do indy-deploy-emissor)
 # o endereco do DetranEmissor vem da indy_besu (modulo da porta emissao no IBC
 # handler, endereco fixo do relayer/configs/chains/indy_besu.json): o oraculo nao
 # depende do deployments, que fica na maquina que fez o deploy
@@ -407,8 +411,8 @@ export BAIA_PAPEL
 REDE_FABRIC = DetranNetwork_net
 
 baia-configurar:
-	@printf 'BAIA_PAPEL ?= %s\nHOST_INDY ?= %s\nHOST_XRPLEVM ?= %s\nEXPOR_BIND ?= %s\n' \
-		"$(BAIA_PAPEL)" "$(HOST_INDY)" "$(HOST_XRPLEVM)" "$(EXPOR_BIND)" >$(BAIA_ENV)
+	@printf 'BAIA_PAPEL ?= %s\nHOST_INDY ?= %s\nHOST_XRPLEVM ?= %s\nEXPOR_BIND ?= %s\nSERVICO_THREADS ?= %s\n' \
+		"$(BAIA_PAPEL)" "$(HOST_INDY)" "$(HOST_XRPLEVM)" "$(EXPOR_BIND)" "$(SERVICO_THREADS)" >$(BAIA_ENV)
 	@echo "Gravado em $(BAIA_ENV):"; cat $(BAIA_ENV)
 
 baia-limpar:
@@ -416,7 +420,7 @@ baia-limpar:
 	@echo "Sem $(BAIA_ENV): enderecos locais (127.0.0.1)."
 
 baia-mostrar:
-	@echo "BAIA_PAPEL=$(BAIA_PAPEL) HOST_INDY=$(HOST_INDY) HOST_XRPLEVM=$(HOST_XRPLEVM) EXPOR_BIND=$(EXPOR_BIND)"
+	@echo "BAIA_PAPEL=$(BAIA_PAPEL) HOST_INDY=$(HOST_INDY) HOST_XRPLEVM=$(HOST_XRPLEVM) EXPOR_BIND=$(EXPOR_BIND) SERVICO_THREADS=$(SERVICO_THREADS)"
 	@echo "INDY_RPC=$(INDY_RPC) SERVICO=$(SERVICO) XRPLEVM_RPC=$(XRPLEVM_RPC) XRPLEVM_COMET=$(XRPLEVM_COMET)"
 
 # antes de subir: docker, relogio e as portas desta maquina livres
@@ -456,7 +460,7 @@ down-baia-xrplevm:
 
 # ---- maquina do Fabric: rede, contratos na Indy, canais, depois cadastro, relayers e front
 up-baia-fabric: env
-	@$(MAKE) --no-print-directory up-fabric indy-deploy-ibc indy-deploy-fabric-msp handshake-fabric-indy \
+	@$(MAKE) --no-print-directory up-fabric indy-deploy-ibc indy-deploy-multicall3 indy-deploy-fabric-msp handshake-fabric-indy \
 		indy-deploy-emissor channel-emissao channel-pagamento-handshake
 	@client="$$($(MAKE) -s --no-print-directory baia-client-fabric)"; \
 	echo "Proximo (passo 4): make baia-autorizar-fabric CLIENT_FABRIC=$$client na maquina da XRPLEVM"; \

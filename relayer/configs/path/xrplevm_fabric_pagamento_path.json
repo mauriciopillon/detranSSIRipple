@@ -18,6 +18,7 @@
     "version": "fabric-events-1"
   },
   "strategy": {
-    "type": "naive"
+    "type": "naive",
+    "max-msg-length": 32
   }
 }

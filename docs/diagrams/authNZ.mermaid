@@ -19,28 +19,28 @@ sequenceDiagram
     rect rgb(219, 229, 241)
     Note over ven,reg: AuthN/Z <br/> Dados necessário já estão registrados na Indy-Besu
         comp->>front: solicita transferência <br/> (placa, valor, contas XRPL)
-        front->>svc: emite os pedidos de prova (nonce novo)
+        front->>svc: emite os pedidos de prova <br/> (papel, placa, nonce novo)
         front->>ven: pedido de prova <br/> (CNH e CRLV da placa)
-        ven-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
-        front->>comp: pedido de prova (CNH)
-        comp-->>front: prova AnonCreds (a VP) <br/> + nonce assinado com a chave do DID
+        ven-->>front: prova AnonCreds (a VP) <br/> + pedido (papel, placa, nonce) assinado com a chave do DID
+        front->>comp: pedido de prova <br/> (CNH, para a placa)
+        comp-->>front: prova AnonCreds (a VP) <br/> + pedido (papel, placa, nonce) assinado com a chave do DID
 
-        front->>cc_transf: SolicitarTransferencia <br/> (placa, ANONCREDS, provas, valor)
-        
         loop para cada prova
-            cc_transf->>svc: POST /verificar (prova, nonce assinado)
+            front->>svc: POST /verificar (prova, pedido assinado)
             svc->>reg: resolveSchema(schemaId)
             reg-->>svc: resultado
             svc->>reg: resolveCredentialDefinition(credDefId)
             reg-->>svc: resultado
             svc->>reg: resolveRevocationRegistryDefinition(revRegId) <br/> + resolveRevocationRegistryStatusList(revRegId)
             reg-->>svc: resultado
-            svc->>svc: verifica a VP, o nonce (novo e não usado) <br/> e a assinatura do nonce <br/> (endereço recuperado = DID revelado)
-            svc-->>cc_transf: 200, resultado (titular, placa, CredDefs)
+            svc->>svc: verifica a VP, o nonce (novo e não usado) <br/> e a assinatura do pedido <br/> (endereço recuperado = DID revelado)
+            svc-->>front: 200, veredito + atestado assinado (Ed25519) <br/> (papel, placa, nonce, titular, CredDefs, validade de 120 s)
         end
 
+        front->>cc_transf: SolicitarTransferencia <br/> (placa, ANONCREDS, atestados, valor)
+        cc_transf->>cc_transf: confere a assinatura (chaveServico da Config), <br/> papel, placa, validade e nonce não usado <br/> e marca o nonce como usado
         cc_transf->>cc_veic: reserva o veículo
-        Note over front,cc_veic: Se o resultado for positivo, a transferência segue. <br/> Senão, retorna um erro de autenticação.
+        Note over front,cc_veic: Prova recusada pelo serviço: sem atestado, nada vai ao Fabric. <br/> Atestado inválido, vencido ou reutilizado: o cc_transferencia recusa.
         cc_transf-->>front: pedido AGUARDANDO_PAGAMENTO
         front-->>comp: pedido criado
     end

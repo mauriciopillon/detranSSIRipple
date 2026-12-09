@@ -2,7 +2,8 @@
 """
 Gera o docker-compose.nos.yml da indy_besu a partir do config/rede.yaml:
 um servico de init (genesis, chaves e static-nodes num volume) e N
-validadores QBFT. O no 0 se chama indy_besu e fica nas portas do host.
+validadores QBFT. O no 0 fica nas portas do host. Os containers se chamam
+detran_indy_besu_validador_1..N (servicos do compose: indy_besu, indy_besu_1, ...).
 
 Uso: python3 gerar_compose.py [rede.yaml] [saida.yml]
 """
@@ -26,6 +27,11 @@ MINIMO_BFT = 4
 
 def nome_no(nome_rede, i):
     return nome_rede if i == 0 else f"{nome_rede}_{i}"
+
+
+# nome do container do no i (numerado a partir de 1)
+def container_no(i):
+    return f"detran_indy_besu_validador_{i + 1}"
 
 
 # host do no no enode: o besu nao aceita "_" em hostname
@@ -52,6 +58,7 @@ def gerar(cfg):
     servicos = {
         f"{nome}_init": {
             "image": IMAGEM,
+            "container_name": "detran_indy_besu_init",
             "build": dict(BUILD),
             "command": ["init"],
             "environment": {
@@ -78,7 +85,7 @@ def gerar(cfg):
         servico = {
             "image": IMAGEM,
             "build": dict(BUILD),
-            "container_name": no,
+            "container_name": container_no(i),
             "command": ["no"],
             "environment": {"NETWORK_NAME": nome, "NO_INDICE": str(i)},
             "volumes": [f"rede:{REDE_DIR}:ro"],

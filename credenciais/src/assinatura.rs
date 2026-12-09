@@ -16,7 +16,7 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn de_hex(texto: &str) -> Result<Vec<u8>, String> {
+pub fn de_hex(texto: &str) -> Result<Vec<u8>, String> {
     let texto = texto.strip_prefix("0x").unwrap_or(texto);
     if texto.len() % 2 != 0 {
         return Err("hex com tamanho impar".to_string());

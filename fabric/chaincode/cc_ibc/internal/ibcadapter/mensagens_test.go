@@ -164,6 +164,24 @@ func TestMensagem_EnvioFicaPendente(t *testing.T) {
 	}
 }
 
+// TestMensagem_LoteNoMesmoKeeper: varios envios no mesmo keeper (o
+// SendPackets) saem em sequencias seguidas, cada um com commitment e PENDENTE.
+func TestMensagem_LoteNoMesmoKeeper(t *testing.T) {
+	c := novoCenarioMensagens(t)
+	for i, dados := range []string{"a", "b", "c"} {
+		packet := c.enviar(t, dados)
+		if packet.Sequence != uint64(i+1) || string(packet.Data) != dados {
+			t.Fatalf("pacote %d inesperado: seq=%d data=%q", i, packet.Sequence, packet.Data)
+		}
+		if reg := c.registro(t, packet.Sequence); reg.Estado != ibcadapter.AckPendente {
+			t.Fatalf("esperava PENDENTE na sequencia %d, veio %+v", packet.Sequence, reg)
+		}
+	}
+	if n := len(c.k.ChannelKeeper.GetAllPacketCommitmentsAtChannel(c.ctx, portaTeste, c.canal)); n != 3 {
+		t.Fatalf("esperava 3 commitments, veio %d", n)
+	}
+}
+
 // TestMensagem_AckGuardadoComEvento confere que o ack fica guardado como veio
 // e emite AckRecebido.
 func TestMensagem_AckGuardadoComEvento(t *testing.T) {

@@ -6,7 +6,7 @@ name: detran-front
 
 services:
   front:
-    container_name: detran_front
+    container_name: detran_frontend
     build: .
     image: detran-front:local
     network_mode: host

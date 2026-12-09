@@ -47,7 +47,7 @@ type Config struct {
 	ContaXRPLDetran   string `json:"contaXRPLDetran"`   // recebe a taxa (informada na solicitacao de pagamento)
 	TaxaDetran        string `json:"taxaDetran"`        // inteiro em unidades minimas
 	PrazoPagamentoSeg int64  `json:"prazoPagamentoSeg"` // prazo para o comprador pagar
-	URLServico        string `json:"urlServico"`        // servico de credenciais que verifica as provas
+	ChaveServico      string `json:"chaveServico"`      // chave publica Ed25519 (hex) dos atestados do servico de credenciais
 
 	// emissao da nova CRLV pelo DetranEmissor na indy_besu
 	CredDefCRLV      string `json:"credDefCRLV"`      // CredDef da CRLV do Detran: a do vendedor e a da nova

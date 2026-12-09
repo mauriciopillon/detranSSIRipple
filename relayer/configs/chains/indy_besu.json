@@ -10,13 +10,14 @@
       "path": "m/44'/60'/0'/0/0"
     },
     "ibc_address": "0x30753E4A8aad7F8597332E813735Def5dD395028",
-    "average_block_time_msec": 1000,
-    "max_retry_for_inclusion": 5,
+    "multicall3_address": "0xA309A9d12633e2A24390d7909DC03014c79EB666",
+    "average_block_time_msec": 250,
+    "max_retry_for_inclusion": 120,
     "gas_estimate_rate": {
       "numerator": 3,
       "denominator": 2
     },
-    "max_gas_limit": 10000000,
+    "max_gas_limit": 200000000,
     "tx_type": "legacy",
     "abi_paths": []
   },

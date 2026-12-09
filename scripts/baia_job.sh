@@ -22,6 +22,7 @@
 #   MANTER_REDE  1: nao derruba ao terminar; segura ate 15 min antes do fim da alocacao
 #   DIR_NO       clone em cada no (padrao ~/detran-baia; reaproveitado entre execucoes)
 #   SAIDA_BASE   onde guardar (padrao /mnt/prj/$USER/detran-runs); cada execucao em <job>/
+#   SERVICO_THREADS  threads do servico de credenciais na maquina da indy (padrao 16)
 #
 # Ctrl-C, kill -USR1 <pid> ou 15 min antes do fim da alocacao: coleta e derruba.
 set -uo pipefail
@@ -39,11 +40,13 @@ PARAMS="${PARAMS:-}"
 MANTER_REDE="${MANTER_REDE:-0}"
 DIR_NO="${DIR_NO:-$HOME/detran-baia}"
 SAIDA_BASE="${SAIDA_BASE:-/mnt/prj/$USER/detran-runs}"
+SERVICO_THREADS="${SERVICO_THREADS:-16}"
 
 [[ "$REF" =~ ^[A-Za-z0-9._/-]+$ ]] || falhar "informe REF (branch, tag ou commit)"
 [[ -z "$JOB" || "$JOB" =~ ^[0-9]+$ ]] || falhar "JOB invalido: $JOB"
 [[ -z "$NOS" || "$NOS" =~ ^[a-z0-9]+,[a-z0-9]+,[a-z0-9]+$ ]] || falhar "NOS deve ser no_fabric,no_indy,no_xrplevm"
 [[ "$TEMPO" =~ ^[0-9:-]+$ ]] || falhar "TEMPO invalido: $TEMPO"
+[[ "$SERVICO_THREADS" =~ ^[1-9][0-9]{0,2}$ ]] || falhar "SERVICO_THREADS invalido: $SERVICO_THREADS"
 for caminho in "$REPO" "$DIR_NO" "$SAIDA_BASE" ${PARAMS:+"$PARAMS"}; do
 	[[ "$caminho" =~ ^/[A-Za-z0-9._/-]+$ ]] || falhar "caminho invalido: $caminho"
 done
@@ -151,6 +154,7 @@ INICIO="$(date +%s)"
 	for p in fabric indy xrplevm; do echo "$p=${NO[$p]} ${IP[$p]}"; done
 	echo "cenarios=$CENARIOS"
 	echo "params=$PARAMS"
+	echo "servico_threads=$SERVICO_THREADS"
 	echo "inicio=$(date -u -d "@$INICIO" +%FT%TZ)"
 } >"$SAIDA/info.txt"
 if [[ -n "$PARAMS" ]]; then
@@ -186,7 +190,7 @@ PIDS=()
 for p in fabric indy xrplevm; do
 	log "[$p] preparar"
 	executar "$p" "$CLONAR
-scripts/baia_no.sh preparar $p ${CONFIG[$p]}" &
+SERVICO_THREADS=$SERVICO_THREADS scripts/baia_no.sh preparar $p ${CONFIG[$p]}" &
 	FILHOS+=($!) PIDS+=($!)
 done
 esperar "${PIDS[@]}" || falhar "preparacao dos nos (veja $SAIDA/<papel>.log)"

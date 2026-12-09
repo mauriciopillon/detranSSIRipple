@@ -4,10 +4,12 @@
 // mesma prova (mesma prova e mesma assinatura) devolve a mesma resposta, porque
 // quem chama pode ser o chaincode, que roda uma vez por endossante e pode ser
 // reenviado pelo gateway. Outra prova para um pedido ja verificado e recusada.
+// Com o servico em varias threads, duas verificacoes do mesmo pedido podem
+// chegar juntas: a segunda espera a primeira (EmAndamento) e pega o veredito.
 
 use crate::assinatura::{hex, keccak};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // validade de um pedido emitido e ainda nao verificado
 pub const VALIDADE_PEDIDO_SEG: u64 = 600;
@@ -21,6 +23,8 @@ pub enum Verificacao {
     Nova { pedido: Value, criado: u64 },
     // a mesma prova ja foi verificada: devolve a resposta guardada
     Repetida(Value),
+    // outra thread esta verificando este pedido: esperar e perguntar de novo
+    EmAndamento,
 }
 
 #[derive(Default)]
@@ -29,6 +33,8 @@ pub struct Pedidos {
     emitidos: HashMap<String, (Value, u64)>,
     // nonce -> (resumo da prova e da assinatura, resposta, verificado em)
     verificados: HashMap<String, (String, Value, u64)>,
+    // nonces entre o Nova e o registrar/devolver
+    em_verificacao: HashSet<String>,
 }
 
 // resumo da prova e da assinatura; o serde_json ordena as chaves dos objetos,
@@ -54,15 +60,20 @@ impl Pedidos {
             }
             return Err(format!("pedido {id} ja verificado com outra prova"));
         }
+        if self.em_verificacao.contains(id) {
+            return Ok(Verificacao::EmAndamento);
+        }
         let (pedido, criado) = self
             .emitidos
             .remove(id)
             .ok_or_else(|| format!("pedido {id} desconhecido ou expirado"))?;
+        self.em_verificacao.insert(id.to_string());
         Ok(Verificacao::Nova { pedido, criado })
     }
 
     // guarda a resposta da primeira verificacao (aceita ou recusada)
     pub fn registrar(&mut self, id: &str, resumo: &str, resposta: Value, agora: u64) {
+        self.em_verificacao.remove(id);
         self.verificados
             .insert(id.to_string(), (resumo.to_string(), resposta, agora));
     }
@@ -70,6 +81,7 @@ impl Pedidos {
     // a verificacao falhou sem veredito (ex.: indy_besu fora do ar): o pedido
     // volta para poder ser verificado de novo
     pub fn devolver(&mut self, id: &str, pedido: Value, criado: u64) {
+        self.em_verificacao.remove(id);
         self.emitidos.insert(id.to_string(), (pedido, criado));
     }
 

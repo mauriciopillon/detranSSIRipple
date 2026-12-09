@@ -1,19 +1,27 @@
 // Servico AnonCreds do Detran em HTTP (JSON)
 // Endereco em SERVICO_ADDR (padrao 127.0.0.1:8080; make up-servico usa
 // 0.0.0.0:8080 para os containers dos chaincodes alcancarem o servico)
+// Atende em SERVICO_THREADS threads (padrao 16), cada uma com a sua conexao com
+// a indy_besu; pedidos em memoria sao comuns as threads.
 //
 //   GET  /saude
 //   GET  /artefatos                   artefatos do Detran lidos da indy_besu
 //   POST /artefatos                   publica (se a rede ainda nao tiver)
 //   GET  /carteiras                   carteiras de teste e suas credenciais
+//   GET  /carteiras/<nome ou did>     uma carteira (404 se nao existe)
 //   POST /carteiras  {nome, recriar?}  recriar: troca uma carteira que sobrou de outra rede
 //   GET  /emitidas
 //   POST /emitir     {tipo, carteira, valores}
 //   POST /revogar    {tipo, indice}
-//   POST /pedidos    {papel: vendedor|comprador, placa?}   -> {id, pedido}
-//   POST /provar     {carteira, pedido}  carteira de teste: prova + assinatura do nonce
+//   GET  /chave                       chave publica Ed25519 dos atestados
+//   POST /pedidos    {papel: vendedor|comprador, placa}    -> {id, pedido}
+//                    a placa vai no nome do pedido, que o titular assina
+//   POST /provar     {carteira, pedido}  carteira de teste: prova + assinatura
+//                    do pedido (nome e nonce) com a chave do DID
 //   POST /verificar  {pedido: id, prova, assinatura}        pedido de uso unico;
-//                    a mesma prova verificada de novo devolve a mesma resposta
+//                    a mesma prova verificada de novo devolve a mesma resposta.
+//                    Veredito aceito traz o atestado (veredito assinado, com
+//                    papel e placa do pedido) que vai para o cc_transferencia
 //   GET  /dids/<did>                  documento do DID, metadados (deactivated) e o hash
 //   POST /pagar      {carteira, idPagamento, destino, valor}  -> {vp, hash, conta}
 //                    a carteira assina o pagamento na XRPLEVM (RPC em XRPLEVM_RPC,
@@ -23,20 +31,97 @@
 // prova e a assinatura sairiam do dispositivo do titular.
 
 use detran_credenciais::{
+    atestado,
     carteira::{agora, Carteira},
     detran::{self, id_credencial, ArtefatosDetran},
-    ledger::BesuLedger,
+    ledger::{self, BesuLedger},
     oraculo, pagamento,
     pedidos::{self, Pedidos, Verificacao},
     verifier::{Veredito, Verifier},
 };
+use ed25519_dalek::SigningKey;
+use futures::FutureExt;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::thread;
+use std::time::{Duration, Instant};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
+
+// Falha da indy_besu que passa sozinha (ledger::transitorio) ou panic do VDR: o
+// indy-besu-vdr (submodulo oficial) faz unwrap em erros de RPC, e o panic
+// derrubaria o servico junto com os pedidos em memoria. Os dois viram erro; a
+// rota tenta de novo e, se as tentativas acabarem, responde 503.
+const INDISPONIVEL: &str = "indy_besu indisponivel";
+const TENTATIVAS: u32 = 3;
+const ESPERA_MS: u64 = 300;
+// quanto uma verificacao espera outra do mesmo pedido (a outra ja inclui as
+// novas tentativas)
+const ESPERA_ANDAMENTO_SEG: u64 = 30;
+
+async fn protegido<T>(consulta: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    match AssertUnwindSafe(consulta).catch_unwind().await {
+        Ok(resultado) => resultado,
+        Err(panic) => {
+            let motivo = panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("panic");
+            Err(format!("{INDISPONIVEL}: {motivo}"))
+        }
+    }
+}
+
+fn indisponivel(erro: &str) -> bool {
+    erro.starts_with(INDISPONIVEL) || ledger::transitorio(erro)
+}
+
+// Avalia a consulta de novo enquanto a falha for da indy_besu, com espera
+// crescente (300 ms, 600 ms)
+macro_rules! com_retentativa {
+    ($consulta:expr) => {{
+        let mut tentativa: u32 = 1;
+        loop {
+            match protegido($consulta).await {
+                Err(erro) if tentativa < TENTATIVAS && indisponivel(&erro) => {
+                    eprintln!("indy_besu: tentativa {tentativa} falhou, de novo ({erro})");
+                    async_std::task::sleep(Duration::from_millis(ESPERA_MS * tentativa as u64))
+                        .await;
+                    tentativa += 1;
+                }
+                resultado => break resultado,
+            }
+        }
+    }};
+}
+
+// Estado das threads de atendimento. Cada thread tem a sua conexao com a
+// indy_besu (Servico.ledger); o resto e comum.
+#[derive(Default)]
+struct Comum {
+    pedidos: Mutex<Pedidos>,
+    // rotas que gravam artefatos ou carteiras em disco: exclusivas (write);
+    // as demais rodam juntas (read)
+    escrita: RwLock<()>,
+    // CredDefs ja conferidas na rede: a definicao publicada nao muda, entao a
+    // consulta a indy_besu (uma por CredDef) sai so na primeira vez
+    publicados: Mutex<Option<String>>,
+}
 
 struct Servico {
     ledger: BesuLedger,
-    pedidos: Pedidos,
+    comum: Arc<Comum>,
+    // assina os atestados (atestado::carregar_chave)
+    chave: Arc<SigningKey>,
+}
+
+// trava sem envenenamento: um panic com a trava (ja tratado em protegido) nao
+// pode deixar as outras threads sem os pedidos
+fn travar<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 type Resposta = Result<(u16, Value), String>;
@@ -53,14 +138,29 @@ impl Servico {
     async fn artefatos(&self) -> Result<ArtefatosDetran, String> {
         let artefatos = detran::carregar()
             .map_err(|_| "artefatos do Detran ainda nao publicados".to_string())?;
-        if !detran::publicados(&self.ledger, &artefatos).await {
+        let chave: Vec<&str> = artefatos
+            .credenciais
+            .iter()
+            .map(|c| c.cred_def_id.as_str())
+            .collect();
+        let chave = chave.join(",");
+        if travar(&self.comum.publicados).as_deref() == Some(chave.as_str()) {
+            return Ok(artefatos);
+        }
+        if !detran::publicados(&self.ledger, &artefatos).await? {
             return Err("artefatos salvos nao estao nesta rede (POST /artefatos)".to_string());
         }
+        *travar(&self.comum.publicados) = Some(chave);
         Ok(artefatos)
     }
 
     // verificacao do Detran: veredito, mais o hash do documento do titular
-    async fn veredito(&self, pedido: &Value, prova: Value, assinatura: &str) -> Result<Value, String> {
+    async fn veredito(
+        &self,
+        pedido: &Value,
+        prova: Value,
+        assinatura: &str,
+    ) -> Result<Value, String> {
         let artefatos = self.artefatos().await?;
         let request = serde_json::from_value(pedido.clone()).map_err(|e| e.to_string())?;
         let prova = serde_json::from_value(prova).map_err(|e| format!("prova: {e}"))?;
@@ -81,7 +181,24 @@ impl Servico {
         Ok(resposta)
     }
 
-    async fn tratar(&mut self, metodo: &Method, caminho: &str, corpo: &Value) -> Resposta {
+    // tira o pedido dos emitidos para verificar (Nova) ou devolve o veredito
+    // guardado (Repetida); se outra thread esta verificando o mesmo pedido,
+    // espera o veredito dela. A trava nao fica com a thread durante a espera.
+    async fn reservar(&self, id: &str, resumo: &str) -> Result<Verificacao, String> {
+        let limite = Instant::now() + Duration::from_secs(ESPERA_ANDAMENTO_SEG);
+        loop {
+            let verificacao = travar(&self.comum.pedidos).verificar(id, resumo, agora())?;
+            if !matches!(verificacao, Verificacao::EmAndamento) {
+                return Ok(verificacao);
+            }
+            if Instant::now() >= limite {
+                return Err(format!("{INDISPONIVEL}: pedido {id} ainda em verificacao"));
+            }
+            async_std::task::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    async fn tratar(&self, metodo: &Method, caminho: &str, corpo: &Value) -> Resposta {
         match (metodo, caminho) {
             (Method::Get, "/saude") => Ok((200, json!({"ok": true}))),
             (Method::Get, "/artefatos") => {
@@ -98,6 +215,41 @@ impl Servico {
             (Method::Get, "/carteiras") => {
                 let lista: Vec<Value> = Carteira::listar()?.iter().map(Carteira::resumo).collect();
                 Ok((200, json!(lista)))
+            }
+            // uma carteira pelo nome ou pelo DID (indice DID -> carteira), sem ler
+            // todas: o cadastro em lote e o pagamento pelo front liam a lista inteira
+            (Method::Get, caminho) if caminho.starts_with("/carteiras/did:") => {
+                let did = &caminho["/carteiras/".len()..];
+                if !did
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '-' | '_' | '.'))
+                {
+                    return Ok((400, json!({"erro": format!("DID invalido: {did}")})));
+                }
+                match Carteira::do_did(did)? {
+                    Some(carteira) => Ok((200, carteira.resumo())),
+                    None => Ok((
+                        404,
+                        json!({"erro": format!("nenhuma carteira com o DID {did}")}),
+                    )),
+                }
+            }
+            (Method::Get, caminho) if caminho.starts_with("/carteiras/") => {
+                let nome = &caminho["/carteiras/".len()..];
+                if nome.is_empty()
+                    || !nome
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                {
+                    return Ok((
+                        400,
+                        json!({"erro": format!("nome de carteira invalido: {nome}")}),
+                    ));
+                }
+                if !Carteira::existe(nome) {
+                    return Ok((404, json!({"erro": format!("carteira {nome} nao existe")})));
+                }
+                Ok((200, Carteira::carregar(nome)?.resumo()))
             }
             (Method::Post, "/carteiras") => {
                 let nome = campo(corpo, "nome")?;
@@ -122,6 +274,7 @@ impl Servico {
                                 "carteira": e.carteira,
                                 "valores": e.valores,
                                 "revogada": e.revogada,
+                                "reservada": e.reservada,
                             })
                         })
                     })
@@ -165,11 +318,17 @@ impl Servico {
                     json!({"id": id_credencial(tipo, indice), "revogada": true}),
                 ))
             }
+            (Method::Get, "/chave") => Ok((
+                200,
+                json!({"algoritmo": "ed25519", "versao": atestado::VERSAO,
+                       "chave": atestado::chave_publica(&self.chave)}),
+            )),
             (Method::Post, "/pedidos") => {
                 let artefatos = self.artefatos().await?;
-                let pedido = match campo(corpo, "papel")? {
-                    "vendedor" => detran::pedido_vendedor(&artefatos, campo(corpo, "placa")?)?,
-                    "comprador" => detran::pedido_comprador(&artefatos)?,
+                let (papel, placa) = (campo(corpo, "papel")?, campo(corpo, "placa")?);
+                let pedido = match papel {
+                    "vendedor" => detran::pedido_vendedor(&artefatos, placa)?,
+                    "comprador" => detran::pedido_comprador(&artefatos, placa)?,
                     outro => {
                         return Err(format!(
                             "papel {outro} desconhecido (vendedor ou comprador)"
@@ -177,17 +336,19 @@ impl Servico {
                     }
                 };
                 let id = pedido["nonce"].as_str().unwrap_or_default().to_string();
-                self.pedidos.emitir(&id, pedido.clone(), agora());
+                // papel e placa ficam no servico: o atestado usa estes, nao os do cliente
+                let guardado = json!({"pedido": pedido, "papel": papel, "placa": placa});
+                travar(&self.comum.pedidos).emitir(&id, guardado, agora());
                 Ok((201, json!({"id": id, "pedido": pedido})))
             }
             (Method::Post, "/provar") => {
                 let carteira = Carteira::carregar(campo(corpo, "carteira")?)?;
                 let pedido = corpo.get("pedido").ok_or("campo pedido obrigatorio")?;
-                let nonce = campo(pedido, "nonce")?;
+                let mensagem = Verifier::mensagem_do_titular(pedido)?;
                 let (prova, usadas) = carteira.provar(&self.ledger, pedido).await?;
                 Ok((
                     200,
-                    json!({"prova": prova, "assinatura": carteira.assinar(nonce)?, "usadas": usadas}),
+                    json!({"prova": prova, "assinatura": carteira.assinar(&mensagem)?, "usadas": usadas}),
                 ))
             }
             (Method::Post, "/verificar") => {
@@ -195,17 +356,40 @@ impl Servico {
                 let assinatura = campo(corpo, "assinatura")?;
                 let prova_json = corpo.get("prova").cloned().unwrap_or_default();
                 let resumo = pedidos::resumo(&prova_json, assinatura);
-                let (pedido, criado) = match self.pedidos.verificar(id, &resumo, agora())? {
-                    Verificacao::Repetida(resposta) => return Ok((200, resposta)),
+                let (guardado, criado) = match self.reservar(id, &resumo).await? {
                     Verificacao::Nova { pedido, criado } => (pedido, criado),
+                    Verificacao::Repetida(resposta) => return Ok((200, resposta)),
+                    Verificacao::EmAndamento => unreachable!("reservar espera o andamento"),
                 };
-                match self.veredito(&pedido, prova_json, assinatura).await {
-                    Ok(resposta) => {
-                        self.pedidos.registrar(id, &resumo, resposta.clone(), agora());
+                // o pedido ja saiu dos emitidos: as novas tentativas ficam aqui
+                // dentro, e sem veredito ele volta (devolver)
+                let veredito = com_retentativa!(self.veredito(
+                    &guardado["pedido"],
+                    prova_json.clone(),
+                    assinatura
+                ));
+                match veredito {
+                    Ok(mut resposta) => {
+                        if resposta["valida"] == json!(true) {
+                            resposta["atestado"] = atestado::atestar(
+                                &self.chave,
+                                guardado["papel"].as_str().unwrap_or_default(),
+                                guardado["placa"].as_str().unwrap_or_default(),
+                                id,
+                                &resposta,
+                                agora(),
+                            );
+                        }
+                        travar(&self.comum.pedidos).registrar(
+                            id,
+                            &resumo,
+                            resposta.clone(),
+                            agora(),
+                        );
                         Ok((200, resposta))
                     }
                     Err(e) => {
-                        self.pedidos.devolver(id, pedido, criado);
+                        travar(&self.comum.pedidos).devolver(id, guardado, criado);
                         Err(e)
                     }
                 }
@@ -263,51 +447,191 @@ fn responder(request: Request, status: u16, corpo: &Value) {
     let _ = request.respond(response);
 }
 
-fn main() {
-    async_std::task::block_on(async {
-        let ledger = BesuLedger::new().await.unwrap_or_else(|e| panic!("{e}"));
-        let addr = std::env::var("SERVICO_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
-        let server = Server::http(&addr).expect("nao foi possivel iniciar o HTTP");
-        let mut servico = Servico {
-            ledger,
-            pedidos: Pedidos::default(),
-        };
-        println!("Servico AnonCreds do Detran em http://{addr}");
+// rotas que gravam artefatos ou carteiras em disco
+fn grava(metodo: &Method, caminho: &str) -> bool {
+    *metodo == Method::Post
+        && matches!(
+            caminho,
+            "/emitir" | "/revogar" | "/artefatos" | "/carteiras"
+        )
+}
 
-        for mut request in server.incoming_requests() {
-            let metodo = request.method().clone();
-            let caminho = request
-                .url()
-                .split('?')
-                .next()
-                .unwrap_or_default()
-                .to_string();
-            let mut texto = String::new();
-            if request.as_reader().read_to_string(&mut texto).is_err() {
-                responder(request, 400, &json!({"erro": "corpo ilegivel"}));
-                continue;
-            }
-            let corpo: Value = if texto.trim().is_empty() {
-                Value::Null
-            } else {
-                match serde_json::from_str(&texto) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        responder(
-                            request,
-                            400,
-                            &json!({"erro": format!("JSON invalido: {e}")}),
-                        );
-                        continue;
-                    }
-                }
-            };
-            let (status, resposta) = match servico.tratar(&metodo, &caminho, &corpo).await {
-                Ok(r) => r,
-                Err(erro) => (400, json!({"erro": erro})),
-            };
-            println!("{metodo} {caminho} -> {status}");
-            responder(request, status, &resposta);
+impl Servico {
+    async fn atender(&self, mut request: Request) {
+        let metodo = request.method().clone();
+        let caminho = request
+            .url()
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .to_string();
+        let mut texto = String::new();
+        if request.as_reader().read_to_string(&mut texto).is_err() {
+            responder(request, 400, &json!({"erro": "corpo ilegivel"}));
+            return;
         }
-    });
+        let corpo: Value = if texto.trim().is_empty() {
+            Value::Null
+        } else {
+            match serde_json::from_str(&texto) {
+                Ok(v) => v,
+                Err(e) => {
+                    responder(
+                        request,
+                        400,
+                        &json!({"erro": format!("JSON invalido: {e}")}),
+                    );
+                    return;
+                }
+            }
+        };
+        let resultado = if grava(&metodo, &caminho) {
+            let _so_esta = self
+                .comum
+                .escrita
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            // e entre processos: o oraculo tambem grava o detran.json e as carteiras
+            match detran::travar() {
+                Ok(_trava) => protegido(self.tratar(&metodo, &caminho, &corpo)).await,
+                Err(e) => Ok((500, json!({"erro": format!("trava do detran.json: {e}")}))),
+            }
+        } else {
+            let _junto = self.comum.escrita.read().unwrap_or_else(|e| e.into_inner());
+            // so as rotas que podem ser repetidas sem efeito novo tentam de
+            // novo inteiras; o /verificar tenta de novo so o veredito
+            let repetivel =
+                metodo == Method::Get || matches!(caminho.as_str(), "/pedidos" | "/provar");
+            if repetivel {
+                com_retentativa!(self.tratar(&metodo, &caminho, &corpo))
+            } else {
+                protegido(self.tratar(&metodo, &caminho, &corpo)).await
+            }
+        };
+        let (status, resposta) = match resultado {
+            Ok(r) => r,
+            Err(erro) if indisponivel(&erro) => (503, json!({"erro": erro})),
+            Err(erro) => (400, json!({"erro": erro})),
+        };
+        println!("{metodo} {caminho} -> {status}");
+        responder(request, status, &resposta);
+    }
+}
+
+// threads de atendimento (SERVICO_THREADS, padrao 16): a verificacao das provas
+// e CPU, e uma thread so limitava o servico a um nucleo
+fn threads() -> usize {
+    std::env::var("SERVICO_THREADS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&n| n > 0)
+        .unwrap_or(16)
+}
+
+fn main() {
+    let addr = std::env::var("SERVICO_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".to_string());
+    let server = Arc::new(Server::http(&addr).expect("nao foi possivel iniciar o HTTP"));
+    let comum = Arc::new(Comum::default());
+    let chave = Arc::new(atestado::carregar_chave().unwrap_or_else(|e| {
+        eprintln!("chave dos atestados: {e}");
+        std::process::exit(1)
+    }));
+    let n = threads();
+    let atendentes: Vec<_> = (0..n)
+        .map(|i| {
+            let server = Arc::clone(&server);
+            let comum = Arc::clone(&comum);
+            let chave = Arc::clone(&chave);
+            thread::Builder::new()
+                .name(format!("atendente-{i}"))
+                .spawn(move || {
+                    async_std::task::block_on(async {
+                        // sem a indy_besu na subida o processo sai (e o
+                        // container reinicia), como com uma thread
+                        let ledger = BesuLedger::new().await.unwrap_or_else(|e| {
+                            eprintln!("{e}");
+                            std::process::exit(1)
+                        });
+                        let servico = Servico {
+                            ledger,
+                            comum,
+                            chave,
+                        };
+                        for request in server.incoming_requests() {
+                            servico.atender(request).await;
+                        }
+                    })
+                })
+                .expect("nao foi possivel criar a thread de atendimento")
+        })
+        .collect();
+    println!(
+        "Servico AnonCreds do Detran em http://{addr} ({n} threads, atestados com a chave {})",
+        atestado::chave_publica(&chave)
+    );
+    for atendente in atendentes {
+        let _ = atendente.join();
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::cell::Cell;
+
+    // consulta que falha (panic ou erro) nas primeiras `falhas` chamadas
+    fn consulta(
+        chamadas: &Cell<u32>,
+        falhas: u32,
+        com_panic: bool,
+    ) -> impl Future<Output = Result<u32, String>> {
+        chamadas.set(chamadas.get() + 1);
+        let n = chamadas.get();
+        async move {
+            if n > falhas {
+                return Ok(n);
+            }
+            if com_panic {
+                panic!("called `Result::unwrap()` on an `Err` value: ClientUnexpectedError");
+            }
+            Err("CredDef x: Ledger Client: Unexpected error occurred: -32603".to_string())
+        }
+    }
+
+    #[test]
+    fn panic_do_vdr_vira_erro_e_tenta_de_novo() {
+        let chamadas = Cell::new(0);
+        let r = async_std::task::block_on(async { com_retentativa!(consulta(&chamadas, 2, true)) });
+        assert_eq!(r, Ok(3));
+        assert_eq!(chamadas.get(), 3);
+    }
+
+    #[test]
+    fn falha_transitoria_esgota_as_tentativas() {
+        let chamadas = Cell::new(0);
+        let r =
+            async_std::task::block_on(async { com_retentativa!(consulta(&chamadas, 9, false)) });
+        assert!(indisponivel(&r.unwrap_err()));
+        assert_eq!(chamadas.get(), TENTATIVAS);
+    }
+
+    #[test]
+    fn erro_da_rede_nao_repete() {
+        let chamadas = Cell::new(0);
+        let r: Result<u32, String> = async_std::task::block_on(async {
+            com_retentativa!({
+                chamadas.set(chamadas.get() + 1);
+                async { Err("pedido x desconhecido ou expirado".to_string()) }
+            })
+        });
+        assert!(!indisponivel(&r.unwrap_err()));
+        assert_eq!(chamadas.get(), 1);
+    }
+
+    #[test]
+    fn panic_sem_repeticao_vira_503() {
+        let chamadas = Cell::new(0);
+        let r = async_std::task::block_on(protegido(consulta(&chamadas, 1, true)));
+        assert!(r.unwrap_err().starts_with(INDISPONIVEL));
+    }
 }

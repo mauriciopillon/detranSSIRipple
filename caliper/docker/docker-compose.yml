@@ -20,6 +20,8 @@ services:
       CALIPER_RUN_ID: ${CALIPER_RUN_ID:-}
       CALIPER_RESULTS_SUBDIR: ${CALIPER_RESULTS_SUBDIR:-}
       CALIPER_PUSHGATEWAY: ${CALIPER_PUSHGATEWAY-http://127.0.0.1:9191}
+      # pares preparados ao mesmo tempo no pagar-pedidos (padrao 8)
+      PREPARAR_PARALELO: ${PREPARAR_PARALELO:-8}
       # vazios nesta maquina; na baia, o servico e a XRPLEVM das outras maquinas
       CALIPER_SERVICO_URL: ${CALIPER_SERVICO_URL:-}
       CALIPER_XRPLEVM_RPC: ${CALIPER_XRPLEVM_RPC:-}

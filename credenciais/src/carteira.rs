@@ -4,7 +4,7 @@
 
 use crate::{
     assinatura,
-    detran::{dados_dir, id_credencial, tails_dir},
+    detran::{dados_dir, gravar_atomico, id_credencial, tails_dir},
     ledger::BesuLedger,
     revogacao,
     wallet::{BesuWallet, IndyWallet},
@@ -23,7 +23,8 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -56,8 +57,113 @@ pub struct Carteira {
     pub credenciais: Vec<CredencialGuardada>,
 }
 
+fn pasta() -> PathBuf {
+    dados_dir().join("carteiras")
+}
+
 fn arquivo(nome: &str) -> PathBuf {
-    dados_dir().join("carteiras").join(format!("{nome}.json"))
+    pasta().join(format!("{nome}.json"))
+}
+
+fn ler(path: &Path) -> Result<Carteira, String> {
+    let bz = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_slice(&bz).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+// nomes das carteiras de uma pasta, em ordem
+fn nomes_em(dir: &Path) -> Result<Vec<String>, String> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut nomes: Vec<String> = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|n| n.strip_suffix(".json").map(str::to_string))
+        .collect();
+    nomes.sort();
+    Ok(nomes)
+}
+
+// Indice DID -> nome das carteiras de uma pasta, para achar a carteira de um
+// titular sem ler e desserializar todas (cada uma guarda as credenciais
+// inteiras). A carteira achada pelo indice e conferida ao carregar (o DID tem
+// de bater); se o DID falta ou nao bate (carteira nova, recriada ou apagada), o
+// indice e refeito lendo so o DID de cada arquivo. Vale a mesma regra da busca
+// em todas: a primeira carteira, por nome, com o DID.
+struct Indice {
+    dir: PathBuf,
+    nomes: HashMap<String, String>,
+    refeito: u32,
+}
+
+#[derive(Deserialize)]
+struct SoDid {
+    did: String,
+}
+
+impl Indice {
+    fn refazer(&mut self) -> Result<(), String> {
+        let mut nomes = HashMap::new();
+        for nome in nomes_em(&self.dir)? {
+            let path = self.dir.join(format!("{nome}.json"));
+            let bz = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let c: SoDid =
+                serde_json::from_slice(&bz).map_err(|e| format!("{}: {e}", path.display()))?;
+            nomes.entry(c.did.to_ascii_lowercase()).or_insert(nome);
+        }
+        self.nomes = nomes;
+        self.refeito += 1;
+        Ok(())
+    }
+}
+
+// um indice por processo (servico e oraculo), da pasta de carteiras atual
+static INDICE: Mutex<Option<Indice>> = Mutex::new(None);
+
+// nome da carteira do DID no indice da pasta; refazer: le os DIDs de novo antes
+fn nome_no_indice(
+    indice: &Mutex<Option<Indice>>,
+    dir: &Path,
+    did: &str,
+    refazer: bool,
+) -> Result<Option<String>, String> {
+    let mut guarda = indice.lock().unwrap_or_else(|e| e.into_inner());
+    let atual = match guarda.take() {
+        Some(i) if i.dir == dir => i,
+        _ => Indice {
+            dir: dir.to_path_buf(),
+            nomes: HashMap::new(),
+            refeito: 0,
+        },
+    };
+    let i = guarda.insert(atual);
+    if refazer {
+        i.refazer()?;
+    }
+    Ok(i.nomes.get(&did.to_ascii_lowercase()).cloned())
+}
+
+// carteira com o DID (sem diferenciar maiusculas), ou None. A carteira e lida
+// fora da trava do indice
+fn buscar_em(
+    indice: &Mutex<Option<Indice>>,
+    dir: &Path,
+    did: &str,
+) -> Result<Option<Carteira>, String> {
+    let carregar = |nome: &str| {
+        ler(&dir.join(format!("{nome}.json")))
+            .ok()
+            .filter(|c| c.did.eq_ignore_ascii_case(did))
+    };
+    if let Some(c) = nome_no_indice(indice, dir, did, false)?
+        .as_deref()
+        .and_then(carregar)
+    {
+        return Ok(Some(c));
+    }
+    Ok(nome_no_indice(indice, dir, did, true)?
+        .as_deref()
+        .and_then(carregar))
 }
 
 pub fn agora() -> u64 {
@@ -106,17 +212,19 @@ impl Carteira {
 
     // todas as carteiras de <dados>/carteiras, por nome
     pub fn listar() -> Result<Vec<Carteira>, String> {
-        let dir = dados_dir().join("carteiras");
-        if !dir.is_dir() {
-            return Ok(Vec::new());
-        }
-        let mut nomes: Vec<String> = fs::read_dir(&dir)
-            .map_err(|e| e.to_string())?
-            .filter_map(|e| e.ok()?.file_name().into_string().ok())
-            .filter_map(|n| n.strip_suffix(".json").map(str::to_string))
-            .collect();
-        nomes.sort();
-        nomes.iter().map(|n| Carteira::carregar(n)).collect()
+        nomes_em(&pasta())?
+            .iter()
+            .map(|n| Carteira::carregar(n))
+            .collect()
+    }
+
+    // carteira do titular pelo DID, pelo indice (sem ler todas)
+    pub fn do_did(did: &str) -> Result<Option<Carteira>, String> {
+        buscar_em(&INDICE, &pasta(), did)
+    }
+
+    pub fn existe(nome: &str) -> bool {
+        arquivo(nome).exists()
     }
 
     pub fn carregar(nome: &str) -> Result<Carteira, String> {
@@ -130,7 +238,7 @@ impl Carteira {
         let path = arquivo(&self.nome);
         fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         let bz = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(&path, bz).map_err(|e| format!("{}: {e}", path.display()))
+        gravar_atomico(&path, &bz)
     }
 
     // credenciais guardadas sem a assinatura: tipo, indice e valores
@@ -264,9 +372,10 @@ impl Carteira {
         Ok((prova, usadas))
     }
 
-    // assinatura do nonce com a chave do DID da carteira (prova de controle)
-    pub fn assinar(&self, nonce: &str) -> Result<String, String> {
-        assinatura::assinar(&self.chave, nonce)
+    // assinatura do pedido (Verifier::mensagem_do_titular) com a chave do DID
+    // da carteira: prova de controle do DID e consentimento do titular
+    pub fn assinar(&self, mensagem: &str) -> Result<String, String> {
+        assinatura::assinar(&self.chave, mensagem)
     }
 
     // indice da primeira credencial nao revogada que atende as restricoes do item
@@ -403,5 +512,80 @@ fn satisfaz(c: &Credential, predicado: &Value) -> bool {
         Some("<=") => valor <= alvo,
         Some("<") => valor < alvo,
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use std::env;
+
+    fn gravar(dir: &Path, nome: &str, did: &str) {
+        let c = Carteira {
+            nome: nome.to_string(),
+            did: did.to_string(),
+            chave: String::new(),
+            did_legado: String::new(),
+            link_secret: indy_credx::prover::create_link_secret().unwrap(),
+            credenciais: Vec::new(),
+        };
+        let bz = serde_json::to_vec(&c).unwrap();
+        gravar_atomico(&dir.join(format!("{nome}.json")), &bz).unwrap();
+    }
+
+    fn achar(indice: &Mutex<Option<Indice>>, dir: &Path, did: &str) -> Option<String> {
+        buscar_em(indice, dir, did).unwrap().map(|c| c.nome)
+    }
+
+    fn refeito(indice: &Mutex<Option<Indice>>) -> u32 {
+        indice.lock().unwrap().as_ref().map_or(0, |i| i.refeito)
+    }
+
+    #[test]
+    fn indice_acha_pelo_did_e_se_refaz_quando_as_carteiras_mudam() {
+        let dir = env::temp_dir().join(format!("detran-indice-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        gravar(&dir, "b", "did:ethr:0xBB");
+        gravar(&dir, "a", "did:ethr:0xAA");
+        gravar(&dir, "c", "did:ethr:0xaa");
+        let indice = Mutex::new(None);
+
+        // primeira carteira por nome, sem diferenciar maiusculas
+        assert_eq!(achar(&indice, &dir, "did:ethr:0xaA").as_deref(), Some("a"));
+        assert_eq!(achar(&indice, &dir, "did:ethr:0xbb").as_deref(), Some("b"));
+        assert_eq!(refeito(&indice), 1);
+
+        // DID sem carteira
+        assert_eq!(achar(&indice, &dir, "did:ethr:0xCC"), None);
+        assert_eq!(refeito(&indice), 2);
+
+        // carteira recriada com outro DID: o antigo deixa de achar, o novo acha
+        gravar(&dir, "b", "did:ethr:0xDD");
+        assert_eq!(achar(&indice, &dir, "did:ethr:0xBB"), None);
+        assert_eq!(achar(&indice, &dir, "did:ethr:0xDD").as_deref(), Some("b"));
+
+        // carteira nova e carteira apagada
+        gravar(&dir, "e", "did:ethr:0xEE");
+        assert_eq!(achar(&indice, &dir, "did:ethr:0xEE").as_deref(), Some("e"));
+        fs::remove_file(dir.join("a.json")).unwrap();
+        assert_eq!(achar(&indice, &dir, "did:ethr:0xAA").as_deref(), Some("c"));
+
+        // acertos seguidos nao releem a pasta
+        let antes = refeito(&indice);
+        for _ in 0..5 {
+            assert_eq!(achar(&indice, &dir, "did:ethr:0xEE").as_deref(), Some("e"));
+        }
+        assert_eq!(refeito(&indice), antes);
+
+        // outra pasta: indice novo
+        let outra = dir.join("outra");
+        fs::create_dir_all(&outra).unwrap();
+        gravar(&outra, "x", "did:ethr:0xEE");
+        assert_eq!(
+            achar(&indice, &outra, "did:ethr:0xEE").as_deref(),
+            Some("x")
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -181,16 +181,12 @@ func (r *msgResult) Events() []core.MsgEventLog { return r.events }
 
 var _ core.MsgResult = (*msgResult)(nil)
 
-// SendMsgs envia as Msgs uma a uma (cada uma é uma transação) e avisa o
+// SendMsgs envia as Msgs (cada uma e uma transacao, ver enviarMsgs) e avisa o
 // listener.
 func (c *Chain) SendMsgs(ctx context.Context, msgs []sdk.Msg) ([]core.MsgID, error) {
-	ids := make([]core.MsgID, 0, len(msgs))
-	for _, msg := range msgs {
-		id, err := c.sendMsg(ctx, msg)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
+	ids, err := enviarMsgs(ctx, msgs, c.sendMsg)
+	if err != nil {
+		return nil, err
 	}
 	if c.listener != nil {
 		if err := c.listener.OnSentMsg(ctx, msgs); err != nil {
@@ -448,27 +444,44 @@ func (c *Chain) QueryUnreceivedPackets(ctx core.QueryContext, seqs []uint64) ([]
 }
 
 // QueryUnreceivedAcknowledgements devolve, das sequences informadas, as que
-// ainda têm commitment aqui, ou seja, cujo ack ainda não chegou.
+// ainda tem commitment aqui, ou seja, cujo ack ainda nao chegou. Uma consulta so
+// (as sequencias em aberto do channel), sem prova: e so um filtro.
 func (c *Chain) QueryUnreceivedAcknowledgements(ctx core.QueryContext, seqs []uint64) ([]uint64, error) {
+	emAberto, err := c.querySequenciasEmAberto()
+	if err != nil {
+		return nil, err
+	}
+	aberto := make(map[uint64]bool, len(emAberto))
+	for _, seq := range emAberto {
+		aberto[seq] = true
+	}
 	var unreceived []uint64
 	for _, seq := range seqs {
-		icsPath := host.PacketCommitmentPath(c.PathEnd.PortID, c.PathEnd.ChannelID, seq)
-		if _, _, _, err := c.proveAndQuery(icsPath); err == nil {
-			// commitment ainda existe -> ack ainda não foi processado
+		if aberto[seq] {
 			unreceived = append(unreceived, seq)
 		}
 	}
 	return unreceived, nil
 }
 
-// queryNextSequenceSend devolve a próxima sequence de envio do channel: o
-// limite ao procurar pacotes enviados.
-func (c *Chain) queryNextSequenceSend() (uint64, error) {
-	bz, err := c.gw.evaluate("QueryNextSequenceSend", c.PathEnd.PortID, c.PathEnd.ChannelID)
+// querySequenciasEmAberto devolve as sequencias dos pacotes enviados pelo
+// channel que ainda tem commitment (sem ack nem timeout), em ordem.
+func (c *Chain) querySequenciasEmAberto() ([]uint64, error) {
+	bz, err := c.gw.evaluate("QueryPacketCommitmentSequences", c.PathEnd.PortID, c.PathEnd.ChannelID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return strconv.ParseUint(string(bz), 10, 64)
+	if len(bz) == 0 {
+		return nil, nil
+	}
+	partes := strings.Split(string(bz), ",")
+	seqs := make([]uint64, len(partes))
+	for i, parte := range partes {
+		if seqs[i], err = strconv.ParseUint(parte, 10, 64); err != nil {
+			return nil, fmt.Errorf("fabric: unexpected QueryPacketCommitmentSequences response %q: %w", bz, err)
+		}
+	}
+	return seqs, nil
 }
 
 // querySentPacket busca no cc_ibc o pacote completo enviado numa sequence (o
@@ -486,13 +499,16 @@ func (c *Chain) querySentPacket(seq uint64) (*chantypes.Packet, error) {
 }
 
 // QueryUnfinalizedRelayPackets descobre os pacotes enviados por este Fabric
-// que a outra chain ainda não recebeu: lê cada pacote do cc_ibc e filtra com a
-// outra chain. O nome vem da interface; no Fabric não existe "não finalizado",
+// que a outra chain ainda nao recebeu: le do cc_ibc os pacotes ainda em aberto
+// (com commitment) e filtra com a outra chain. O nome vem da interface; no Fabric não existe "não finalizado",
 // mas é aqui que o relayer acha os pacotes a entregar.
 func (c *Chain) QueryUnfinalizedRelayPackets(ctx core.QueryContext, counterparty core.LightClientICS04Querier) (core.PacketInfoList, error) {
-	nextSeq, err := c.queryNextSequenceSend()
+	// so os pacotes ainda com commitment: o SentPacketStore guarda o historico
+	// inteiro, e um pacote ja resolvido (ack ou timeout) relayado de novo vira
+	// um Timeout repetido a cada ciclo (o cc_ibc responde NOOP)
+	emAberto, err := c.querySequenciasEmAberto()
 	if err != nil {
-		return nil, fmt.Errorf("fabric: failed to query next sequence send: %w", err)
+		return nil, fmt.Errorf("fabric: failed to query packet commitments: %w", err)
 	}
 
 	// EventHeight não tem um equivalente real aqui (Fabric não indexa
@@ -508,7 +524,7 @@ func (c *Chain) QueryUnfinalizedRelayPackets(ctx core.QueryContext, counterparty
 	eventHeight := clienttypes.NewHeight(0, currentSeq)
 
 	var packets core.PacketInfoList
-	for seq := uint64(1); seq < nextSeq; seq++ {
+	for _, seq := range emAberto {
 		packet, err := c.querySentPacket(seq)
 		if err != nil {
 			// Não deveria acontecer (a sequence só avança em SendPacket
