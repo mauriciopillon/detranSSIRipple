@@ -22,6 +22,7 @@ Fabric	1	Removendo estado do relayer da emissão	-	-
 Indy-Besu	1	Derrubando containers	-	-
 Indy-Besu	1	Removendo volumes (genesis e chaves)	Volume [^ ]+ +Removed	Volume [^ ]+ +Remov
 Indy-Besu	1	Removendo rede Docker	Network [^ ]+ +Removed	Network [^ ]+ +Remov
+Indy-Besu	1	Removendo carteiras de teste do serviço	-	Removendo as carteiras de teste
 XRPLEVM	1	Derrubando containers	-	-
 XRPLEVM	1	Removendo volumes	Volume [^ ]+ +Removed	Volume [^ ]+ +Remov
 XRPLEVM	1	Removendo rede Docker	-	-

@@ -254,6 +254,9 @@ up-indy: $(INDY_NOS)
 down-indy: $(INDY_NOS)
 	@echo "Parando a indy_besu..."
 	@$(INDY_COMPOSE) down -v --remove-orphans
+	@# as credenciais das carteiras nao provam mais sem a rede em que foram emitidas
+	@echo "Removendo as carteiras de teste do servico de credenciais..."
+	@rm -rf $(CREDENCIAIS_DIR)/dados/carteiras
 
 # instala as dependencias do yui-ibc-solidity 
 yui-ibc-deps:
