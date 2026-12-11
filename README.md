@@ -22,6 +22,14 @@
 
 ---
 
+## 🎬 Demonstração
+
+<video src="docs/video_ssiripple.mp4" controls width="100%"></video>
+
+[Baixar o vídeo](docs/video_ssiripple.mp4)
+
+---
+
 # 📑 Índice
 
 - [📁 Estrutura do Projeto](#-estrutura-do-projeto)
