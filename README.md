@@ -171,9 +171,10 @@ make down-observabilidade   # se estiver no ar
 
 # 🖥 Transferência pela interface
 
-O `make up` já deixa clientes e veículos cadastrados, lidos de
-[`fabric/dados_iniciais/`](fabric/dados_iniciais/): 10 clientes com carteira e CNH
-(`clientes.csv`), cada um com 100000 XRP na XRPLEVM, e 10 veículos com a CRLV na carteira do proprietário (`veiculos.csv`).
+O `make up` sobe a rede sem clientes nem veículos. Para ter dados de exemplo, rode
+`make cadastro-inicial` depois do `make up`: ele lê [`fabric/dados_iniciais/`](fabric/dados_iniciais/)
+e cadastra 10 clientes com carteira e CNH (`clientes.csv`), cada um com 100000 XRP na XRPLEVM, e
+10 veículos com a CRLV na carteira do proprietário (`veiculos.csv`).
 
 Em http://localhost:50000.
 

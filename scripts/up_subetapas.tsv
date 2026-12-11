@@ -54,11 +54,7 @@ Canal de pagamento	2	Connection	Connection aberta	-
 Canal de pagamento	2	Channel	Channel aberto	-
 Canal de pagamento	1	Autorização do client do Fabric na XRPLEVM	autorizado \(proposta	-
 Serviço de credenciais	1	Imagem do serviço	Image detran-servico[^ ]* Built	-
-Cadastro inicial	1	Configurando cc_transferencia com artefatos do Detran, chave do serviço e canais	Processo configurado	-
-Cadastro inicial	1	Cadastrando	-	-
-Cadastro inicial	2	Clientes (carteiras, DIDs e CNHs)	Financiando [0-9]+ carteira|Veiculos \(	-
-Cadastro inicial	2	Saldo nas carteiras na XRPLEVM	Carteiras financiadas|Veiculos \(	-
-Cadastro inicial	2	Veículos (CRLVs e registro no cc_veiculo)	Cadastro inicial feito	-
+Configuração do processo	1	Configurando cc_transferencia com artefatos do Detran, chave do serviço e canais	Processo configurado	-
 Oráculo	1	Build da imagem	Image detran-servico[^ ]* Built	-
 Oráculo	1	DetranEmissor na Indy-Besu	DetranEmissor em 0x	-
 Oráculo	1	Subindo container	-	-
