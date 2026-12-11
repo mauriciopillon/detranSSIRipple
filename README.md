@@ -125,7 +125,7 @@ source .tools/ativar
 ### Clonar
 
 ```bash
-git clone --recurse-submodules https://github.com/cosmosYUI/detran
+git clone --recurse-submodules https://github.com/mauriciopillon/detranSSIRipple
 ```
 
 [⬆ Voltar ao topo](#topo)
