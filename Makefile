@@ -1,4 +1,4 @@
-.PHONY: env ferramentas up down cadastro-inicial financiar-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
+.PHONY: env ferramentas up down cadastro-inicial financiar-carteiras saldo-carteiras xrplevm-deps up-xrplevm down-xrplevm channel-pagamento teste-canal-pagamento teste-envio-pagamento teste-registro-pagamento fluxo-pagamento up-fabric down-fabric clean gen-fabric-config build-relayer yui-ibc-deps handshake-fabric-indy \
 	configurar-processo channel-mock channel-emissao fluxo-feliz fluxo-execucao teste-reenvio-emissao fluxo-garantias fluxo-front teste-mensagens teste-canal-emissao \
 	build-relayer-image up-relayer up-relayer-pagamento down-relayer logs-relayer \
 	up-front down-front up-observabilidade down-observabilidade up-recursos down-recursos \
@@ -58,6 +58,10 @@ XRPLEVM_IMAGE=xrplevm-local:dev
 # venv com as dependencias do src/main.py do modulo e do xrplevm/scripts/create_vp.py
 XRPLEVM_VENV=xrplevm/.venv
 XRPLEVM_PY=$(CURDIR)/$(XRPLEVM_VENV)/bin/python
+# chave da alice do genesis (chave de teste do modulo): financia as carteiras pelo
+# servico (POST /financiar, botao do front); vazia sem o submodulo
+XRPLEVM_FINANCIADOR=$(shell jq -r '.accounts[] | select(.name == "alice") | .private_key' \
+	$(XRPLEVM_MODULE)/config/user-accounts.json 2>/dev/null)
 
 # ---------------------------- Relayer ----------------------------
 RELAYER_DIR=relayer
@@ -74,6 +78,7 @@ CARGO=cargo
 # RPCs vistos de dentro do container e a porta publicada (EXPOR_BIND na baia)
 SERVICO_COMPOSE=PROJETO=$(CURDIR) SERVICO_UID=$(shell id -u) SERVICO_GID=$(shell id -g) \
 	INDY_RPC=$(INDY_RPC_CONTAINER) XRPLEVM_RPC=$(XRPLEVM_RPC_CONTAINER) SERVICO_BIND=$(EXPOR_BIND) \
+	XRPLEVM_FINANCIADOR=$(XRPLEVM_FINANCIADOR) \
 	docker compose -f $(CREDENCIAIS_DIR)/docker/docker-compose.yml
 # comandos detran, did e carteira dentro da imagem do servico (sem Rust no host)
 CREDENCIAIS_CLI=$(SERVICO_COMPOSE) run --rm --no-deps --entrypoint /usr/local/bin/$(1) servico
@@ -124,7 +129,7 @@ UP_ETAPAS=Indy-Besu:up-indy Fabric:up-fabric \
 	Contratos_IBC_na_Indy-Besu:indy-deploy-ibc,indy-deploy-multicall3,indy-deploy-fabric-msp \
 	Handshake_Fabric_-_Indy-Besu:handshake-fabric-indy Canal_de_emissão:indy-deploy-emissor,channel-emissao \
 	XRPLEVM:up-xrplevm Canal_de_pagamento:channel-pagamento Serviço_de_credenciais:up-servico \
-	Cadastro_inicial:configurar-processo,cadastro-inicial Oráculo:up-oraculo \
+	Configuração_do_processo:configurar-processo Oráculo:up-oraculo \
 	Relayers:up-relayer,up-relayer-pagamento Front:up-front
 UP_ALVOS=$(foreach e,$(UP_ETAPAS),$(subst $(VIRGULA), ,$(lastword $(subst :, ,$(e)))))
 
@@ -178,7 +183,8 @@ gen-fabric-config:
 configurar-processo:
 	@SERVICO=$(SERVICO) $(FABRIC_DIR)/identidades/configurar_processo.sh
 
-# clientes e veiculos ja cadastrados antes da AuthN/Z 
+# clientes e veiculos de exemplo (fabric/dados_iniciais): fora do make up, que
+# sobe sem carteiras nem veiculos; rodar a mao depois do make up
 cadastro-inicial:
 	@XRPLEVM_RPC=$(XRPLEVM_RPC) $(FABRIC_DIR)/identidades/cadastro_inicial.sh
 
@@ -298,6 +304,10 @@ up-xrplevm: xrplevm-deps
 # financia os clientes); conta = endereco do DID; CARTEIRAS=nomes ou todas
 financiar-carteiras:
 	@XRPLEVM_RPC=$(XRPLEVM_RPC) xrplevm/scripts/financiar_carteiras.sh $(CARTEIRAS)
+
+# saldo na XRPLEVM das carteiras, so leitura; CARTEIRAS=nomes ou todas
+saldo-carteiras:
+	@XRPLEVM_RPC=$(XRPLEVM_RPC) SERVICO=$(SERVICO) xrplevm/scripts/saldo_carteiras.sh $(CARTEIRAS)
 
 # derruba e apaga o estado
 down-xrplevm: xrplevm-deps

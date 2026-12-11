@@ -1,18 +1,92 @@
 :root {
-    --fundo: #f6f7f9;
-    --fundo-sidebar: #eef1f5;
-    --borda: #dfe3e8;
     --texto: #1f2933;
     --texto-secundario: #52606d;
+}
+
+/* cor de cada area (data-area no body, trocado pelo main.js): veiculos azul,
+   transferencias verde, identidades vermelho */
+body,
+body[data-area="veiculos"] {
     --destaque: #1d4ed8;
+    --destaque-escuro: #1e40af;
+    --destaque-rgb: 29, 78, 216;
+    --fundo: #f3f6fd;
+    --fundo-sidebar: #e4ebfa;
+    --borda: #cdd8f1;
+}
+
+body[data-area="transferencias"] {
+    --destaque: #15803d;
+    --destaque-escuro: #166534;
+    --destaque-rgb: 21, 128, 61;
+    --fundo: #f2f9f4;
+    --fundo-sidebar: #e0f1e6;
+    --borda: #c6e3d0;
+}
+
+body[data-area="identidades"] {
+    --destaque: #b91c1c;
+    --destaque-escuro: #991b1b;
+    --destaque-rgb: 185, 28, 28;
+    --fundo: #fdf4f4;
+    --fundo-sidebar: #f8e3e3;
+    --borda: #efcaca;
 }
 
 body {
+    /* primaria do Bootstrap (botoes, links, foco) segue a area */
+    --bs-primary: var(--destaque);
+    --bs-primary-rgb: var(--destaque-rgb);
+    --bs-link-color: var(--destaque);
+    --bs-link-color-rgb: var(--destaque-rgb);
+    --bs-link-hover-color: var(--destaque-escuro);
     background: var(--fundo);
     color: var(--texto);
     min-height: 100vh;
     display: flex;
     flex-direction: column;
+    transition: background-color 0.2s;
+}
+
+.btn-primary {
+    --bs-btn-bg: var(--destaque);
+    --bs-btn-border-color: var(--destaque);
+    --bs-btn-hover-bg: var(--destaque-escuro);
+    --bs-btn-hover-border-color: var(--destaque-escuro);
+    --bs-btn-active-bg: var(--destaque-escuro);
+    --bs-btn-active-border-color: var(--destaque-escuro);
+    --bs-btn-disabled-bg: var(--destaque);
+    --bs-btn-disabled-border-color: var(--destaque);
+    --bs-btn-focus-shadow-rgb: var(--destaque-rgb);
+}
+
+.btn-outline-primary {
+    --bs-btn-color: var(--destaque);
+    --bs-btn-border-color: var(--destaque);
+    --bs-btn-hover-bg: var(--destaque);
+    --bs-btn-hover-border-color: var(--destaque);
+    --bs-btn-active-bg: var(--destaque-escuro);
+    --bs-btn-active-border-color: var(--destaque-escuro);
+    --bs-btn-disabled-color: var(--destaque);
+    --bs-btn-disabled-border-color: var(--destaque);
+    --bs-btn-focus-shadow-rgb: var(--destaque-rgb);
+}
+
+.form-control:focus,
+.form-select:focus,
+.form-check-input:focus {
+    border-color: rgba(var(--destaque-rgb), 0.5);
+    box-shadow: 0 0 0 0.25rem rgba(var(--destaque-rgb), 0.2);
+}
+
+.form-check-input:checked {
+    background-color: var(--destaque);
+    border-color: var(--destaque);
+}
+
+.table > thead th {
+    color: var(--destaque-escuro);
+    border-bottom-color: var(--borda);
 }
 
 /* topo: marca e seletor de area */
@@ -23,7 +97,7 @@ body {
     gap: 16px;
     padding: 12px 24px;
     background: #fff;
-    border-bottom: 1px solid var(--borda);
+    border-bottom: 3px solid var(--destaque);
     position: sticky;
     top: 0;
     z-index: 10;
@@ -101,7 +175,7 @@ body {
 }
 
 .sidebar-link:hover {
-    background: rgba(29, 78, 216, 0.06);
+    background: rgba(var(--destaque-rgb), 0.08);
     color: var(--texto);
 }
 

@@ -26,6 +26,10 @@
 //   POST /pagar      {carteira, idPagamento, destino, valor}  -> {vp, hash, conta}
 //                    a carteira assina o pagamento na XRPLEVM (RPC em XRPLEVM_RPC,
 //                    padrao http://127.0.0.1:8545) e devolve a VP do pedido
+//   GET  /carteiras/<nome>/saldo      -> {carteira, conta, saldo}  saldo em XRP na XRPLEVM
+//   POST /financiar  {carteira, valor?}  -> {carteira, conta, hash, valor, saldo}
+//                    XRP da conta alice do genesis (chave em XRPLEVM_FINANCIADOR)
+//                    para a carteira; sem valor, completa ate 100000 XRP
 //
 // As carteiras de teste ficam no servico so na poc: numa carteira real, a
 // prova e a assinatura sairiam do dispositivo do titular.
@@ -109,6 +113,8 @@ struct Comum {
     // CredDefs ja conferidas na rede: a definicao publicada nao muda, entao a
     // consulta a indy_besu (uma por CredDef) sai so na primeira vez
     publicados: Mutex<Option<String>>,
+    // um financiamento por vez: todos saem da mesma conta (nonce pendente)
+    financiamento: async_std::sync::Mutex<()>,
 }
 
 struct Servico {
@@ -233,6 +239,21 @@ impl Servico {
                         json!({"erro": format!("nenhuma carteira com o DID {did}")}),
                     )),
                 }
+            }
+            (Method::Get, caminho)
+                if caminho.starts_with("/carteiras/") && caminho.ends_with("/saldo") =>
+            {
+                let nome = &caminho["/carteiras/".len()..caminho.len() - "/saldo".len()];
+                let carteira = match carteira_existente(nome)? {
+                    Ok(carteira) => carteira,
+                    Err(resposta) => return Ok(resposta),
+                };
+                let conta = pagamento::conta_do_did(&carteira.did)?;
+                let saldo = pagamento::saldo(&xrplevm_rpc(), &conta).await?;
+                Ok((
+                    200,
+                    json!({"carteira": nome, "conta": conta, "saldo": pagamento::xrp(saldo)}),
+                ))
             }
             (Method::Get, caminho) if caminho.starts_with("/carteiras/") => {
                 let nome = &caminho["/carteiras/".len()..];
@@ -396,10 +417,8 @@ impl Servico {
             }
             (Method::Post, "/pagar") => {
                 let carteira = Carteira::carregar(campo(corpo, "carteira")?)?;
-                let rpc = std::env::var("XRPLEVM_RPC")
-                    .unwrap_or_else(|_| "http://127.0.0.1:8545".to_string());
                 let pago = pagamento::assinar(
-                    &rpc,
+                    &xrplevm_rpc(),
                     &carteira.chave,
                     campo(corpo, "idPagamento")?,
                     campo(corpo, "destino")?,
@@ -410,6 +429,52 @@ impl Servico {
                 Ok((
                     200,
                     json!({"vp": pago.vp, "hash": pago.hash, "conta": pago.conta}),
+                ))
+            }
+            (Method::Post, "/financiar") => {
+                let chave = std::env::var("XRPLEVM_FINANCIADOR")
+                    .ok()
+                    .filter(|c| !c.is_empty())
+                    .ok_or("financiamento desligado: XRPLEVM_FINANCIADOR (chave da alice) nao definida no servico")?;
+                let nome = campo(corpo, "carteira")?;
+                let carteira = match carteira_existente(nome)? {
+                    Ok(carteira) => carteira,
+                    Err(resposta) => return Ok(resposta),
+                };
+                let conta = pagamento::conta_do_did(&carteira.did)?;
+                let rpc = xrplevm_rpc();
+                let _um_por_vez = self.comum.financiamento.lock().await;
+                let atual = pagamento::saldo(&rpc, &conta).await?;
+                // sem valor: o que falta para o saldo alvo
+                let valor = match &corpo["valor"] {
+                    Value::Null => {
+                        pagamento::axrp(pagamento::SALDO_ALVO_XRP)?.saturating_sub(atual)
+                    }
+                    Value::String(v) if v.trim().is_empty() => {
+                        pagamento::axrp(pagamento::SALDO_ALVO_XRP)?.saturating_sub(atual)
+                    }
+                    Value::String(v) => pagamento::axrp(v.trim())?,
+                    Value::Number(n) => pagamento::axrp(&n.to_string())?,
+                    outro => return Err(format!("valor {outro} invalido: XRP em texto ou numero")),
+                };
+                if valor.is_zero() {
+                    return Ok((
+                        200,
+                        json!({
+                            "carteira": nome, "conta": conta, "hash": null, "valor": "0",
+                            "saldo": pagamento::xrp(atual),
+                            "mensagem": format!("{nome} ja tem {} XRP", pagamento::xrp(atual)),
+                        }),
+                    ));
+                }
+                let hash = pagamento::financiar(&rpc, &chave, &conta, valor).await?;
+                let saldo = pagamento::saldo(&rpc, &conta).await?;
+                Ok((
+                    200,
+                    json!({
+                        "carteira": nome, "conta": conta, "hash": hash,
+                        "valor": pagamento::xrp(valor), "saldo": pagamento::xrp(saldo),
+                    }),
                 ))
             }
             (Method::Get, caminho) if caminho.starts_with("/dids/") => {
@@ -438,6 +503,32 @@ impl Servico {
             )),
         }
     }
+}
+
+// RPC EVM da XRPLEVM (pagamento, saldo e financiamento)
+fn xrplevm_rpc() -> String {
+    std::env::var("XRPLEVM_RPC").unwrap_or_else(|_| "http://127.0.0.1:8545".to_string())
+}
+
+// carteira pelo nome; nome invalido (400) ou inexistente (404) vira a resposta
+fn carteira_existente(nome: &str) -> Result<Result<Carteira, (u16, Value)>, String> {
+    if nome.is_empty()
+        || !nome
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Ok(Err((
+            400,
+            json!({"erro": format!("nome de carteira invalido: {nome}")}),
+        )));
+    }
+    if !Carteira::existe(nome) {
+        return Ok(Err((
+            404,
+            json!({"erro": format!("carteira {nome} nao existe")}),
+        )));
+    }
+    Ok(Ok(Carteira::carregar(nome)?))
 }
 
 fn responder(request: Request, status: u16, corpo: &Value) {

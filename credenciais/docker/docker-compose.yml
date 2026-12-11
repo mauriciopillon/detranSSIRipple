@@ -22,6 +22,8 @@ services:
       INDY_BESU_DIR: ${PROJETO}/src_codes/indy-besu
       INDY_RPC: ${INDY_RPC:-http://host.docker.internal:8645}
       XRPLEVM_RPC: ${XRPLEVM_RPC:-http://host.docker.internal:8545}
+      # chave da alice do genesis para o POST /financiar (vazia: rota desligada)
+      XRPLEVM_FINANCIADOR: ${XRPLEVM_FINANCIADOR:-}
     extra_hosts:
       - host.docker.internal:host-gateway
     ports:

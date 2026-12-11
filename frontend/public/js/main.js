@@ -8,6 +8,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const aoAbrir = {
         'veiculo-listar': Veiculos.listar,
         'carteira-listar': Identidades.listar,
+        'carteira-financiar': Identidades.listar,
         'vc-emitir': Identidades.listar,
         'vc-listar': Identidades.listar,
         'pedido-listar': Transferencias.listar,
@@ -22,6 +23,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // trocar de area mostra a barra lateral dela e abre a primeira operacao
     function abrirArea(area) {
+        document.body.dataset.area = area; // cor da pagina (style.css)
         document.querySelectorAll('.area-btn[data-area]').forEach((b) => b.classList.toggle('ativo', b.dataset.area === area));
         document.querySelectorAll('.sidebar').forEach((s) => s.classList.toggle('d-none', s.dataset.area !== area));
         const primeiro = document.querySelector(`.sidebar[data-area="${area}"] .sidebar-link`);

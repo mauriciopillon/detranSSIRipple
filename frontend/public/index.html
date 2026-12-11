@@ -8,7 +8,7 @@
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
     <link href="css/style.css" rel="stylesheet">
 </head>
-<body>
+<body data-area="veiculos">
 <nav class="navbar-detran">
     <span class="marca"><i class="fa-solid fa-car-side"></i> Detran</span>
     <div class="seletor-area">
@@ -30,6 +30,7 @@
         <div class="sidebar-titulo">Identidades</div>
         <a class="sidebar-link ativo" data-painel="carteira-criar"><i class="fa-solid fa-user-plus"></i> Criar carteira</a>
         <a class="sidebar-link" data-painel="carteira-listar"><i class="fa-solid fa-wallet"></i> Carteiras</a>
+        <a class="sidebar-link" data-painel="carteira-financiar"><i class="fa-solid fa-coins"></i> Financiar carteira</a>
         <a class="sidebar-link" data-painel="vc-emitir"><i class="fa-solid fa-certificate"></i> Emitir credencial</a>
         <a class="sidebar-link" data-painel="vc-listar"><i class="fa-solid fa-list-check"></i> Credenciais emitidas</a>
     </aside>
@@ -93,9 +94,28 @@
                     <button class="btn btn-sm btn-outline-secondary" data-acao="listar-identidades"><i class="fa-solid fa-rotate"></i> Atualizar</button>
                 </div>
                 <div class="table-responsive"><table class="table table-sm align-middle">
-                    <thead><tr><th>Nome</th><th>DID</th><th>Credenciais</th></tr></thead>
+                    <thead><tr><th>Nome</th><th>DID</th><th class="text-end text-nowrap">Saldo (XRP)</th><th>Credenciais</th><th></th></tr></thead>
                     <tbody id="tabela-carteiras"></tbody>
                 </table></div>
+                <div class="resultado"></div>
+            </div></div>
+        </section>
+
+        <section class="painel" id="carteira-financiar">
+            <div class="card"><div class="card-body">
+                <h5 class="card-title"><i class="fa-solid fa-coins"></i> Financiar carteira</h5>
+                <form id="form-financiar" class="vstack gap-3">
+                    <div class="row g-3">
+                        <div class="col-md-6"><label class="form-label">Carteira</label>
+                            <select class="form-select select-carteira" name="carteira" id="select-financiar" required></select>
+                            <div class="form-text" id="saldo-financiar">Saldo na XRPLEVM: escolha a carteira.</div></div>
+                        <div class="col-md-6"><label class="form-label">Valor (XRP)</label>
+                            <input class="form-control" name="valor" inputmode="decimal" pattern="[0-9]*\.?[0-9]{0,18}" placeholder="Vazio: completa até 100000">
+                            <div class="form-text">Sai da conta alice do genesis da XRPLEVM.</div></div>
+                    </div>
+                    <button class="btn btn-primary">Financiar</button>
+                    <div class="resultado"></div>
+                </form>
             </div></div>
         </section>
 

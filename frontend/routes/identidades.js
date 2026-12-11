@@ -24,6 +24,16 @@ router.get('/carteiras', rota(() => credenciais.get('/carteiras')));
 router.post('/carteiras', rota((req) => credenciais.post('/carteiras', { nome: req.body.nome })));
 router.get('/emitidas', rota(() => credenciais.get('/emitidas')));
 
+// saldo da carteira na XRPLEVM, em XRP
+router.get('/carteiras/:nome/saldo', rota((req) =>
+  credenciais.get(`/carteiras/${encodeURIComponent(req.params.nome)}/saldo`)));
+
+// XRP da alice do genesis para a carteira; sem valor, completa ate 100000 XRP
+router.post('/financiar', rota((req) => credenciais.post('/financiar', {
+  carteira: req.body.carteira,
+  valor: req.body.valor || undefined,
+})));
+
 // CNH: categoria e validade; CRLV: placa e validade (AAAA-MM-DD do formulario
 // vira AAAAMMDD)
 router.post('/emitir', rota((req) => {
