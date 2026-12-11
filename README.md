@@ -115,8 +115,7 @@ Bibliotecas principais: `indy-credx 1.1.1` (AnonCreds), `@hyperledger/fabric-gat
 - Rust (a versão é fixada em `credenciais/rust-toolchain.toml`)
 
 Foundry (`forge`/`cast`), Go, Node.js, `jq` e `yq` vêm em versões fixas pelo `make env`
-(baixados para `.tools/`, sem `sudo`), junto com o `.venv` dos scripts Python. O `make up`
-já chama o `make env`; para usar as mesmas versões no terminal, como nos hands-on:
+(baixados para `.tools/`), junto com o `.venv` dos scripts Python. 
 
 ```bash
 make env
