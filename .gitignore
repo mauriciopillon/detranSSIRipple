@@ -54,3 +54,6 @@ __pycache__/
 # PoC externa, so local
 /src_codes/poc_jota
 .baia.env
+
+# Logs do painel do make up e make down
+/.logs/

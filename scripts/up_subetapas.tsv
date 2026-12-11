@@ -1,0 +1,70 @@
+# Subetapas do make up (scripts/progresso.sh).
+# parte <TAB> nivel <TAB> rotulo <TAB> fim <TAB> inicio
+#   parte: rotulo da etapa no UP_ETAPAS do Makefile ("_" vira espaco)
+#   nivel: 1 = subetapa; 2 = item da subetapa de nivel 1 acima
+#   fim: regex (ERE) de uma linha do log que marca o fim da subetapa; "-" = sem marca
+#        (termina quando algo depois dela aparece, ou quando a etapa acaba)
+#   inicio: so para subetapas opcionais; sem ela no log, a subetapa foi pulada
+Ferramentas do host	1	Ferramentas em .tools	^cargo [0-9]	-
+Ferramentas do host	1	Ambiente Python .venv	-	-
+Indy-Besu	1	Contratos do genesis (só quando falta o ContractsGenesis.json)	Subindo a indy_besu	Gerando os contratos Indy do genesis
+Indy-Besu	1	Imagem detran-indy-besu	Image detran-indy-besu[^ ]* Built	-
+Indy-Besu	1	Rede e volumes	Network detran-indy[^ ]* Created	-
+Indy-Besu	1	Genesis e chaves	detran_indy_besu_init Exited	-
+Indy-Besu	1	Subindo containers	-	-
+Fabric	1	Subindo CAs	-	-
+Fabric	2	ca-detran	Creating ca-detran-[^ ]* +\.\.\. done	-
+Fabric	2	ca-orderer	Creating ca-orderer-[^ ]* +\.\.\. done	-
+Fabric	1	Criando Identidades	configtxgen\] main -> Loading configuration	-
+Fabric	1	Bloco gênese do canal	Writing genesis block	-
+Fabric	1	Subindo containers	-	-
+Fabric	1	Criando Canal	Status: 201	-
+Fabric	1	Peer no canal e anchor peer	Successfully submitted channel update	-
+Fabric	1	Instalando Chaincodes	-	-
+Fabric	2	cc_veiculo	Deploy do chaincode cc_veiculo conclu	-
+Fabric	2	cc_transferencia	Deploy do chaincode cc_transferencia conclu	-
+Fabric	2	cc_ibc	Deploy do chaincode cc_ibc conclu	-
+Fabric	1	Identidade do serviço do Detran	Certificado de svc-detran	-
+Contratos IBC na Indy-Besu	1	Dependências do yui-ibc-solidity (só quando faltam)	Deployando contratos IBC	added [0-9]+ packages
+Contratos IBC na Indy-Besu	1	Contratos IBC (IBCHandler)	Contratos deployados	-
+Contratos IBC na Indy-Besu	1	Multicall3	Multicall3 (deployado|ja esta)	-
+Contratos IBC na Indy-Besu	1	FabricMSPClient + verificador de endosso	FabricMSPClient deployado e registrado	-
+Handshake Fabric - Indy-Besu	1	Compilação do relayer (yrly)	Gerando os artefatos do Fabric	-
+Handshake Fabric - Indy-Besu	1	Artefatos do Fabric para o relayer	artefatos gravados em	-
+Handshake Fabric - Indy-Besu	1	Configuração do relayer e do path	Path registrado	-
+Handshake Fabric - Indy-Besu	1	Handshake	-	-
+Handshake Fabric - Indy-Besu	2	Clients	Clients criados	-
+Handshake Fabric - Indy-Besu	2	Connection	Connection aberta	-
+Handshake Fabric - Indy-Besu	2	Channel	Channel aberto	-
+Canal de emissão	1	DetranEmissor porta emissao	DetranEmissor deployado na porta	-
+Canal de emissão	1	Papel ENDORSER do DetranEmissor	DetranEmissor e ENDORSER	-
+Canal de emissão	1	Porta emissao no cc_ibc	Registrando path de mensagens	-
+Canal de emissão	1	Path de mensagens	Path registrado	-
+Canal de emissão	1	Channel de mensagens	Channel (aberto|de .* ja aberto)	-
+XRPLEVM	1	Rede Docker e imagem	detran_xrplevm_init Creat	-
+XRPLEVM	1	Genesis	detran_xrplevm_init Exited	-
+XRPLEVM	1	Subindo containers	-	-
+XRPLEVM	1	Verificação de consenso e do RPC EVM	XRPLEVM pronta	-
+Canal de pagamento	1	Porta fabric-events no cc_ibc	Configurando relayer	-
+Canal de pagamento	1	Configuração do relayer e do path	Path registrado	-
+Canal de pagamento	1	Light client da XRPLEVM	Criando clients IBC	-
+Canal de pagamento	1	Handshake	-	-
+Canal de pagamento	2	Clients	Clients criados	-
+Canal de pagamento	2	Connection	Connection aberta	-
+Canal de pagamento	2	Channel	Channel aberto	-
+Canal de pagamento	1	Autorização do client do Fabric na XRPLEVM	autorizado \(proposta	-
+Serviço de credenciais	1	Imagem do serviço	Image detran-servico[^ ]* Built	-
+Cadastro inicial	1	Configurando cc_transferencia com artefatos do Detran, chave do serviço e canais	Processo configurado	-
+Cadastro inicial	1	Cadastrando	-	-
+Cadastro inicial	2	Clientes (carteiras, DIDs e CNHs)	Financiando [0-9]+ carteira|Veiculos \(	-
+Cadastro inicial	2	Saldo nas carteiras na XRPLEVM	Carteiras financiadas|Veiculos \(	-
+Cadastro inicial	2	Veículos (CRLVs e registro no cc_veiculo)	Cadastro inicial feito	-
+Oráculo	1	Build da imagem	Image detran-servico[^ ]* Built	-
+Oráculo	1	DetranEmissor na Indy-Besu	DetranEmissor em 0x	-
+Oráculo	1	Subindo container	-	-
+Oráculo	2	detran_oraculo	Oraculo no ar	-
+Relayers	1	Imagem do Container	relayer_fabric_indy (Creat|Running|Start)	-
+Relayers	1	Subindo Container	-	-
+Relayers	2	relayer_fabric_indy (emissão)	relayer_fabric_indy (Started|Running)	-
+Relayers	2	relayer_xrpl_fabric (pagamento)	relayer_xrpl_fabric (Started|Running)	-
+Front	1	Build da imagem	Image detran-front[^ ]* Built	-

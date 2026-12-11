@@ -119,16 +119,35 @@ $(VENV_OK): requirements.txt
 	@touch $@
 
 # ========================== Aplicacao inteira =========================
-# sobe tudo, na ordem com cadastro inicial
-up: env
-	@$(MAKE) --no-print-directory up-indy up-fabric indy-deploy-ibc indy-deploy-multicall3 indy-deploy-fabric-msp \
-		handshake-fabric-indy indy-deploy-emissor channel-emissao up-xrplevm channel-pagamento \
-		up-servico configurar-processo cadastro-inicial up-oraculo up-relayer up-relayer-pagamento \
-		up-front
+VIRGULA:=,
+UP_ETAPAS=Indy-Besu:up-indy Fabric:up-fabric \
+	Contratos_IBC_na_Indy-Besu:indy-deploy-ibc,indy-deploy-multicall3,indy-deploy-fabric-msp \
+	Handshake_Fabric_-_Indy-Besu:handshake-fabric-indy Canal_de_emissão:indy-deploy-emissor,channel-emissao \
+	XRPLEVM:up-xrplevm Canal_de_pagamento:channel-pagamento Serviço_de_credenciais:up-servico \
+	Cadastro_inicial:configurar-processo,cadastro-inicial Oráculo:up-oraculo \
+	Relayers:up-relayer,up-relayer-pagamento Front:up-front
+UP_ALVOS=$(foreach e,$(UP_ETAPAS),$(subst $(VIRGULA), ,$(lastword $(subst :, ,$(e)))))
 
-# derruba tudo
+up:
+ifeq ($(VERBOSE),1)
+	@$(MAKE) --no-print-directory env $(UP_ALVOS)
+else
+	@TITULO="Subindo a aplicação" SUBETAPAS=scripts/up_subetapas.tsv scripts/progresso.sh "$(MAKE)" ".logs/up/$$(date +%Y%m%d-%H%M%S)" Ferramentas_do_host:env $(UP_ETAPAS)
+	@echo "Front disponivel em http://localhost:$(FRONT_PORT) (dashboard em /dashboard)"
+endif
+
+# derruba tudo, na ordem inversa da subida. Por padrao, mesmo painel do up com
+# logs em .logs/down/<data>/; VERBOSE=1 mostra a saida de cada alvo no terminal
+DOWN_ETAPAS=Front:down-front Relayers:down-relayer Oráculo:down-oraculo Serviço_de_credenciais:down-servico \
+	Fabric:down-fabric Indy-Besu:down-indy XRPLEVM:down-xrplevm
+DOWN_ALVOS=$(foreach e,$(DOWN_ETAPAS),$(subst $(VIRGULA), ,$(lastword $(subst :, ,$(e)))))
+
 down:
-	@$(MAKE) --no-print-directory down-front down-relayer down-oraculo down-servico down-fabric down-indy down-xrplevm
+ifeq ($(VERBOSE),1)
+	@$(MAKE) --no-print-directory $(DOWN_ALVOS)
+else
+	@TITULO="Derrubando a aplicação" MENSAGEM_FIM="Tudo derrubado" SUBETAPAS=scripts/down_subetapas.tsv scripts/progresso.sh "$(MAKE)" ".logs/down/$$(date +%Y%m%d-%H%M%S)" $(DOWN_ETAPAS)
+endif
 
 
 # ========================== Fabric =========================

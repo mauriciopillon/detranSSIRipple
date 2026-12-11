@@ -1,0 +1,28 @@
+# Subetapas do make down (scripts/progresso.sh).
+# Mesmo formato de scripts/up_subetapas.tsv; parte = rotulo da etapa no DOWN_ETAPAS do Makefile
+Front	1	Derrubando container	-	-
+Front	2	detran_frontend	Container detran_frontend +Removed	-
+Relayers	1	Derrubando containers	-	-
+Relayers	2	relayer_fabric_indy (emissão)	Container relayer_fabric_indy +Removed	-
+Relayers	2	relayer_xrpl_fabric (pagamento)	Container relayer_xrpl_fabric +Removed	-
+Oráculo	1	Derrubando container	-	-
+Oráculo	2	detran_oraculo	Container detran_oraculo +Removed	-
+Serviço de credenciais	1	Derrubando container	-	-
+Serviço de credenciais	2	detran_servico	Container detran_servico +Removed	-
+Fabric	1	Derrubando CAs	-	Derrubando containers da CA
+Fabric	2	ca-detran	Removing ca-detran-[^ ]* +\.\.\. done	-
+Fabric	2	ca-orderer	Removing ca-orderer-[^ ]* +\.\.\. done	-
+Fabric	1	Derrubando containers (orderers e peer)	-	Derrubando containers dos n
+Fabric	1	Removendo volumes	-	Removendo volumes nomeados
+Fabric	1	Removendo containers dos chaincodes	-	Limpando containers remanescentes
+Fabric	1	Removendo rede Docker	-	Removendo Docker network
+Fabric	1	Limpando diretório da rede (certificados, blocos e configurações)	-	Limpando diret
+Fabric	1	Removendo scripts gerados	Limpeza da rede conclu	Removendo [a-z_]+\.sh\.\.\.
+Fabric	1	Removendo estado do relayer da emissão	-	-
+Indy-Besu	1	Derrubando containers	-	-
+Indy-Besu	1	Removendo volumes (genesis e chaves)	Volume [^ ]+ +Removed	Volume [^ ]+ +Remov
+Indy-Besu	1	Removendo rede Docker	Network [^ ]+ +Removed	Network [^ ]+ +Remov
+XRPLEVM	1	Derrubando containers	-	-
+XRPLEVM	1	Removendo volumes	Volume [^ ]+ +Removed	Volume [^ ]+ +Remov
+XRPLEVM	1	Removendo rede Docker	-	-
+XRPLEVM	1	Removendo estado do relayer do pagamento	-	-
