@@ -24,7 +24,7 @@
 
 ## 🎬 Demonstração
 
-<video src="docs/video_ssiripple.mp4" controls width="100%"></video>
+https://github.com/user-attachments/assets/50f4e7d0-83d2-4a83-bd1f-cb3ab2f0ebe8
 
 [Baixar o vídeo](docs/video_ssiripple.mp4)
 
